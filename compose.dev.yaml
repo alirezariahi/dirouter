@@ -130,6 +130,12 @@ services:
       PAYMENT_RETURN_ORIGINS: http://app.${DOMAIN:-localhost},https://portal.${DOMAIN:-localhost}
       ZARINPAL_MERCHANT_ID: 00000000-0000-0000-0000-00000000dev0
       ZARINPAL_BASE_URL: http://mock-provider:8090/zarinpal
+      ZIBAL_MERCHANT_ID: zibal
+      ZIBAL_BASE_URL: http://mock-provider:8090/zibal
+      NEXTPAY_API_KEY: 00000000-0000-0000-0000-00000000dev1
+      NEXTPAY_BASE_URL: http://mock-provider:8090/nextpay
+      VANDAR_API_KEY: vandar-dev-key
+      VANDAR_BASE_URL: http://mock-provider:8090/vandar
       STRIPE_SECRET_KEY: sk_test_dev
       STRIPE_WEBHOOK_SECRET: whsec_dev
       STRIPE_BASE_URL: http://mock-provider:8090/stripe

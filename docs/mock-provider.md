@@ -41,6 +41,10 @@ The WebSocket endpoint answers `session.update`, `input_audio_buffer.append/comm
 | `GET /web/page/{n}`, `/web/redirect?to=`, `/web/big`, `/web/binary`, `/web/slow`         | Pages for web fetch tests: HTML, a redirect, 3 MiB, a binary body, a 5 s delay                                                                            |
 | `GET /v1/credits`, `/user/balance`, `/v1/users/me/balance`, `/v1/user/info`              | Fake account balances of OpenRouter, DeepSeek, Moonshot and SiliconFlow (card 32.9); `PUT /__mock/balance` `{"amount":0.5}` sets the value (default 42.5) |
 
+## Payment gateways (cards 19.2, 35.1 and 35.4)
+
+`/zarinpal/…`, `/zibal/…`, `/nextpay/…`, `/vandar/…` and `/stripe/…` simulate the five payment gateways: creating a checkout, the payer's page (`?result=OK|NOK`), verify, and for Stripe signed webhooks, stored cards and off-session charges. `POST /__payments/outage` takes a gateway down, `POST /__payments/stripe/customers/:id/decline` makes a stored card refuse charges and `GET /__payments` lists every simulated payment. The routes and hooks are described in [payment-gateways.md](payment-gateways.md) and [auto-recharge.md](auto-recharge.md).
+
 ## Scenario selection
 
 Directives are separated by `,` or `;`. Sources in priority order:

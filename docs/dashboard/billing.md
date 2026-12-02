@@ -25,13 +25,13 @@ Amounts on these pages are shown rounded for reading; hover an amount to see the
 
 ## Payments — `/billing/payments`
 
-- All online top-ups (Zarinpal and Stripe), filtered by status (all, pending, succeeded, failed, expired), with the customer, the credit in USD, the amount actually charged in the gateway's currency (rials for Zarinpal), the gateway reference and any failure reason. **Export CSV** saves the listed rows.
+- All online top-ups (Zarinpal, Zibal, NextPay, Vandar and Stripe; see [payment gateways](../payment-gateways.md)), filtered by status (all, pending, succeeded, failed, expired), with the customer, the credit in USD, the amount actually charged in the gateway's currency (rials for Zarinpal), the gateway reference and any failure reason. **Export CSV** saves the listed rows.
 - **Reconcile with gateways** (`POST billing/payments/reconcile`) asks the gateways about payments pending for more than two minutes (a lost callback or webhook) and shows how many were checked and what they became. A successful payment credits the wallet exactly once, whichever path settles it.
 
 ## Gateways and rates — `/billing/settings`
 
-- **Payment gateways**: switch Zarinpal and Stripe on or off. A gateway is offered to customers only when it is on here **and** its keys are configured in the control-api environment (`ZARINPAL_MERCHANT_ID`, `STRIPE_SECRET_KEY`); the status next to each one says which it is.
-- **Exchange rates**: units of each currency per USD. Zarinpal charges in rials and needs an **IRR** rate; the page refuses to turn Zarinpal on without one.
+- **Payment gateways**: switch Zarinpal, Zibal, NextPay, Vandar and Stripe on or off. A gateway is offered to customers only when it is on here **and** its keys are configured in the control-api environment (`ZARINPAL_MERCHANT_ID`, `ZIBAL_MERCHANT_ID`, `NEXTPAY_API_KEY`, `VANDAR_API_KEY`, `STRIPE_SECRET_KEY`); the status next to each one says which it is. Customers see the gateways in the order they were switched on, which is also the order tried when the chosen gateway is down.
+- **Exchange rates**: units of each currency per USD. The Iranian gateways charge in rials and need an **IRR** rate; the page refuses to turn one on without it.
 - **Top-up limits** (smallest and largest online top-up in USD) and the **customer portal** (open sign-up, welcome credit).
 - Settings are one record; a save applies at once, without a deploy.
 
