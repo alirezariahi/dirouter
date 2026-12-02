@@ -227,6 +227,59 @@ describe('sign-in and setup', () => {
     expect(await screen.findByText('Owner')).toBeTruthy();
   });
 
+  it('password sign-in waits for the captcha and sends its answer (card 36.4)', async () => {
+    let answer: (token: string) => void = () => undefined;
+    (window as unknown as Record<string, unknown>).turnstile = {
+      render: (_element: HTMLElement, options: { callback: (token: string) => void }) => {
+        answer = options.callback;
+        return 1;
+      },
+    };
+    const calls = mockApi(
+      signedOut(false, (path) =>
+        path === '/auth/captcha'
+          ? { status: 200, body: { enabled: true, provider: 'turnstile', siteKey: 'site-key' } }
+          : path === '/auth/login'
+            ? { status: 200, body: { accessToken: 'tok' } }
+            : path === '/auth/me'
+              ? { status: 200, body: USER }
+              : undefined,
+      ),
+    );
+    try {
+      const router = await renderApp('/login');
+      fireEvent.change(await screen.findByLabelText('ایمیل'), {
+        target: { value: 'o@example.com' },
+      });
+      fireEvent.change(screen.getByLabelText('رمز عبور'), {
+        target: { value: 'a-long-enough-password' },
+      });
+      // Unsolved: the form cannot be sent.
+      const button = await screen.findByRole<HTMLButtonElement>('button', { name: 'ورود' });
+      await waitFor(() => {
+        expect(button.disabled).toBe(true);
+      });
+      await screen.findByTestId('captcha');
+      await waitFor(() => {
+        act(() => {
+          answer('solved');
+        });
+        expect(button.disabled).toBe(false);
+      });
+      await act(async () => {
+        fireEvent.click(button);
+      });
+      await act(async () => {
+        await router.load();
+      });
+      expect(router.state.location.pathname).toBe('/');
+      const sent = calls.find((c) => c.path === '/auth/login')?.init.body;
+      expect(JSON.parse(sent as string)).toMatchObject({ captchaToken: 'solved' });
+    } finally {
+      delete (window as unknown as Record<string, unknown>).turnstile;
+    }
+  });
+
   it('the setup wizard goes from organization to the first virtual key', async () => {
     const calls = mockApi(
       signedOut(true, (path, init) => {

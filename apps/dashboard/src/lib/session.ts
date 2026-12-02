@@ -108,10 +108,21 @@ export async function setupRequired(): Promise<boolean> {
   return (await api<{ required: boolean }>('/auth/setup')).required;
 }
 
-export async function login(email: string, password: string, mfaCode?: string) {
+export async function login(
+  email: string,
+  password: string,
+  mfaCode?: string,
+  /** The captcha answer, while the server has a captcha provider configured (card 36.4). */
+  captchaToken?: string,
+) {
   const r = await api<{ accessToken: string }>('/auth/login', {
     method: 'POST',
-    body: { email, password, ...(mfaCode ? { mfaCode } : {}) },
+    body: {
+      email,
+      password,
+      ...(mfaCode ? { mfaCode } : {}),
+      ...(captchaToken ? { captchaToken } : {}),
+    },
   });
   return signedIn(r.accessToken);
 }

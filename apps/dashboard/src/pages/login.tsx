@@ -2,12 +2,13 @@ import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { Captcha, type CaptchaConfig } from '../components/captcha';
 import { Button } from '../components/ui/button';
 import { Mark } from '../components/ui/mark';
 import { Card } from '../components/ui/card';
 import { Field, FormError } from '../components/ui/field';
 import { text, type SubmitEvent } from '../lib/form';
-import { ApiError } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { errorMessage } from '../lib/errors';
 import { login, passkeyLogin, ssoComplete, ssoStart, SsoStateError } from '../lib/session';
 import { isCancelled, passkeysSupported } from '../lib/webauthn';
@@ -26,6 +27,22 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(ssoReturn !== undefined);
   // Shown after the server answers `mfa_required` (card 14.1); the password is submitted again with the code.
   const [needsMfa, setNeedsMfa] = useState(false);
+
+  // The captcha of password sign-in (card 36.4); nothing is shown unless the server asks for one.
+  const [captcha, setCaptcha] = useState<CaptchaConfig>();
+  const [captchaToken, setCaptchaToken] = useState<string>();
+  const [captchaRound, setCaptchaRound] = useState(0);
+  useEffect(() => {
+    let active = true;
+    api<CaptchaConfig>('/auth/captcha')
+      .then((config) => {
+        if (active) setCaptcha(config);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -93,9 +110,14 @@ export default function LoginPage() {
     setError(undefined);
     try {
       const code = needsMfa ? text(form, 'mfaCode').replace(/\s+/g, '') : '';
-      await login(text(form, 'email'), text(form, 'password'), code || undefined);
+      await login(text(form, 'email'), text(form, 'password'), code || undefined, captchaToken);
       await navigate({ to: '/' });
     } catch (err) {
+      // An answer is verified once: the next attempt (also the one with the MFA code) needs a new one.
+      if (captcha?.enabled) {
+        setCaptchaToken(undefined);
+        setCaptchaRound((round) => round + 1);
+      }
       if (err instanceof ApiError && err.code === 'mfa_required') {
         setNeedsMfa(true);
         setError(undefined);
@@ -145,7 +167,8 @@ export default function LoginPage() {
               <p className="text-xs text-muted">{t('s2.mfa.loginHint')}</p>
             </>
           ) : null}
-          <Button type="submit" disabled={busy}>
+          <Captcha config={captcha} onToken={setCaptchaToken} resetKey={captchaRound} />
+          <Button type="submit" disabled={busy || (captcha?.enabled === true && !captchaToken)}>
             {busy ? t('auth.loggingIn') : t('auth.login')}
           </Button>
           <Button type="button" variant="outline" disabled={busy} onClick={() => void onSso()}>
