@@ -42,6 +42,7 @@ import { PrismaService } from '../infra/prisma.service.js';
 import { LOGGER } from '../infra/tokens.js';
 import { ValkeyService } from '../infra/valkey.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
+import { CreditsService } from './credits.service.js';
 import { PaymentsService } from './payments/payments.service.js';
 import { PaymentProviderError } from './payments/providers.js';
 import { ledgerProblem, WalletsService } from './wallets.service.js';
@@ -107,6 +108,7 @@ export class RefundsService {
     @Inject(ValkeyService) private readonly valkey: ValkeyService,
     @Inject(WalletsService) private readonly wallets: WalletsService,
     @Inject(PaymentsService) private readonly payments: PaymentsService,
+    @Inject(CreditsService) private readonly credits: CreditsService,
   ) {}
 
   get db() {
@@ -514,6 +516,7 @@ export class RefundsService {
     if (refund.method === 'manual') {
       if (!by.payoutReference) return this.get(refundId);
       await this.#complete(refundId, by.payoutReference);
+      await this.credits.referralChanged(refund.organizationId);
       return this.get(refundId);
     }
     const provider = this.payments.providerFor(refund.payment.provider);
@@ -529,6 +532,8 @@ export class RefundsService {
       });
       if (answer.state === 'refunded') await this.#complete(refundId, answer.providerRefundId);
       else await this.#reverse(refundId, answer.reason);
+      // Less real money paid: a referral reward earned on it shrinks with it (card 35.5).
+      await this.credits.referralChanged(refund.organizationId);
     } catch (error) {
       if (!(error instanceof PaymentProviderError)) throw error;
       // Unknown outcome: the credit stays out of the wallet until the provider answers.

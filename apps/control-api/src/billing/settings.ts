@@ -26,6 +26,35 @@ export const BillingSettings = z.object({
       welcomeCreditUsd: Decimal.default('0'),
     })
     .default({ signupEnabled: false, welcomeCreditUsd: '0' }),
+  /**
+   * Referral rewards (card 35.5): a share of what a referred organization really pays (`topup`)
+   * or of the paid credit it spends (`usage`), given to the referrer as credit that cannot be
+   * withdrawn. Off by default.
+   */
+  referral: z
+    .object({
+      enabled: z.boolean().default(false),
+      basis: z.enum(['topup', 'usage']).default('topup'),
+      rewardPercent: z
+        .string()
+        .trim()
+        .regex(/^\d{1,2}(\.\d{1,2})?$|^100$/, 'a percentage up to 100 with at most 2 decimals')
+        .default('10'),
+      /** Real money the referred organization must have paid before anything is rewarded. */
+      minTopupUsd: Decimal.default('5'),
+      /** Most one referral can earn; 0 means no cap. */
+      maxRewardUsd: Decimal.default('0'),
+      /** Days a reward stays valid; 0 means it never expires. */
+      rewardValidDays: z.int().min(0).max(3_650).default(0),
+    })
+    .default({
+      enabled: false,
+      basis: 'topup',
+      rewardPercent: '10',
+      minTopupUsd: '5',
+      maxRewardUsd: '0',
+      rewardValidDays: 0,
+    }),
   /** Refunds of unspent credit (card 35.7). */
   refunds: z
     .object({

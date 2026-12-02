@@ -31,6 +31,8 @@ const NO_BODY = [
   '/catalog-sync/run',
   '/catalog-sync/proposals/{id}/approve',
   '/catalog-sync/proposals/{id}/reject',
+  '/billing/grants/expire',
+  '/billing/referrals/settle',
 ];
 
 describe('OpenAPI document', () => {

@@ -53,6 +53,8 @@ export function paymentView(p: PaymentRow) {
     failureReason: p.failureReason,
     transactionId: p.transactionId,
     packageId: p.packageId,
+    /** Extra credit a coupon adds to what was paid (card 35.5). */
+    discountUsd: p.discountUsd.toFixed(8),
     createdAt: p.createdAt.toISOString(),
     completedAt: p.completedAt?.toISOString() ?? null,
   };
@@ -206,6 +208,8 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
       amountUsd?: string | undefined;
       /** Buys a credit package (card 35.2) instead of plain credit. */
       packageId?: string | undefined;
+      /** Discount coupon (card 35.5): `amountUsd` is credited, less is charged. */
+      couponCode?: string | undefined;
       returnUrl?: string | undefined;
     },
   ) {
@@ -234,6 +238,12 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
         message: 'the platform organization has no wallet to top up',
       });
     await this.wallets.ensure(org.id);
+    // With a coupon the customer is charged less than the credit asked for (card 35.5).
+    const coupon =
+      input.couponCode && !pkg
+        ? await this.credits.couponQuote(org.id, input.couponCode, fromUnits(amount))
+        : undefined;
+    const charged = coupon ? toUnits(coupon.payUsd) : amount;
     const user = await this.db.user.findUnique({
       where: { id: ctx.userId },
       select: { email: true },
@@ -241,7 +251,7 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
 
     const rate =
       provider.currency === 'USD' ? '1' : (settings.exchangeRates[provider.currency] ?? '');
-    const amountMinor = minorUnits(fromUnits(amount), rate, provider.minorPerMajor);
+    const amountMinor = minorUnits(fromUnits(charged), rate, provider.minorPerMajor);
     const id = prefixedId('pay');
     const returnUrl = this.#returnUrl(input.returnUrl, id);
     await this.db.payment.create({
@@ -249,7 +259,8 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
         id,
         organizationId: org.id,
         provider: provider.name,
-        amountUsd: fromUnits(amount),
+        amountUsd: fromUnits(charged),
+        ...(coupon ? { couponId: coupon.couponId, discountUsd: coupon.discountUsd } : {}),
         currency: provider.currency,
         amountMinor,
         exchangeRate: rate,
@@ -412,6 +423,7 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
       return row?.status.toLowerCase() ?? 'unknown';
     }
     let mirrored: PostResult['wallets'] = [];
+    let organizationId: string | undefined;
     try {
       await this.db.$transaction(async (tx) => {
         // A payment the payer completed after we gave up on it (expired, failed) is still credited:
@@ -439,12 +451,15 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
           data: { transactionId: posted.transactionId },
         });
         mirrored = posted.wallets;
+        organizationId = payment.organizationId;
       });
     } catch (error) {
       throw ledgerProblem(error);
     }
     await this.wallets.mirror(mirrored);
     if (mirrored.length > 0) this.logger.info({ paymentId }, 'payment credited');
+    // A real top-up may earn the organization's referrer its reward (card 35.5).
+    if (organizationId) await this.credits.referralChanged(organizationId);
     return 'succeeded';
   }
 

@@ -42,8 +42,13 @@ export const PaymentBody = z
       .optional(),
     /** Buys this credit package (card 35.2) at its own price instead of a free amount. */
     packageId: z.string().trim().min(1).max(100).optional(),
+    /** Discount coupon (card 35.5) for a free amount; not combined with a package. */
+    couponCode: z.string().trim().min(2).max(40).optional(),
     /** Where to send the payer afterwards; its origin must be the dashboard or the portal. */
     returnUrl: z.url().max(2_000).optional(),
+  })
+  .refine((v) => !(v.couponCode && v.packageId), {
+    message: 'a coupon cannot be combined with a package',
   })
   .refine((v) => (v.amountUsd === undefined) !== (v.packageId === undefined), {
     message: 'give either amountUsd or packageId',

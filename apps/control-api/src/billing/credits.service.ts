@@ -13,6 +13,7 @@
  *   operator can ask for it at once).
  */
 import {
+  CouponError,
   daysFrom,
   expireGrants,
   fromUnits,
@@ -20,14 +21,18 @@ import {
   type GrantResult,
   type LedgerLeg,
   postInTransaction,
+  quoteCoupon,
+  redeemCouponInTransaction,
+  settleReferralOf,
   SYSTEM_WALLETS,
   toUnits,
   type Tx,
 } from '@dirouter/db';
-import { DiRouterError, prefixedId } from '@dirouter/shared';
+import { DiRouterError, type Logger, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
 import { PrismaService } from '../infra/prisma.service.js';
+import { LOGGER } from '../infra/tokens.js';
 import type { OrgContext } from '../rbac/org.guard.js';
 import { ledgerProblem, WalletsService } from './wallets.service.js';
 
@@ -57,17 +62,47 @@ interface PaidPayment {
   currency: string;
   amountMinor: bigint;
   packageId: string | null;
+  couponId: string | null;
+  discountUsd: { toFixed(n: number): string };
 }
 
 @Injectable()
 export class CreditsService {
   constructor(
+    @Inject(LOGGER) private readonly logger: Logger,
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(WalletsService) private readonly wallets: WalletsService,
   ) {}
 
   get db() {
     return this.prisma.client;
+  }
+
+  /** What a coupon takes off a top-up for this organization (card 35.5); 422 when it does not apply. */
+  async couponQuote(organizationId: string, code: string, topupUsd: string) {
+    try {
+      return await quoteCoupon(this.db, { code, organizationId, topupUsd });
+    } catch (error) {
+      if (error instanceof CouponError)
+        throw new DiRouterError(error.code === 'already_used' ? 'conflict' : 'validation_failed', {
+          message: error.message,
+        });
+      throw error;
+    }
+  }
+
+  /**
+   * The organization's real payments changed (a top-up was credited or refunded): brings the
+   * reward of the referral that brought it in up to date (card 35.5). Never fails the caller;
+   * the worker's periodic run settles whatever this one could not.
+   */
+  async referralChanged(organizationId: string): Promise<void> {
+    try {
+      const result = await settleReferralOf(this.db, organizationId);
+      if (result) await this.wallets.mirror(result.wallets);
+    } catch (error) {
+      this.logger.warn({ err: error, organizationId }, 'referral reward not settled');
+    }
   }
 
   async #audit(ctx: OrgContext, action: string, targetType: string, targetId: string, diff = {}) {
@@ -325,7 +360,9 @@ export class CreditsService {
    *
    * A plain top-up credits the wallet from `funding`. A package purchase credits the price from
    * `funding` and the bonus from `promo` as one grant with the package's validity and model list,
-   * as they are when the money arrives.
+   * as they are when the money arrives. A top-up with a coupon (card 35.5) credits what was
+   * paid as plain balance and the discount from `promo` as a grant, when the coupon still has a
+   * use left for this organization; otherwise only what was paid.
    */
   async creditPayment(tx: Tx, payment: PaidPayment, walletId: string, providerTxId: string) {
     const amount = payment.amountUsd.toFixed(8);
@@ -345,6 +382,27 @@ export class CreditsService {
     const pkg = payment.packageId
       ? await tx.creditPackage.findUnique({ where: { id: payment.packageId } })
       : null;
+    const discount = payment.discountUsd.toFixed(8);
+    if (
+      !pkg &&
+      payment.couponId &&
+      toUnits(discount) > 0n &&
+      (await redeemCouponInTransaction(tx, {
+        couponId: payment.couponId,
+        organizationId: payment.organizationId,
+        paymentId: payment.id,
+        discountUsd: discount,
+      }))
+    )
+      return grantCreditInTransaction(tx, {
+        ...base,
+        walletId,
+        source: 'coupon',
+        sourceRef: payment.id,
+        plainUsd: amount,
+        funding: [...funding, { walletId: SYSTEM_WALLETS.promo, amountUsd: `-${discount}` }],
+        metadata: { ...base.metadata, couponId: payment.couponId, discountUsd: discount },
+      });
     if (!pkg)
       return postInTransaction(tx, {
         ...base,
