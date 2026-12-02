@@ -1619,11 +1619,89 @@ model Payment {
   completedAt    DateTime?     @map("completed_at") @db.Timestamptz(3)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  refunds      Refund[]
 
   @@unique([provider, providerRef])
   @@index([organizationId, createdAt])
   @@index([status, createdAt])
   @@map("payments")
+}
+
+enum RefundStatus {
+  /// Asked for by the customer, waiting for the operator.
+  PENDING    @map("pending")
+  /// The credit has left the wallet; the provider has not answered yet.
+  PROCESSING @map("processing")
+  SUCCEEDED  @map("succeeded")
+  /// The provider refused; the credit went back to the wallet.
+  FAILED     @map("failed")
+  REJECTED   @map("rejected")
+}
+
+/// Money returned for a wallet top-up (card 35.7). Only unspent credit can be refunded: the
+/// ledger debit (`refund:<id>`, wallet to `funding`) is posted before the provider is asked, and
+/// reversed if the provider refuses.
+model Refund {
+  id                    String       @id
+  paymentId             String       @map("payment_id")
+  organizationId        String       @map("organization_id")
+  status                RefundStatus @default(PENDING)
+  /// Credit taken out of the wallet.
+  amountUsd             Decimal      @map("amount_usd") @db.Decimal(18, 8)
+  /// What goes back to the payer, in the payment's currency (minor units).
+  currency              String
+  amountMinor           BigInt       @map("amount_minor")
+  /// gateway (the payment provider returns the money) | manual (the operator pays it out)
+  method                String
+  /// Carried out without an operator, inside the automatic refund window.
+  automatic             Boolean      @default(false)
+  reason                String?
+  /// The provider's refund id, or the operator's payout reference.
+  providerRef           String?      @map("provider_ref")
+  failureReason         String?      @map("failure_reason")
+  transactionId         String?      @unique @map("transaction_id")
+  reversalTransactionId String?      @map("reversal_transaction_id")
+  requestedById         String?      @map("requested_by_id")
+  decidedById           String?      @map("decided_by_id")
+  createdAt             DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  completedAt           DateTime?    @map("completed_at") @db.Timestamptz(3)
+
+  payment    Payment     @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  creditNote CreditNote?
+
+  @@index([paymentId])
+  @@index([organizationId, createdAt])
+  @@index([status, createdAt])
+  @@map("refunds")
+}
+
+/// Correcting document for a refund (card 35.7): numbered like invoices, it states what was
+/// returned and points at the invoice of the month the payment was made in, when one was issued.
+model CreditNote {
+  id              String   @id
+  /// CN-<year>-<sequence>, gap-free per year.
+  number          String   @unique
+  organizationId  String   @map("organization_id")
+  refundId        String   @unique @map("refund_id")
+  paymentId       String   @map("payment_id")
+  /// The invoice this note corrects; null when the payment's month has not been invoiced.
+  invoiceId       String?  @map("invoice_id")
+  invoiceNumber   String?  @map("invoice_number")
+  amountUsd       Decimal  @map("amount_usd") @db.Decimal(18, 8)
+  currency        String
+  amountMinor     BigInt   @map("amount_minor")
+  reason          String?
+  /// Seller and buyer legal details as they were when the note was issued.
+  seller          Json?
+  buyer           Json?
+  ledgerTransactionId String @map("ledger_transaction_id")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  refund Refund @relation(fields: [refundId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, createdAt])
+  @@map("credit_notes")
 }
 
 /// Operator billing settings (single row, id = "global"): exchange rates, top-up limits and the

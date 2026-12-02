@@ -162,3 +162,215 @@ export async function renewSubscriptions(db: PrismaClient, now = new Date()) {
   }
   return results;
 }
+
+// ───────────── Changing plan mid-period (card 35.7) ─────────────
+
+export interface ProrationInput {
+  oldPriceUsd: string;
+  oldIncludedUsd: string;
+  /** Allowance of the old plan used so far in this period. */
+  usedUsd: string;
+  newPriceUsd: string;
+  newIncludedUsd: string;
+  periodStart: Date;
+  periodEnd: Date;
+  at: Date;
+}
+
+export interface Proration {
+  /** Milliseconds of the period left at the change, and the period's length. */
+  remainingMs: number;
+  periodMs: number;
+  /** Given back for the unused part of the old plan's fee. */
+  creditUsd: string;
+  /** The new plan's fee for the rest of the period. */
+  chargeUsd: string;
+  /** `chargeUsd - creditUsd`: positive is paid from the wallet, negative is credited to it. */
+  netUsd: string;
+  /** The new plan's allowance for the rest of the period. */
+  allowanceUsd: string;
+  /** What `used_usd` becomes, so that exactly `allowanceUsd` of the new plan is left. */
+  usedUsd: string;
+}
+
+/**
+ * The money of a plan change in the middle of a period. The period itself does not move.
+ *
+ * - The unused part of the old fee comes back: `oldPrice × time left / period`, but never more
+ *   than the share of the old allowance that is still unused (a customer who used the whole
+ *   allowance on day one gets nothing back for the remaining days). Rounded down.
+ * - The new plan is paid for the time left: `newPrice × time left / period`, rounded up, and
+ *   brings the same share of its allowance (rounded down).
+ *
+ * Pure and exact (integer arithmetic on 10^-8 dollars and milliseconds).
+ */
+export function prorate(input: ProrationInput): Proration {
+  const periodMs = input.periodEnd.getTime() - input.periodStart.getTime();
+  if (periodMs <= 0) throw new Error('the period has no length');
+  const remainingMs = Math.min(
+    periodMs,
+    Math.max(0, input.periodEnd.getTime() - input.at.getTime()),
+  );
+  const period = BigInt(periodMs);
+  const remaining = BigInt(remainingMs);
+  const oldPrice = toUnits(input.oldPriceUsd);
+  const oldIncluded = toUnits(input.oldIncludedUsd);
+  const used = toUnits(input.usedUsd);
+  const newPrice = toUnits(input.newPriceUsd);
+  const newIncluded = toUnits(input.newIncludedUsd);
+
+  const byTime = (oldPrice * remaining) / period;
+  const unused = oldIncluded > used ? oldIncluded - used : 0n;
+  // A plan without an allowance sells time only.
+  const byAllowance = oldIncluded > 0n ? (oldPrice * unused) / oldIncluded : byTime;
+  const credit = byTime < byAllowance ? byTime : byAllowance;
+  const charge = (newPrice * remaining + period - 1n) / period;
+  const allowance = (newIncluded * remaining) / period;
+  return {
+    remainingMs,
+    periodMs,
+    creditUsd: fromUnits(credit),
+    chargeUsd: fromUnits(charge),
+    netUsd: fromUnits(charge - credit),
+    allowanceUsd: fromUnits(allowance),
+    usedUsd: fromUnits(newIncluded - allowance),
+  };
+}
+
+export type PlanChangeErrorCode = 'no_subscription' | 'same_plan' | 'plan_not_found';
+
+export class PlanChangeError extends Error {
+  constructor(
+    readonly code: PlanChangeErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'PlanChangeError';
+  }
+}
+
+export interface PlanChangeResult {
+  proration: Proration;
+  fromPlanId: string;
+  toPlanId: string;
+  transactionId: string | null;
+  /** Customer wallet after the posting, for the Valkey mirror (absent when no money moved). */
+  wallet?: WalletState;
+}
+
+interface ChangeRow {
+  id: string;
+  organization_id: string;
+  plan_id: string;
+  status: string;
+  period_start: Date;
+  period_end: Date;
+  used: string;
+  price: string;
+  included: string;
+  plan_name: string;
+  wallet_id: string | null;
+}
+
+/** The figures of switching the organization's active subscription to `newPlanId` at `at`. */
+async function planChange(
+  tx: Tx,
+  organizationId: string,
+  newPlanId: string,
+  at: Date,
+  lock: boolean,
+) {
+  const [sub] = await tx.$queryRaw<ChangeRow[]>`
+    SELECT s."id", s."organization_id", s."plan_id", s."status"::text AS "status",
+           s."period_start", s."period_end", s."used_usd"::text AS "used",
+           p."price_usd"::text AS "price", p."included_usd"::text AS "included",
+           p."name" AS "plan_name", w."id" AS "wallet_id"
+      FROM "subscriptions" s
+      JOIN "plans" p ON p."id" = s."plan_id"
+      LEFT JOIN "wallets" w ON w."organization_id" = s."organization_id"
+     WHERE s."organization_id" = ${organizationId}
+     ${lock ? Prisma.sql`FOR UPDATE OF s` : Prisma.empty}`;
+  if (sub?.status !== 'active' || sub.period_end.getTime() <= at.getTime())
+    throw new PlanChangeError('no_subscription', 'no active subscription period to change');
+  if (sub.plan_id === newPlanId)
+    throw new PlanChangeError('same_plan', 'already subscribed to this plan');
+  const plan = await tx.plan.findFirst({ where: { id: newPlanId, active: true } });
+  if (!plan) throw new PlanChangeError('plan_not_found', 'plan not found');
+  const proration = prorate({
+    oldPriceUsd: sub.price,
+    oldIncludedUsd: sub.included,
+    usedUsd: sub.used,
+    newPriceUsd: plan.priceUsd.toFixed(8),
+    newIncludedUsd: plan.includedUsd.toFixed(8),
+    periodStart: sub.period_start,
+    periodEnd: sub.period_end,
+    at,
+  });
+  return { sub, plan, proration };
+}
+
+/** What a plan change would cost or give back right now; changes nothing. */
+export async function quotePlanChange(
+  db: PrismaClient,
+  organizationId: string,
+  newPlanId: string,
+  at: Date = new Date(),
+): Promise<Proration> {
+  return db.$transaction(
+    async (tx) => (await planChange(tx, organizationId, newPlanId, at, false)).proration,
+  );
+}
+
+/**
+ * Switches the active subscription to another plan now, keeping its period. The difference is
+ * one ledger posting of kind `plan` between the wallet and `revenue` (an upgrade is paid from the
+ * plain balance and refused when it does not cover it; a downgrade credits the wallet). A cancel
+ * request is cleared: the customer chose a plan again.
+ */
+export async function changeSubscriptionPlan(
+  db: PrismaClient,
+  organizationId: string,
+  newPlanId: string,
+  at: Date = new Date(),
+): Promise<PlanChangeResult> {
+  return db.$transaction(async (tx: Tx): Promise<PlanChangeResult> => {
+    const { sub, plan, proration } = await planChange(tx, organizationId, newPlanId, at, true);
+    const net = toUnits(proration.netUsd);
+    let transactionId: string | null = null;
+    let wallet: WalletState | undefined;
+    if (net !== 0n) {
+      if (!sub.wallet_id) throw new Error(`organization ${organizationId} has no wallet`);
+      const posted = await postInTransaction(tx, {
+        kind: 'plan',
+        idempotencyKey: `plan-change:${sub.id}:${sub.plan_id}:${plan.id}:${at.toISOString()}`,
+        description: `Plan change ${sub.plan_name} to ${plan.name}`,
+        metadata: {
+          subscriptionId: sub.id,
+          fromPlanId: sub.plan_id,
+          toPlanId: plan.id,
+          periodStart: sub.period_start.toISOString(),
+          periodEnd: sub.period_end.toISOString(),
+          creditUsd: proration.creditUsd,
+          chargeUsd: proration.chargeUsd,
+        },
+        legs: [
+          { walletId: sub.wallet_id, amountUsd: fromUnits(-net) },
+          { walletId: SYSTEM_WALLETS.revenue, amountUsd: fromUnits(net) },
+        ],
+      });
+      transactionId = posted.transactionId;
+      wallet = posted.wallets.find((w) => w.walletId === sub.wallet_id);
+    }
+    await tx.subscription.update({
+      where: { id: sub.id },
+      data: { planId: plan.id, usedUsd: proration.usedUsd, cancelAtPeriodEnd: false },
+    });
+    return {
+      proration,
+      fromPlanId: sub.plan_id,
+      toPlanId: plan.id,
+      transactionId,
+      ...(wallet ? { wallet } : {}),
+    };
+  });
+}
