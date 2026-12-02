@@ -185,6 +185,8 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('auto-recharge and the low-balance
   });
 
   afterAll(async () => {
+    // The payer's browser is gone: drop its keep-alive connections so the server can close at once.
+    app.getHttpServer().closeAllConnections();
     await app.close();
     if (mock.server.listening) await mock.close();
     await smtp.close();
