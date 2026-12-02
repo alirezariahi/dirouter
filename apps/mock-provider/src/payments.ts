@@ -6,7 +6,9 @@
  *   GET /zarinpal/pg/StartPay/:authority?result=OK|NOK (redirects to the callback).
  * Stripe:   POST /stripe/v1/checkout/sessions, GET /stripe/v1/checkout/sessions/:id and the payer's
  *   page GET /stripe/pay/:id?result=paid|cancel, which also delivers a signed webhook.
- * Test hooks: POST /__payments/stripe/:id/expire, GET /__payments.
+ *   POST /stripe/v1/refunds returns money for a paid session (card 35.7).
+ * Test hooks: POST /__payments/stripe/:id/expire, POST /__payments/stripe/refunds/fail,
+ *   GET /__payments.
  */
 import { createHmac, randomBytes } from 'node:crypto';
 
@@ -43,6 +45,10 @@ const token = (prefix: string) => `${prefix}${randomBytes(12).toString('hex')}`;
 export function registerPayments(app: FastifyInstance, options: PaymentMockOptions = {}): void {
   const zarinpal = new Map<string, ZarinpalPayment>();
   const stripe = new Map<string, StripeSession>();
+  /** Cents refunded per session, the answers by idempotency key, and refusals still to give. */
+  const refunded = new Map<string, number>();
+  const refunds = new Map<string, Record<string, unknown>>();
+  let refundFailures = 0;
   let refId = 100_000;
 
   if (!app.hasContentTypeParser('application/x-www-form-urlencoded'))
@@ -178,6 +184,45 @@ export function registerPayments(app: FastifyInstance, options: PaymentMockOptio
     },
   );
 
+  // Refunds (card 35.7): at most what was paid, idempotent by the Idempotency-Key header.
+  app.post<{ Body: Record<string, string> }>('/stripe/v1/refunds', (req, reply) => {
+    if (!req.headers.authorization?.startsWith('Bearer sk_'))
+      return reply.status(401).send({ error: { message: 'Invalid API Key provided' } });
+    const key = String(req.headers['idempotency-key'] ?? '');
+    const seen = key ? refunds.get(key) : undefined;
+    if (seen) return seen;
+    if (refundFailures > 0) {
+      refundFailures--;
+      return reply.status(400).send({ error: { message: 'Refund refused by the mock' } });
+    }
+    const session = [...stripe.values()].find(
+      (s) => s.paymentIntent !== null && s.paymentIntent === req.body.payment_intent,
+    );
+    if (!session) return reply.status(404).send({ error: { message: 'No such payment_intent' } });
+    const amount = Number(req.body.amount);
+    const already = refunded.get(session.id) ?? 0;
+    if (!Number.isInteger(amount) || amount < 1 || already + amount > session.amount)
+      return reply
+        .status(400)
+        .send({ error: { message: 'Refund amount is greater than the unrefunded amount' } });
+    refunded.set(session.id, already + amount);
+    const refund = {
+      id: token('re_'),
+      object: 'refund',
+      amount,
+      status: 'succeeded',
+      payment_intent: session.paymentIntent,
+    };
+    if (key) refunds.set(key, refund);
+    return refund;
+  });
+
+  /** Test hook: the next `count` refunds are refused. */
+  app.post<{ Querystring: { count?: string } }>('/__payments/stripe/refunds/fail', (req) => {
+    refundFailures = Number(req.query.count ?? 1);
+    return { failing: refundFailures };
+  });
+
   app.post<{ Params: { id: string } }>('/__payments/stripe/:id/expire', async (req, reply) => {
     const session = stripe.get(req.params.id);
     if (session?.status !== 'open') return reply.status(404).send({ error: 'not open' });
@@ -189,5 +234,6 @@ export function registerPayments(app: FastifyInstance, options: PaymentMockOptio
   app.get('/__payments', () => ({
     zarinpal: Object.fromEntries(zarinpal),
     stripe: Object.fromEntries([...stripe].map(([id, s]) => [id, sessionView(s)])),
+    stripeRefunded: Object.fromEntries(refunded),
   }));
 }
