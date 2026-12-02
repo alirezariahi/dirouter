@@ -1488,6 +1488,7 @@ model Wallet {
 
   organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   entries      WalletEntry[]
+  grants       CreditGrant[]
 
   @@map("wallets")
 }
@@ -1533,6 +1534,54 @@ model WalletEntry {
   @@map("wallet_entries")
 }
 
+/// Credit with conditions inside a customer wallet (card 35.2): it may expire and may be limited
+/// to some models. The amount is part of the wallet balance (it was posted to the ledger like any
+/// credit); this row earmarks it. Usage spends grants before the plain balance, the one expiring
+/// first; whatever is left at `expiresAt` is posted to the `expired` system wallet.
+model CreditGrant {
+  id                  String    @id
+  walletId            String    @map("wallet_id")
+  /// package | gift | manual | welcome | referral | coupon
+  source              String
+  /// What it came from: the payment, gift code redemption, referral, ...
+  sourceRef           String?   @map("source_ref")
+  amountUsd           Decimal   @map("amount_usd") @db.Decimal(18, 8)
+  remainingUsd        Decimal   @map("remaining_usd") @db.Decimal(18, 8)
+  /// Model ids this credit pays for; empty means every model.
+  allowedModels       String[]  @default([]) @map("allowed_models")
+  expiresAt           DateTime? @map("expires_at") @db.Timestamptz(3)
+  /// Set when the unused rest was posted to the `expired` account.
+  expiredAt           DateTime? @map("expired_at") @db.Timestamptz(3)
+  /// The ledger transaction that credited it, and the one that expired it.
+  transactionId       String    @unique @map("transaction_id")
+  expiryTransactionId String?   @map("expiry_transaction_id")
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Restrict)
+
+  @@index([walletId, expiresAt])
+  @@index([expiresAt])
+  @@map("credit_grants")
+}
+
+/// A package the operator sells (card 35.2): the customer pays `priceUsd` and receives it plus
+/// `bonusPercent` as a credit grant that lasts `validityDays` and pays for `allowedModels` only.
+model CreditPackage {
+  id            String   @id
+  name          String   @unique
+  priceUsd      Decimal  @map("price_usd") @db.Decimal(18, 8)
+  bonusPercent  Decimal  @default(0) @map("bonus_percent") @db.Decimal(6, 2)
+  validityDays  Int      @map("validity_days")
+  /// Model ids; empty means every model.
+  allowedModels String[] @default([]) @map("allowed_models")
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("credit_packages")
+}
+
 enum PaymentStatus {
   PENDING   @map("pending")
   SUCCEEDED @map("succeeded")
@@ -1562,6 +1611,8 @@ model Payment {
   returnUrl      String?       @map("return_url")
   failureReason  String?       @map("failure_reason")
   transactionId  String?       @unique @map("transaction_id")
+  /// Set when the payment buys a credit package (card 35.2) instead of plain credit.
+  packageId      String?       @map("package_id")
   createdById    String?       @map("created_by_id")
   createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -1597,6 +1648,8 @@ model GiftCodeBatch {
   /// How many organizations may redeem each code (1 = single use).
   maxRedemptions  Int       @map("max_redemptions")
   expiresAt       DateTime? @map("expires_at") @db.Timestamptz(3)
+  /// Days the redeemed credit stays valid (card 35.2); null means it never expires.
+  creditValidDays Int?      @map("credit_valid_days")
   revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(3)
   createdById     String?   @map("created_by_id")
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)

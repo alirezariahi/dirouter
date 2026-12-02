@@ -23,6 +23,7 @@ export function createPrismaClient(options: CreatePrismaOptions): PrismaClient {
   return new PrismaClient({ adapter });
 }
 export * from './ledger.js';
+export * from './grants.js';
 export * from './subscriptions.js';
 export * from './invoices.js';
 export * from './tax.js';

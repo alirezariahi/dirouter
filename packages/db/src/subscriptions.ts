@@ -7,6 +7,7 @@
 import { Prisma, type PrismaClient } from '../generated/client/index.js';
 import {
   fromUnits,
+  grantedUnits,
   postInTransaction,
   SYSTEM_WALLETS,
   toUnits,
@@ -112,7 +113,11 @@ export async function startSubscriptionPeriod(
       return { status: 'cancelled', periodStart, periodEnd };
     }
     const price = toUnits(sub.price);
-    if (price > 0n && (!sub.wallet_id || toUnits(sub.balance ?? '0') < price)) {
+    // The fee is paid from the plain balance; credit held by grants (card 35.2) only pays usage.
+    const spendable = sub.wallet_id
+      ? toUnits(sub.balance ?? '0') - (await grantedUnits(tx, sub.wallet_id))
+      : 0n;
+    if (price > 0n && spendable < price) {
       await tx.subscription.update({ where: { id: sub.id }, data: { status: 'PAST_DUE' } });
       return { status: 'past_due', periodStart, periodEnd };
     }

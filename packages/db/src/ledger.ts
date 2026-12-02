@@ -29,6 +29,8 @@ export const SYSTEM_WALLETS = {
   vat: 'wal_system_vat',
   /** Amounts invoiced to postpaid customers and not yet settled (card 26.1). */
   receivable: 'wal_system_receivable',
+  /** Granted credit that reached its expiry date unused (card 35.2). */
+  expired: 'wal_system_expired',
 } as const;
 export type SystemWallet = keyof typeof SYSTEM_WALLETS;
 
@@ -40,7 +42,9 @@ export type TransactionKind =
   | 'refund'
   | 'plan'
   /** An issued invoice's VAT split and, for postpaid customers, its sale (card 26.1). */
-  | 'invoice';
+  | 'invoice'
+  /** The unused rest of a credit grant, taken out of the wallet at its expiry (card 35.2). */
+  | 'expiry';
 
 export type LedgerErrorCode =
   'invalid_amount' | 'unbalanced' | 'wallet_not_found' | 'insufficient_funds';
@@ -105,6 +109,11 @@ export interface PostInput {
   description?: string;
   metadata?: Record<string, unknown>;
   createdById?: string;
+  /**
+   * The caller has already taken this debit out of the wallet's credit grants (usage and expiry
+   * do). Every other debit may only spend the plain balance: what the grants hold stays put.
+   */
+  spendsGrants?: boolean;
 }
 
 export interface WalletState {
@@ -143,6 +152,17 @@ async function lockWallets(tx: Tx, ids: string[]): Promise<Map<string, LockedWal
   for (const id of sorted)
     if (!byId.has(id)) throw new LedgerError('wallet_not_found', `wallet ${id} does not exist`);
   return byId;
+}
+
+/**
+ * Credit earmarked by the wallet's grants (card 35.2), in units. Part of the balance, but only
+ * usage on the right models may spend it; expired grants count until the sweep posts them out.
+ */
+export async function grantedUnits(tx: Tx | PrismaClient, walletId: string): Promise<bigint> {
+  const [row] = await tx.$queryRaw<{ total: string }[]>`
+    SELECT COALESCE(SUM("remaining_usd"), 0)::text AS "total"
+      FROM "credit_grants" WHERE "wallet_id" = ${walletId} AND "remaining_usd" > 0`;
+  return toUnits(row?.total ?? '0');
 }
 
 /** Posts inside an open transaction; the caller owns commit and rollback. */
@@ -187,6 +207,15 @@ export async function postInTransaction(tx: Tx, input: PostInput): Promise<PostR
           'insufficient_funds',
           `wallet ${leg.walletId} has ${fromUnits(before)}, needs ${fromUnits(-amount)}`,
         );
+      if (amount < 0n && !input.spendsGrants) {
+        // The wallet row is locked, so the grants cannot change under this check.
+        const granted = await grantedUnits(tx, leg.walletId);
+        if (after < granted)
+          throw new LedgerError(
+            'insufficient_funds',
+            `wallet ${leg.walletId} has ${fromUnits(before - granted > 0n ? before - granted : 0n)} outside its credit grants, needs ${fromUnits(-amount)}`,
+          );
+      }
       running.set(leg.walletId, after);
       balanceAfter = fromUnits(after);
     }
@@ -217,11 +246,17 @@ export interface UsageCharge {
   walletId: string;
   amountUsd: string;
   metadata?: Record<string, unknown>;
+  /** The model that served the request: grants limited to other models do not pay for it. */
+  modelId?: string | null;
+  /** When the request happened: a grant that had expired by then does not pay for it. */
+  at?: Date;
 }
 
 export interface UsageChargeResult extends PostResult {
   /** Taken from the wallet. */
   collectedUsd: string;
+  /** The part of `collectedUsd` paid from credit grants (card 35.2). */
+  fromGrantsUsd: string;
   /** Served but not collectable (the wallet ran dry); booked to the write-off account. */
   writtenOffUsd: string;
 }
@@ -231,6 +266,10 @@ export interface UsageChargeResult extends PostResult {
  * normally covers it; if it does not (Valkey was down with fail-open, or the request cost more than
  * its reservation), the wallet goes to exactly zero and the rest is written off. The ledger stays
  * balanced either way and the customer balance never goes negative.
+ *
+ * Credit grants (card 35.2) pay first, the one expiring soonest first, but only grants that were
+ * still valid when the request happened and that allow its model. The plain balance pays the rest;
+ * credit held by other grants is never touched, so a shortfall there is written off instead.
  */
 export async function chargeUsage(
   db: PrismaClient,
@@ -251,7 +290,39 @@ export async function chargeUsageInTransaction(
   if (wallet?.kind !== 'customer')
     throw new LedgerError('wallet_not_found', `${charge.walletId} is not a customer wallet`);
   const balance = toUnits(wallet.balance);
-  const collected = balance < amount ? (balance > 0n ? balance : 0n) : amount;
+  const at = charge.at ?? new Date();
+  const grants = await tx.$queryRaw<
+    { id: string; remaining: string; expires_at: Date | null; allowed_models: string[] }[]
+  >`
+    SELECT "id", "remaining_usd"::text AS "remaining", "expires_at", "allowed_models"
+      FROM "credit_grants"
+     WHERE "wallet_id" = ${charge.walletId} AND "remaining_usd" > 0
+     ORDER BY "expires_at" ASC NULLS LAST, "created_at" ASC, "id" ASC
+       FOR UPDATE`;
+  let granted = 0n;
+  let fromGrants = 0n;
+  const used: { id: string; amountUsd: string }[] = [];
+  for (const grant of grants) {
+    const remaining = toUnits(grant.remaining);
+    granted += remaining;
+    const left = amount - fromGrants;
+    if (left <= 0n) continue;
+    if (grant.expires_at && grant.expires_at.getTime() <= at.getTime()) continue;
+    if (
+      grant.allowed_models.length > 0 &&
+      !(charge.modelId && grant.allowed_models.includes(charge.modelId))
+    )
+      continue;
+    const take = remaining < left ? remaining : left;
+    await tx.$executeRaw`
+      UPDATE "credit_grants" SET "remaining_usd" = "remaining_usd" - ${fromUnits(take)}::numeric,
+             "updated_at" = CURRENT_TIMESTAMP WHERE "id" = ${grant.id}`;
+    fromGrants += take;
+    used.push({ id: grant.id, amountUsd: fromUnits(take) });
+  }
+  const plain = balance > granted ? balance - granted : 0n;
+  const rest = amount - fromGrants;
+  const collected = fromGrants + (plain < rest ? plain : rest);
   const writtenOff = amount - collected;
   const legs: LedgerLeg[] = [{ walletId: SYSTEM_WALLETS.revenue, amountUsd: fromUnits(amount) }];
   if (collected > 0n) legs.push({ walletId: charge.walletId, amountUsd: fromUnits(-collected) });
@@ -261,9 +332,19 @@ export async function chargeUsageInTransaction(
     kind: 'usage',
     idempotencyKey: `usage:${charge.requestId}`,
     legs,
-    metadata: { requestId: charge.requestId, ...charge.metadata },
+    spendsGrants: true,
+    metadata: {
+      requestId: charge.requestId,
+      ...charge.metadata,
+      ...(used.length > 0 ? { grants: used } : {}),
+    },
   });
-  return { ...result, collectedUsd: fromUnits(collected), writtenOffUsd: fromUnits(writtenOff) };
+  return {
+    ...result,
+    collectedUsd: fromUnits(collected),
+    fromGrantsUsd: fromUnits(fromGrants),
+    writtenOffUsd: fromUnits(writtenOff),
+  };
 }
 
 /** Creates any missing system wallet (the migration seeds them; this heals a truncated table). */
