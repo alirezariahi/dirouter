@@ -10,7 +10,7 @@ All documentation is in English. Detailed guides live in `code/docs/`. See the [
 - Sprint 6 customer features: [portal sign-in with a mobile number, social accounts and captcha](control-api/portal-signin.md), [provisioning API with management keys](api/provisioning.md)
 - Portal (sprint 6): [public model pages](portal/model-pages.md), [status page and SLOs](portal/status-page.md), [customer notifications and announcements](portal/notifications.md)
 - Sprint 6 pricing: [sale pricing: per request, tiered and by expression](concepts/sale-pricing.md), [cost of a request in the answer and by lookup](gateway/request-cost.md), [customer BYOK](concepts/byok.md)
-- Sprint 6 billing: [credit that expires and credit packages](concepts/credit-grants.md)
+- Sprint 6 billing: [credit that expires and credit packages](concepts/credit-grants.md), [refunds, credit notes and proration](concepts/refunds.md)
 - [Operational runbook](runbook.md) — symptoms, diagnosis, action, and verification for service incidents
 - [Contribution guide](../CONTRIBUTING.md)
 - [Architecture](architecture.md)
