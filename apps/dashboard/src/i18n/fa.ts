@@ -8,6 +8,7 @@ import { s4Fa } from './s4';
 import { endUsersFa } from './end-users';
 import { attributionFa } from './attribution';
 import { quotaFa } from './quota';
+import { statusPageFa } from './status-page';
 import { routingRequestsFa } from './routing-requests';
 import { billingFa } from './billing';
 import { mcpPageFa } from './mcp-page';
@@ -31,6 +32,7 @@ export const fa = {
     analytics: 'تحلیل مصرف',
     live: 'نمای زنده',
     alerts: 'هشدارها',
+    statusPage: 'وضعیت و SLO',
     guardrails: 'گاردریل‌ها',
     playground: 'محیط آزمایش',
     config: 'تنظیمات و نسخه‌ها',
@@ -265,6 +267,7 @@ export const fa = {
   endUsers: endUsersFa,
   attribution: attributionFa,
   quota: quotaFa,
+  statusPage: statusPageFa,
   routingRequests: routingRequestsFa,
   billing: billingFa,
   mcpPage: mcpPageFa,

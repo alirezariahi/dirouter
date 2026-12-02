@@ -123,6 +123,7 @@ const SPRINT2_PAGES = [
   { path: '/analytics', load: () => import('./pages/analytics') },
   { path: '/live', load: () => import('./pages/live') },
   { path: '/alerts', load: () => import('./pages/alerts') },
+  { path: '/status', load: () => import('./pages/status-page') },
   { path: '/guardrails', load: () => import('./pages/guardrails') },
   { path: '/playground', load: () => import('./pages/playground') },
   { path: '/config', load: () => import('./pages/config') },

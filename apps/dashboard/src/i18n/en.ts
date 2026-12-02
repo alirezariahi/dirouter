@@ -9,6 +9,7 @@ import { s4En } from './s4';
 import { endUsersEn } from './end-users';
 import { attributionEn } from './attribution';
 import { quotaEn } from './quota';
+import { statusPageEn } from './status-page';
 import { routingRequestsEn } from './routing-requests';
 import { billingEn } from './billing';
 import { mcpPageEn } from './mcp-page';
@@ -35,6 +36,7 @@ export const en: Widen<Messages> = {
     analytics: 'Analytics',
     live: 'Live view',
     alerts: 'Alerts',
+    statusPage: 'Status & SLOs',
     guardrails: 'Guardrails',
     playground: 'Playground',
     config: 'Settings and versions',
@@ -268,6 +270,7 @@ export const en: Widen<Messages> = {
   endUsers: endUsersEn,
   attribution: attributionEn,
   quota: quotaEn,
+  statusPage: statusPageEn,
   routingRequests: routingRequestsEn,
   billing: billingEn,
   mcpPage: mcpPageEn,

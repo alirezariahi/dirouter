@@ -1,4 +1,5 @@
 import {
+  Activity,
   BarChart3,
   Bell,
   BookOpen,
@@ -30,6 +31,7 @@ export const NAV = [
   { to: '/live', key: 'live', icon: Radio, group: 'monitor' },
   { to: '/logs', key: 'logs', icon: ScrollText, group: 'monitor' },
   { to: '/health', key: 'health', icon: HeartPulse, group: 'monitor' },
+  { to: '/status', key: 'statusPage', icon: Activity, group: 'monitor' },
   { to: '/cost', key: 'cost', icon: Wallet, group: 'monitor' },
   { to: '/providers', key: 'providers', icon: Server, group: 'routing' },
   { to: '/models', key: 'models', icon: Boxes, group: 'routing' },
