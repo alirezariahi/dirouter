@@ -156,6 +156,7 @@ const BILLING_PAGES = [
   { path: 'settings', load: () => import('./pages/billing/settings') },
   { path: 'pricing', load: () => import('./pages/billing/pricing') },
   { path: 'plans', load: () => import('./pages/billing/plans') },
+  { path: 'promotions', load: () => import('./pages/billing/promotions') },
   { path: 'invoices', load: () => import('./pages/billing/invoices') },
   { path: 'profit', load: () => import('./pages/billing/profit') },
   // billing-pages

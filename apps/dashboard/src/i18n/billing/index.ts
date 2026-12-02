@@ -1,4 +1,5 @@
 /** Operator billing pages (cards 25.1, 25.2), merged under the `billing` key. */
+import { growthEn, growthFa } from './growth';
 import { salesEn, salesFa } from './sales';
 
 export const billingFa = {
@@ -16,6 +17,7 @@ export const billingFa = {
     giftCodes: 'کدهای هدیه',
     pricing: 'قیمت‌گذاری',
     plans: 'پلن و اشتراک',
+    promotions: 'بسته و اعتبار هدیه',
     invoices: 'فاکتورها',
     profit: 'گزارش سود',
     settings: 'درگاه و نرخ ارز',
@@ -36,6 +38,7 @@ export const billingFa = {
     refund: 'بازپرداخت',
     plan: 'هزینهٔ پلن',
     usage: 'مصرف',
+    expiry: 'انقضای اعتبار',
   },
   ledger: {
     title: 'دفتر کل',
@@ -202,6 +205,7 @@ export const billingFa = {
     },
   },
   ...salesFa,
+  ...growthFa,
 } as const;
 
 export const billingEn = {
@@ -219,6 +223,7 @@ export const billingEn = {
     giftCodes: 'Gift codes',
     pricing: 'Pricing',
     plans: 'Plans and subscriptions',
+    promotions: 'Packages and gift credit',
     invoices: 'Invoices',
     profit: 'Profit report',
     settings: 'Gateways and rates',
@@ -239,6 +244,7 @@ export const billingEn = {
     refund: 'Refund',
     plan: 'Plan fee',
     usage: 'Usage',
+    expiry: 'Credit expiry',
   },
   ledger: {
     title: 'Ledger',
@@ -405,4 +411,5 @@ export const billingEn = {
     },
   },
   ...salesEn,
+  ...growthEn,
 };

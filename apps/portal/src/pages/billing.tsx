@@ -9,6 +9,7 @@ import { query } from '../lib/router';
 import { orgId } from '../lib/session';
 import { Button, Card, Field, Mono, Notice } from '../lib/ui';
 import { useWallet } from '../lib/wallet';
+import { CreditsCards } from './credits';
 
 interface Options {
   providers: ('zarinpal' | 'stripe')[];
@@ -184,6 +185,8 @@ export function BillingPage() {
           </form>
         </Card>
       </div>
+
+      <CreditsCards providers={options.data?.providers ?? []} />
 
       {(plans.data?.length ?? 0) > 0 && (
         <Card title={t.plans}>
