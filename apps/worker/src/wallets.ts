@@ -20,9 +20,11 @@ import {
   allowanceLeft,
   chargeUsageInTransaction,
   checkLedger,
+  expireGrants,
   fromUnits,
   issueInvoice,
   leftOf,
+  mirroredGrants,
   organizationsToInvoice,
   previousPeriod,
   type PrismaClient,
@@ -72,7 +74,7 @@ export async function chargeWallet(
   if (!walletId) return { charged: false };
   const r = withScripts(redis);
   const amount = toUnits(chargeOf(event));
-  const release = (state?: { balanceUsd: string; version: number }, quota = 0n) =>
+  const release = (state?: { balanceUsd: string; version: number }, quota = 0n, grants = '[]') =>
     r.walletApply(
       walletKey(walletId),
       walletHoldsKey(walletId),
@@ -80,6 +82,7 @@ export async function chargeWallet(
       state ? usdToUnits(state.balanceUsd) : 0,
       state?.version ?? -1,
       Number(quota),
+      grants,
     );
   if (amount <= 0n) {
     // Nothing to post; make sure no reservation is left behind for this request.
@@ -115,6 +118,9 @@ export async function chargeWallet(
         requestId: event.requestId,
         walletId,
         amountUsd: fromUnits(remainder),
+        // Credit grants (card 35.2) pay first, when they allow this model and were still valid.
+        modelId: event.resolvedModelId,
+        at,
         metadata: {
           organizationId: event.organizationId,
           projectId: event.projectId,
@@ -137,6 +143,7 @@ export async function chargeWallet(
     return {
       state,
       quota: await allowanceLeft(tx, event.organizationId, new Date()),
+      grants: await mirroredGrants(tx, walletId),
       covered,
       charged,
     };
@@ -146,7 +153,7 @@ export async function chargeWallet(
     await release();
     return { charged: false };
   }
-  await release(outcome.state, outcome.quota);
+  await release(outcome.state, outcome.quota, outcome.grants);
   const writtenOff = outcome.charged?.writtenOffUsd ?? '0.00000000';
   if (writtenOff !== '0.00000000')
     logger.warn(
@@ -183,6 +190,7 @@ export async function syncWallets(
       w.version,
       now(),
       Number(quota),
+      await mirroredGrants(db, w.id),
     );
   }
   return { wallets: wallets.length, heldUnits };
@@ -217,10 +225,45 @@ export async function renewPlans(db: PrismaClient, redis: Redis, now = new Date(
       usdToUnits(result.wallet.balanceUsd),
       result.wallet.version,
       Number(quota),
+      await mirroredGrants(db, result.wallet.walletId),
     );
   }
   const count = (status: string) => results.filter((x) => x.status === status).length;
   return { renewed: count('active'), pastDue: count('past_due'), cancelled: count('cancelled') };
+}
+
+/** How long after its expiry date a grant is posted out; late usage events still find it. */
+export const EXPIRY_GRACE_MS = 5 * 60_000;
+
+/**
+ * Posts expired credit grants out of their wallets (card 35.2) and mirrors the new balances.
+ * The grant stopped paying at its expiry date already; this only settles the books.
+ */
+export async function expireCredit(
+  db: PrismaClient,
+  redis: Redis,
+  now = new Date(),
+  graceMs = EXPIRY_GRACE_MS,
+) {
+  const r = withScripts(redis);
+  const result = await expireGrants(db, now, { graceMs });
+  for (const w of result.wallets) {
+    const wallet = await db.wallet.findUnique({
+      where: { id: w.walletId },
+      select: { organizationId: true },
+    });
+    const quota = wallet?.organizationId ? await allowanceLeft(db, wallet.organizationId, now) : 0n;
+    await r.walletApply(
+      walletKey(w.walletId),
+      walletHoldsKey(w.walletId),
+      '',
+      usdToUnits(w.balanceUsd),
+      w.version,
+      Number(quota),
+      await mirroredGrants(db, w.walletId),
+    );
+  }
+  return { expired: result.expired, expiredUsd: result.expiredUsd };
 }
 
 /** Issues last month's invoices (card 19.6); invoices already issued are left as they are. */

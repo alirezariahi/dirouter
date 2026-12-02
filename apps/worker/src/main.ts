@@ -33,6 +33,7 @@ import { runCatalogSync } from './catalog-sync.js';
 import {
   auditLedger,
   chargeWallet,
+  expireCredit,
   issueMonthlyInvoices,
   renewPlans,
   syncWallets,
@@ -220,6 +221,7 @@ const jobs: Record<string, () => Promise<unknown>> = {
   'wallet-sync': () => syncWallets(db, connection),
   'ledger-audit': () => auditLedger(db, logger),
   'plan-renewals': () => renewPlans(db, connection),
+  'credit-expiry': () => expireCredit(db, connection),
   'invoices-monthly': () => issueMonthlyInvoices(db),
   'mcp-retention': () => dropOldMcpCalls(db, env.MCP_CALL_RETENTION_DAYS),
   'body-partitions': () => ensureBodyPartitions(mdb, 3),
@@ -284,6 +286,8 @@ const schedule = {
   'wallet-sync': { every: 60_000 },
   'ledger-audit': { every: 3_600_000 },
   'plan-renewals': { every: 300_000 },
+  // Expired credit grants leave their wallets (card 35.2).
+  'credit-expiry': { every: 60_000 },
   // Daily, so a missed run (worker down on the 1st) is caught up the next day; issuing is idempotent.
   'invoices-monthly': { pattern: '30 2 * * *', tz: 'UTC' },
   'mcp-retention': { pattern: '47 3 * * *', tz: 'UTC' },
