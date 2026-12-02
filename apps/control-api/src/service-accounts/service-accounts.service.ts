@@ -280,6 +280,8 @@ export class ServiceAccountsService {
       scopes: string[];
       expiresInDays: number | null;
       allowedIps: string[];
+      /** `provisioning` for a customer's management key (card 36.3); default `management`. */
+      kind?: 'management' | 'provisioning' | undefined;
     },
   ) {
     const { account, membership } = await this.#find(ctx, serviceAccountId);
@@ -313,6 +315,7 @@ export class ServiceAccountsService {
         tokenHash: secret.hash,
         prefix: secret.prefix,
         scopes,
+        ...(input.kind ? { kind: input.kind } : {}),
         allowedIps: input.allowedIps,
         expiresAt,
         createdById: ctx.userId,

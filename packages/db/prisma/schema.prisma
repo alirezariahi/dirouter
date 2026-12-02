@@ -1029,6 +1029,9 @@ model ManagementToken {
   tokenHash        String    @unique @map("token_hash")
   prefix           String
   scopes           String[]
+  /// `management` (issued for a service account in the dashboard) or `provisioning` (a customer's
+  /// management key from the portal, card 36.3, which owns its service account).
+  kind             String    @default("management")
   /// Addresses or CIDR ranges the token may be used from; empty means anywhere.
   allowedIps       String[]  @default([]) @map("allowed_ips")
   expiresAt        DateTime? @map("expires_at") @db.Timestamptz(3)

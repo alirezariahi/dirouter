@@ -82,6 +82,19 @@ export class ManagementTokenAuth {
   constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
 
   /**
+   * The organization a token belongs to, or undefined for an unknown one. Routes without `:orgId`
+   * (the provisioning API, card 36.3) use it to find the organization before `authenticate` runs
+   * its full checks.
+   */
+  async organizationOf(token: string): Promise<string | undefined> {
+    const row = await this.prisma.client.managementToken.findUnique({
+      where: { tokenHash: hashManagementToken(token) },
+      select: { organizationId: true },
+    });
+    return row?.organizationId;
+  }
+
+  /**
    * Validates a management token for this request and records its use. The token only opens routes
    * of its own organization; OrgGuard then checks its scopes against the route's permission.
    */
