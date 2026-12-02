@@ -27,7 +27,7 @@ import {
   RetryBudget,
   type TaskType,
 } from '@dirouter/routing';
-import { type DiRouterError, type Keyring, type Logger, prefixedId } from '@dirouter/shared';
+import { DiRouterError, type Keyring, type Logger, prefixedId } from '@dirouter/shared';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import type { Redis } from 'ioredis';
@@ -46,6 +46,7 @@ import {
 } from './route-request.js';
 import { balanceForProbe } from './balance.js';
 import { handleCountTokens, handleProxy } from './proxy.js';
+import { RecentRequests, requestDetails, RequestLogClient } from './request-cost.js';
 import { BudgetGuard } from './budget-guard.js';
 import { WalletGuard } from './wallet-guard.js';
 import { McpGateway } from './mcp/gateway.js';
@@ -177,12 +178,22 @@ export function buildGateway(opts: GatewayOptions) {
   // Shutdown cycle (card 5.8): draining and the forced-disconnect signal for remaining requests.
   const shutdown = new AbortController();
   const lifecycle = { draining: false, signal: shutdown.signal };
-  const deliverUsage =
+  const sendUsage =
     opts.emitUsage ??
     ((event: UsageEvent) => {
       // The default log is metadata only; usage does not include prompt/response or secrets.
       opts.logger.info({ requestId: event.requestId }, 'usage event emitted locally');
     });
+  // The requests this replica just served, for `GET /v1/requests/:id` (card 36.5).
+  const recentRequests = new RecentRequests();
+  const deliverUsage = (event: UsageEvent) => {
+    recentRequests.remember(event);
+    sendUsage(event);
+  };
+  const requestLog =
+    opts.controlApiUrl && opts.internalToken
+      ? new RequestLogClient({ baseUrl: opts.controlApiUrl, internalToken: opts.internalToken })
+      : undefined;
   // Canary rollbacks shared between replicas (card 32.3).
   const splits = new SplitSync({ store, redis: opts.limiterRedis, logger: opts.logger });
   const instance = opts.instance ?? hostname();
@@ -519,6 +530,54 @@ export function buildGateway(opts: GatewayOptions) {
       return reply.status(e.status ?? 401).send(e.toOpenAI?.() ?? {});
     }
   });
+
+  // Cost, provider and tokens of one request by its id (card 36.5): the `x-request-id` of the
+  // answer. `/v1/generation?id=` is the same lookup under the name OpenRouter clients use.
+  const lookupRequest = async (
+    req: FastifyRequest,
+    reply: FastifyReply,
+    id: string | undefined,
+  ) => {
+    const config = store.current;
+    try {
+      if (!config) throw new DiRouterError('service_unavailable', { message: 'not ready' });
+      const key = authenticate(config, extractApiKey(req.headers), opts.pepper, req.ip);
+      if (!id || !/^[\w.-]{1,128}$/.test(id))
+        throw new DiRouterError('invalid_request', {
+          message: 'A request id is required',
+          param: 'id',
+          status: 400,
+        });
+      // A key reads the requests of its own project only; the id alone never opens a request.
+      const recent = recentRequests.find(key.organizationId, id);
+      if (recent && recent.projectId === key.projectId)
+        return requestDetails(recent, config.snapshot);
+      const stored = recent
+        ? undefined
+        : await requestLog
+            ?.find({ organizationId: key.organizationId, projectId: key.projectId }, id)
+            .catch((error: unknown) => {
+              opts.logger.warn({ err: error, requestId: req.id }, 'request log lookup failed');
+              throw new DiRouterError('service_unavailable', {
+                message: 'The request log is not reachable, retry',
+              });
+            });
+      if (stored) return stored;
+      throw new DiRouterError('not_found', {
+        message:
+          'No such request for this key. Usage is recorded a moment after the answer ends; retry shortly',
+      });
+    } catch (error) {
+      const e = error as { status?: number; toOpenAI?: () => unknown };
+      return reply.status(e.status ?? 500).send(e.toOpenAI?.() ?? {});
+    }
+  };
+  app.get('/v1/requests/:id', (req, reply) =>
+    lookupRequest(req, reply, (req.params as { id?: string }).id),
+  );
+  app.get('/v1/generation', (req, reply) =>
+    lookupRequest(req, reply, (req.query as { id?: string }).id),
+  );
 
   // MCP gateway (card 20.1): Streamable HTTP, authenticated with the virtual key.
   const mcp = new McpGateway({

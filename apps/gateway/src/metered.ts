@@ -32,6 +32,7 @@ import type { FastifyRequest } from 'fastify';
 import { authenticate, extractApiKey } from './auth.js';
 import { resolveCredentialKey, tokenFailure } from './credential-tokens.js';
 import { chargeUnits, chargeUsd } from './pricing.js';
+import { COST_HEADER, wantsCost } from './request-cost.js';
 import { type ProxyDeps, toClientError } from './proxy.js';
 import { admitRequest, type Spent } from './spend-guard.js';
 import { attributionFields, requestAttribution } from './attribution.js';
@@ -451,7 +452,11 @@ export async function runMetered<T>(
       value: result.value,
       candidate: result.candidate,
       metering,
-      headers: admission.headers,
+      // The charge of this request for a client that asked for it (card 36.5); these answers are
+      // the provider's own shape, so the cost travels in a header instead of the body.
+      headers: wantsCost(req)
+        ? { ...admission.headers, [COST_HEADER]: charged }
+        : admission.headers,
     };
   } finally {
     deps.lifecycle?.signal.removeEventListener('abort', onShutdown);

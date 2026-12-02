@@ -22,7 +22,6 @@ import {
   type VirtualKeyConfig,
 } from '@dirouter/contracts';
 import {
-  computeCostUsd,
   estimateRequestTokens,
   pricingForServiceTier,
   estimateUsage,
@@ -94,7 +93,13 @@ import { authenticate, extractApiKey } from './auth.js';
 import type { ConfigStore, LoadedConfig } from './config-store.js';
 import type { GatewayMetrics } from './metrics.js';
 import type { BudgetGuard } from './budget-guard.js';
-import { chargeUsd } from './pricing.js';
+import {
+  billRequest,
+  wantsCost,
+  withStreamCost,
+  withUsageCost,
+  ZERO_USAGE,
+} from './request-cost.js';
 import { type WalletGuard, worstCaseChargeUsd } from './wallet-guard.js';
 import type { RateLimiter } from './rate-limiter.js';
 import { admitRequest, budgetScopes, type Spent } from './spend-guard.js';
@@ -473,6 +478,8 @@ export async function handleProxy(
   deps: ProxyDeps,
 ): Promise<void> {
   const state: { capture?: BodyCapture } = {};
+  // Reads the cost opt-in (card 36.5) before the body is parsed: it is not a model parameter.
+  wantsCost(req);
   try {
     await proxyRequest(api, req, reply, deps, state);
   } finally {
@@ -1209,9 +1216,19 @@ async function proxyRequest(
       .header('x-dirouter-cache', cacheKind ?? 'exact')
       .header('x-dirouter-model', firstCandidate?.model.slug ?? cached.model);
     // A streaming client gets a real SSE replay, never a JSON body (card 13.1).
+    // The cost of the answer, when the client asked for it (card 36.5): the cache share of the
+    // sale price, the same call that fills the usage event below.
+    const cachedCost = wantsCost(req)
+      ? billRequest(firstCandidate?.model, cached.usage ?? ZERO_USAGE, {
+          ok: true,
+          cacheHit: true,
+          priceMultiplier: key.priceMultiplier,
+        }).chargeUsd
+      : undefined;
     if (canonical.stream) {
       const includeUsage =
         api === 'anthropic.messages' ||
+        cachedCost !== undefined ||
         (req.body as { stream_options?: { include_usage?: boolean } } | undefined)?.stream_options
           ?.include_usage === true;
       const encoder = streamEncoderFor(api, canonical, includeUsage);
@@ -1219,7 +1236,7 @@ async function proxyRequest(
       for (const ev of replayEvents(cached)) body += encoder.push(ev);
       if (encoder.usage === undefined && cached.usage)
         body += encoder.push({ type: 'usage', usage: cached.usage });
-      body += encoder.end();
+      body += cachedCost === undefined ? encoder.end() : withStreamCost(encoder.end(), cachedCost);
       void reply
         .header('content-type', 'text/event-stream; charset=utf-8')
         .header('cache-control', 'no-cache')
@@ -1227,7 +1244,10 @@ async function proxyRequest(
         .status(200)
         .send(body);
     } else {
-      reply.status(200).send(encodeResponse(api, cached, canonical.model, canonical.tools));
+      const encoded = encodeResponse(api, cached, canonical.model, canonical.tools);
+      reply
+        .status(200)
+        .send(cachedCost === undefined ? encoded : withUsageCost(api, encoded, cachedCost));
     }
     // A replayed stream is kept as the one JSON answer it was built from, like a live stream.
     capture?.setResponse(encodeResponse(api, cached, canonical.model, canonical.tools), {
@@ -1473,8 +1493,11 @@ async function runRoute(
   const dropParams = dropParamsFor(req.headers, req.body, key);
   const retry = route.combo?.retry ?? settings.defaultRetry;
   const baseTimeouts = mergeTimeouts(settings.defaultTimeouts, route.combo?.timeouts);
+  // The client asked for the cost of the request in its answer (card 36.5).
+  const wantCost = wantsCost(req);
   const includeUsage =
     api === 'anthropic.messages' ||
+    wantCost ||
     (req.body as { stream_options?: { include_usage?: boolean } } | undefined)?.stream_options
       ?.include_usage === true;
 
@@ -1701,6 +1724,16 @@ async function runRoute(
         reply,
         {
           includeUsage,
+          ...(wantCost
+            ? {
+                cost: (usage: CanonicalUsage, serviceTier: string | undefined) =>
+                  billRequest(candidate.model, usage, {
+                    ok: true,
+                    serviceTier,
+                    priceMultiplier: key.priceMultiplier,
+                  }).chargeUsd,
+              }
+            : {}),
           started,
           requestId,
           heartbeatMs: deps.heartbeatMs ?? 15_000,
@@ -1923,9 +1956,20 @@ async function runRoute(
             response: outcome.response,
             ttlSeconds: semantic.ttlSeconds,
           });
-        reply
-          .status(200)
-          .send(encodeResponse(api, outcome.response, canonical.model, canonical.tools));
+        const encoded = encodeResponse(api, outcome.response, canonical.model, canonical.tools);
+        reply.status(200).send(
+          wantCost
+            ? withUsageCost(
+                api,
+                encoded,
+                billRequest(result.candidate.model, outcome.response.usage, {
+                  ok: true,
+                  serviceTier: outcome.response.serviceTier,
+                  priceMultiplier: key.priceMultiplier,
+                }).chargeUsd,
+              )
+            : encoded,
+        );
         ctx.finishSpan('ok', {
           'gateway.provider': result.candidate.provider.slug,
           'gateway.resolved_model': result.candidate.model.slug,
@@ -2106,6 +2150,8 @@ async function pipeStream(
   reply: FastifyReply,
   opts: {
     includeUsage: boolean;
+    /** What the caller is charged for this usage; set when the client asked for it (card 36.5). */
+    cost?: (usage: CanonicalUsage, serviceTier: string | undefined) => string;
     started: number;
     requestId: string;
     heartbeatMs: number;
@@ -2333,7 +2379,12 @@ async function pipeStream(
     const usageEstimated = encoder.usage === undefined;
     const usage = encoder.usage ?? estimateUsage(canonical, output.join(''));
     if (usageEstimated) await write(encoder.push({ type: 'usage', usage }));
-    await write(encoder.end());
+    // The last usage-carrying event of the stream also carries the cost (card 36.5).
+    await write(
+      opts.cost
+        ? withStreamCost(encoder.end(), opts.cost(usage, decoder.serviceTier))
+        : encoder.end(),
+    );
     raw.end();
     const assembled = assembler.result(usage);
     return {
@@ -2427,19 +2478,14 @@ function emitUsageEvent(
     // Flex and priority requests are priced at the tier's rates (card 31.5).
     const tier =
       e.serviceTier === 'flex' || e.serviceTier === 'priority' ? e.serviceTier : undefined;
-    const priced = e.candidate
-      ? { ...e.candidate.model, pricing: pricingForServiceTier(e.candidate.model.pricing, tier) }
-      : undefined;
-    const costUsd =
-      priced && e.ok && e.cacheHit !== true ? computeCostUsd(usage, priced.pricing) : '0';
-    // Sale price (card 19.4): what the customer pays for this request.
-    const charge =
-      priced && e.ok
-        ? chargeUsd(usage, priced, {
-            groupMultiplier: e.key.priceMultiplier,
-            cacheHit: e.cacheHit === true,
-          })
-        : '0.00000000';
+    // Cost, and the sale price the customer pays (card 19.4); an answer that carries its cost
+    // (card 36.5) was priced by this same call with the same usage.
+    const { costUsd, chargeUsd: charge } = billRequest(e.candidate?.model, usage, {
+      ok: e.ok,
+      cacheHit: e.cacheHit,
+      serviceTier: e.serviceTier,
+      priceMultiplier: e.key.priceMultiplier,
+    });
     const event: UsageEvent = {
       schemaVersion: USAGE_EVENT_SCHEMA_VERSION,
       eventId: ulid(),
