@@ -131,6 +131,20 @@ describe('usage batch writer', () => {
     expect(toRequestLogRow(event(7))).not.toHaveProperty('serviceTier');
   });
 
+  it("marks a request the customer's own provider key served (BYOK, card 35.8)", () => {
+    const byok = event(8, {
+      costUsd: '0',
+      chargeUsd: '0.00000025',
+      byok: { keyId: 'cpk_1', feePercent: '5' },
+    });
+    expect(toRequestLogRow(byok)).toMatchObject({
+      byokKeyId: 'cpk_1',
+      costUsd: '0',
+      chargeUsd: '0.00000025',
+    });
+    expect(toRequestLogRow(event(9))).not.toHaveProperty('byokKeyId');
+  });
+
   it('writes concurrent events in one transaction and reports the touched hours', async () => {
     const f = fakeDb();
     const marked: string[] = [];

@@ -31,7 +31,15 @@ import type { FastifyRequest } from 'fastify';
 
 import { authenticate, extractApiKey } from './auth.js';
 import { resolveCredentialKey, tokenFailure } from './credential-tokens.js';
-import { chargeUnits, chargeUsd } from './pricing.js';
+import {
+  BYOK_FALLBACK_ON,
+  BYOK_HEADER,
+  byokFeeUnits,
+  byokKeyOf,
+  byokPlan,
+  executeWithByok,
+} from './byok.js';
+import { chargeUnits } from './pricing.js';
 import { COST_HEADER, wantsCost } from './request-cost.js';
 import { type ProxyDeps, toClientError } from './proxy.js';
 import { admitRequest, type Spent } from './spend-guard.js';
@@ -200,6 +208,9 @@ export async function runMetered<T>(
     admission.cancel();
   };
 
+  // Customer BYOK (card 35.8): the route's targets with this organization's own provider keys.
+  const byok = byokPlan(config.snapshot, key, candidates);
+
   // Prepaid wallet (card 19.1): reserve the worst case at the most expensive candidate's price.
   const walletId = key.walletId;
   if (walletId && deps.wallets) {
@@ -211,6 +222,8 @@ export async function runMetered<T>(
       });
       if (charge > worst) worst = charge;
     }
+    // Without fallback only the customer's own keys can serve it, at the BYOK fee.
+    if (byok && !byok.fallback) worst = byokFeeUnits(worst, byok.feePercent);
     const reservation = await deps.wallets.reserve(walletId, requestId, formatUsd(worst));
     if (!reservation.ok) {
       releaseAdmission();
@@ -357,28 +370,48 @@ export async function runMetered<T>(
 
   let spent: Spent = { tokens: 0, costUsd: '0' };
   try {
-    const result = await executeWithFallback(candidates, attempt, {
-      retry: settings.defaultRetry,
-      fallbackOn: route.fallbackOn,
-      deadline: started + timeouts.totalMs,
-      budget: deps.budget,
-      health: deps.store.healthRegistry,
-      signal: clientGone.signal,
-    });
+    // The customer's own keys first, apart from the platform's health registry (BYOK, card 35.8);
+    // the platform route follows only when the keys allow fallback.
+    const result = await executeWithByok(
+      byok,
+      (own) =>
+        executeWithFallback(own, attempt, {
+          retry: settings.defaultRetry,
+          fallbackOn: BYOK_FALLBACK_ON,
+          deadline: started + timeouts.totalMs,
+          budget: deps.budget,
+          signal: clientGone.signal,
+        }),
+      () =>
+        executeWithFallback(candidates, attempt, {
+          retry: settings.defaultRetry,
+          fallbackOn: route.fallbackOn,
+          deadline: started + timeouts.totalMs,
+          budget: deps.budget,
+          health: deps.store.healthRegistry,
+          signal: clientGone.signal,
+        }),
+    );
+    // Served by the customer's own key: the platform paid nothing, the customer pays the fee.
+    const byokKey = result.ok ? byokKeyOf(result.candidate) : undefined;
+    const byokFee = byokKey && byok ? byok.feePercent : undefined;
 
     const metering: Metering = result.ok
       ? input.meter(result.value, result.candidate)
       : { usage: {}, estimated: false };
     const usage = fullUsage(metering.usage);
     const failure = result.ok ? undefined : toClientError(result.error, result.reason);
-    const costUsd = result.ok
-      ? computeCostUsd(usage, result.candidate.model.pricing, metering.media)
-      : '0';
-    if (result.ok)
-      charged = chargeUsd(usage, result.candidate.model, {
+    const costUsd =
+      result.ok && byokFee === undefined
+        ? computeCostUsd(usage, result.candidate.model.pricing, metering.media)
+        : '0';
+    if (result.ok) {
+      const price = chargeUnits(usage, result.candidate.model, {
         groupMultiplier: key.priceMultiplier,
         media: metering.media,
       });
+      charged = formatUsd(byokFee === undefined ? price : byokFeeUnits(price, byokFee));
+    }
     spent = {
       tokens: usage.inputTokens + usage.outputTokens,
       inputTokens: usage.inputTokens,
@@ -411,6 +444,9 @@ export async function runMetered<T>(
       usage,
       costUsd,
       chargeUsd: charged,
+      ...(byokKey && byokFee !== undefined
+        ? { byok: { keyId: byokKey.id, feePercent: byokFee } }
+        : {}),
       ...attributionFields(attribution),
       usageEstimated: result.ok && metering.estimated,
       ...(metering.media ? { media: metering.media } : {}),
@@ -454,9 +490,11 @@ export async function runMetered<T>(
       metering,
       // The charge of this request for a client that asked for it (card 36.5); these answers are
       // the provider's own shape, so the cost travels in a header instead of the body.
-      headers: wantsCost(req)
-        ? { ...admission.headers, [COST_HEADER]: charged }
-        : admission.headers,
+      headers: {
+        ...admission.headers,
+        ...(wantsCost(req) ? { [COST_HEADER]: charged } : {}),
+        ...(byokKey ? { [BYOK_HEADER]: 'true' } : {}),
+      },
     };
   } finally {
     deps.lifecycle?.signal.removeEventListener('abort', onShutdown);

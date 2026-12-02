@@ -1,0 +1,159 @@
+/**
+ * Customer BYOK (card 35.8): a customer organization brings its own key for a platform provider.
+ *
+ * - **Routing.** For a request of that organization, every route target on such a provider gets a
+ *   twin that calls the same upstream model with the customer's key (and the customer's endpoint,
+ *   when it gave one). The twins are tried first, in the route's order.
+ * - **Fallback is optional and per key.** When every twin failed and all of the keys involved
+ *   allow it, the request runs on the platform's own credentials as it would have without BYOK,
+ *   at the normal price. Otherwise the customer's error is the answer and no platform credential
+ *   is ever called. A request the upstream refused for what it contains (bad request, content
+ *   filter, context length) is not sent again.
+ * - **Billing.** A request served by a customer key costs the platform nothing (`costUsd` 0) and
+ *   is charged `feePercent` of the normal sale price; the usage event names the key (`byok`).
+ * - **Isolation.** A twin is built only from keys whose `organizationId` is the organization of
+ *   the virtual key that authenticated the request. Keys are indexed per organization once per
+ *   snapshot; there is no lookup by provider alone.
+ * - **No shared state with platform traffic.** BYOK attempts do not feed the platform's circuit
+ *   breakers, cooldowns, provider concurrency slots or sticky sessions: a customer's broken key
+ *   cannot take a provider away from everyone else, and its traffic does not use platform
+ *   capacity. A customer endpoint is reached under the SSRF guard (public addresses only), without
+ *   the platform's outbound proxy.
+ */
+import type {
+  ConfigSnapshot,
+  CustomerKeyConfig,
+  UpstreamErrorClass,
+  VirtualKeyConfig,
+} from '@dirouter/contracts';
+import type { Candidate, ExecuteResult } from '@dirouter/routing';
+import { parseUsd } from '@dirouter/shared';
+
+export const BYOK_HEADER = 'x-dirouter-byok';
+
+/** Failures of a customer key after which the platform's capacity may serve the request. */
+const FALLBACK_CLASSES: ReadonlySet<UpstreamErrorClass> = new Set([
+  'rate_limit',
+  'overloaded',
+  'server',
+  'timeout',
+  'connection',
+  'auth',
+  'not_found',
+]);
+/** Between a customer's own keys (a combo over several providers) every such failure moves on. */
+export const BYOK_FALLBACK_ON: UpstreamErrorClass[] = [...FALLBACK_CLASSES];
+
+type KeyIndex = Map<string, Map<string, CustomerKeyConfig>>;
+const indexes = new WeakMap<ConfigSnapshot, KeyIndex>();
+
+/** organization → provider → key, built once per snapshot. */
+function keyIndex(snapshot: ConfigSnapshot): KeyIndex {
+  let index = indexes.get(snapshot);
+  if (!index) {
+    index = new Map();
+    for (const key of snapshot.byok?.keys ?? []) {
+      const own = index.get(key.organizationId) ?? new Map<string, CustomerKeyConfig>();
+      own.set(key.providerId, key);
+      index.set(key.organizationId, own);
+    }
+    indexes.set(snapshot, index);
+  }
+  return index;
+}
+
+const served = new WeakMap<object, CustomerKeyConfig>();
+
+/** The customer key a candidate calls with, when it is a BYOK twin. */
+export function byokKeyOf(candidate: Candidate | undefined): CustomerKeyConfig | undefined {
+  return candidate ? served.get(candidate.credential) : undefined;
+}
+
+export interface ByokPlan {
+  /** The route's targets with the customer's keys, in route order. */
+  candidates: Candidate[];
+  /** Every key involved lets the platform's capacity take over when it fails. */
+  fallback: boolean;
+  feePercent: string;
+}
+
+/**
+ * The BYOK twins of a route for the organization of `key`; undefined when that organization has
+ * no key for any provider on the route.
+ */
+export function byokPlan(
+  snapshot: ConfigSnapshot,
+  key: Pick<VirtualKeyConfig, 'organizationId'>,
+  candidates: readonly Candidate[],
+): ByokPlan | undefined {
+  const own = snapshot.byok ? keyIndex(snapshot).get(key.organizationId) : undefined;
+  if (!own || !snapshot.byok) return undefined;
+  const twins: Candidate[] = [];
+  const seen = new Set<string>();
+  let fallback = true;
+  for (const candidate of candidates) {
+    const customerKey = own.get(candidate.provider.id);
+    // The index is per organization already; this is the isolation rule stated once more where
+    // the key is about to be used.
+    if (customerKey?.organizationId !== key.organizationId) continue;
+    // One twin per model: the platform's several credentials are one customer key here.
+    const id = `${candidate.model.id}|${customerKey.id}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    fallback &&= customerKey.fallback;
+    const credential = {
+      id: customerKey.id,
+      name: 'customer key',
+      secret: customerKey.secret,
+      enabled: true,
+      weight: 1,
+      headers: {},
+    };
+    served.set(credential, customerKey);
+    const { proxy: _platformProxy, budgets: _platformBudgets, ...provider } = candidate.provider;
+    twins.push({
+      model: candidate.model,
+      provider: customerKey.baseUrl
+        ? {
+            ...provider,
+            // The customer's endpoint is the customer's address: the SSRF guard treats it so.
+            organizationId: customerKey.organizationId,
+            baseUrl: customerKey.baseUrl,
+            credentials: [credential],
+          }
+        : { ...candidate.provider, credentials: [credential] },
+      credential,
+    });
+  }
+  return twins.length > 0
+    ? { candidates: twins, fallback, feePercent: snapshot.byok.feePercent }
+    : undefined;
+}
+
+/**
+ * Runs the customer's keys first, then (only when the plan allows it and the failure is one the
+ * platform could do better on) the platform route. The attempts of both are reported together.
+ */
+export async function executeWithByok<T>(
+  plan: ByokPlan | undefined,
+  runByok: (candidates: Candidate[]) => Promise<ExecuteResult<T>>,
+  runPlatform: () => Promise<ExecuteResult<T>>,
+): Promise<ExecuteResult<T>> {
+  if (!plan) return runPlatform();
+  const own = await runByok(plan.candidates);
+  if (own.ok) return own;
+  const retriable =
+    (own.reason === 'exhausted' || own.reason === 'no_fallback') &&
+    (own.error === undefined ||
+      (own.error.fallbackAllowed && FALLBACK_CLASSES.has(own.error.class)));
+  if (!plan.fallback || !retriable) return own;
+  const platform = await runPlatform();
+  return { ...platform, attempts: [...own.attempts, ...platform.attempts] };
+}
+
+const HUNDRED = parseUsd('100');
+
+/** `feePercent` of an amount in USD units, rounded half up. */
+export function byokFeeUnits(units: bigint, feePercent: string): bigint {
+  return (units * parseUsd(feePercent) + HUNDRED / 2n) / HUNDRED;
+}

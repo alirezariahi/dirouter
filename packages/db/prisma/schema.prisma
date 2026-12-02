@@ -47,6 +47,7 @@ model Organization {
   projects     Project[]
   apiKeys      ApiKey[]
   providers    Provider[]
+  customerProviderKeys CustomerProviderKey[]
   models       Model[]
   aliases      ModelAlias[]
   combos       Combo[]
@@ -396,6 +397,7 @@ model Provider {
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   credentials  Credential[]
   models       Model[]
+  customerKeys CustomerProviderKey[]
 
   @@unique([organizationId, slug])
   @@map("providers")
@@ -431,6 +433,47 @@ model Credential {
 
   @@index([providerId])
   @@map("credentials")
+}
+
+/// A customer's own provider key (BYOK, card 35.8): it replaces the platform's credential on one
+/// platform provider for that customer's requests only, and the customer pays a fee instead of the
+/// sale price. Encrypted exactly like a credential (AES-256-GCM, AAD = id).
+model CustomerProviderKey {
+  id             String   @id
+  /// The customer organization that owns the key.
+  organizationId String   @map("organization_id")
+  /// The platform provider whose models the key serves.
+  providerId     String   @map("provider_id")
+  name           String
+  secretEnc      String   @map("secret_enc")
+  keyVersion     Int      @map("key_version")
+  last4          String
+  /// The customer's own endpoint; checked against private addresses when saved and when called.
+  baseUrl        String?  @map("base_url")
+  enabled        Boolean  @default(true)
+  /// Serve the request from the platform's capacity (at the normal price) when the key fails.
+  fallback       Boolean  @default(false)
+  createdById    String?  @map("created_by_id")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  provider     Provider     @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, providerId])
+  @@index([providerId])
+  @@map("customer_provider_keys")
+}
+
+/// Operator settings of customer BYOK (card 35.8), a single row (id = "global"):
+/// { enabled, feePercent }. Apart from billing_settings so each page saves its own settings.
+model ByokSetting {
+  id        String   @id @default("global")
+  settings  Json     @default("{}")
+  updatedBy String?  @map("updated_by")
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@map("byok_settings")
 }
 
 /// Latest upstream account balance of a credential (card 32.9); `amount` is in `currency`.
@@ -718,6 +761,8 @@ model RequestLog {
   routeDecision    Json?    @map("route_decision")
   /// Service tier the request was priced at (card 31.5): flex or priority.
   serviceTier      String?  @map("service_tier")
+  /// The customer's own provider key that served the request (BYOK, card 35.8); the charge is the fee.
+  byokKeyId        String?  @map("byok_key_id")
 
   @@id([id, createdAt])
   @@index([projectId, createdAt])

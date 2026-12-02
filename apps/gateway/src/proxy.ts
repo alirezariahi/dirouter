@@ -59,8 +59,10 @@ import {
 } from '@dirouter/routing';
 import {
   DiRouterError,
+  formatUsd,
   type Logger,
   NotFoundError,
+  parseUsd,
   RateLimitError,
   UpstreamError,
   ValidationError,
@@ -93,6 +95,15 @@ import { authenticate, extractApiKey } from './auth.js';
 import type { ConfigStore, LoadedConfig } from './config-store.js';
 import type { GatewayMetrics } from './metrics.js';
 import type { BudgetGuard } from './budget-guard.js';
+import {
+  BYOK_FALLBACK_ON,
+  BYOK_HEADER,
+  byokFeeUnits,
+  byokKeyOf,
+  byokPlan,
+  type ByokPlan,
+  executeWithByok,
+} from './byok.js';
 import {
   billRequest,
   wantsCost,
@@ -1105,29 +1116,37 @@ async function proxyRequest(
     return;
   }
   route.candidates.splice(0, route.candidates.length, ...admission.candidates);
+  // Customer BYOK (card 35.8): the route's targets with this organization's own provider keys.
+  const byok = byokPlan(config.snapshot, key, route.candidates);
 
   // Prepaid wallet (card 19.1): reserve the worst-case charge so concurrent requests cannot spend
   // the same credit; the reservation becomes the real charge when the request ends.
   const walletId = key.walletId;
   if (walletId && deps.wallets) {
+    // Without fallback only the customer's own keys can serve the request, and it can only ever
+    // cost the BYOK fee; with fallback the platform price is still possible.
+    const worstCase = (usd: string) =>
+      byok && !byok.fallback ? formatUsd(byokFeeUnits(parseUsd(usd), byok.feePercent)) : usd;
     const reservation = await deps.wallets.reserve(
       walletId,
       requestId,
-      worstCaseChargeUsd(
-        // A service tier (card 31.5) is reserved at its own price, or at the standard price when
-        // that is higher: the provider may not honour the tier, and then bills the standard one.
-        route.candidates.flatMap((c) => [
-          { model: c.model },
-          {
-            model: {
-              ...c.model,
-              pricing: pricingForServiceTier(c.model.pricing, canonical.serviceTier),
+      worstCase(
+        worstCaseChargeUsd(
+          // A service tier (card 31.5) is reserved at its own price, or at the standard price when
+          // that is higher: the provider may not honour the tier, and then bills the standard one.
+          route.candidates.flatMap((c) => [
+            { model: c.model },
+            {
+              model: {
+                ...c.model,
+                pricing: pricingForServiceTier(c.model.pricing, canonical.serviceTier),
+              },
             },
-          },
-        ]),
-        estimatedInputTokens,
-        canonical.maxOutputTokens,
-        key.priceMultiplier,
+          ]),
+          estimatedInputTokens,
+          canonical.maxOutputTokens,
+          key.priceMultiplier,
+        ),
       ),
     );
     if (!reservation.ok) {
@@ -1345,6 +1364,7 @@ async function proxyRequest(
         key,
         canonical,
         route,
+        ...(byok ? { byok } : {}),
         requestId,
         started,
         clientGone,
@@ -1461,6 +1481,8 @@ async function runRoute(
     key: VirtualKeyConfig;
     canonical: CanonicalRequest;
     route: ResolvedRoute;
+    /** The customer's own provider keys for this route (BYOK, card 35.8). */
+    byok?: ByokPlan;
     requestId: string;
     started: number;
     clientGone: AbortController;
@@ -1495,6 +1517,9 @@ async function runRoute(
   const baseTimeouts = mergeTimeouts(settings.defaultTimeouts, route.combo?.timeouts);
   // The client asked for the cost of the request in its answer (card 36.5).
   const wantCost = wantsCost(req);
+  // The fee share when the customer's own key serves the request (BYOK, card 35.8).
+  const byokFee = (candidate: Candidate | undefined) =>
+    byokKeyOf(candidate) ? ctx.byok?.feePercent : undefined;
   const includeUsage =
     api === 'anthropic.messages' ||
     wantCost ||
@@ -1731,6 +1756,7 @@ async function runRoute(
                     ok: true,
                     serviceTier,
                     priceMultiplier: key.priceMultiplier,
+                    byokFeePercent: byokFee(candidate),
                   }).chargeUsd,
               }
             : {}),
@@ -1745,7 +1771,10 @@ async function runRoute(
             reportGuardrails(deps, requestId, 'response', result);
           },
           ...(claim ? { claim } : {}),
-          ...(ctx.explanation ? { extraHeaders: () => explainHeaders(candidate) } : {}),
+          extraHeaders: () => ({
+            ...explainHeaders(candidate),
+            ...(byokKeyOf(candidate) ? { [BYOK_HEADER]: 'true' } : {}),
+          }),
         },
       );
     } catch (error) {
@@ -1822,9 +1851,9 @@ async function runRoute(
       if (admission?.ok) admission.release();
     }
   };
-  const result =
+  const runPlatform = () =>
     hedging && hedged
-      ? await executeWithHedging(route.candidates, hedgedAttempt, {
+      ? executeWithHedging(route.candidates, hedgedAttempt, {
           afterMs: hedging.afterMs,
           maxParallel: hedging.maxParallel,
           deadline: started + baseTimeouts.totalMs,
@@ -1832,7 +1861,7 @@ async function runRoute(
           claimed: () => hedgeWinner !== undefined,
           ...(hedgeBudget ? { budget: hedgeBudget } : {}),
         })
-      : await executeWithFallback(route.candidates, attempt, {
+      : executeWithFallback(route.candidates, attempt, {
           retry,
           fallbackOn: route.fallbackOn,
           deadline: started + baseTimeouts.totalMs,
@@ -1841,6 +1870,21 @@ async function runRoute(
           signal: clientGone.signal,
           ...(admit ? { admit } : {}),
         });
+  // The customer's own keys first (BYOK, card 35.8). They run without the platform's health
+  // registry and provider concurrency slots: a customer's key says nothing about the platform's
+  // capacity and does not use it. The platform route follows only when the keys allow fallback.
+  const result = await executeWithByok(
+    ctx.byok,
+    (candidates) =>
+      executeWithFallback(candidates, attempt, {
+        retry,
+        fallbackOn: BYOK_FALLBACK_ON,
+        deadline: started + baseTimeouts.totalMs,
+        budget: deps.budget,
+        signal: clientGone.signal,
+      }),
+    runPlatform,
+  );
   // Each provider/model attempt has its own; the final request attribution comes from the event.
   for (const item of result.attempts) {
     if (item.outcome === 'skipped') continue;
@@ -1893,6 +1937,8 @@ async function runRoute(
       .header('x-dirouter-model', result.candidate.model.slug)
       .header('x-dirouter-provider', result.candidate.provider.slug)
       .header('x-dirouter-attempts', String(result.attempts.length));
+    if (byokKeyOf(result.candidate) && !reply.raw.headersSent)
+      void reply.header(BYOK_HEADER, 'true');
     if (outcome.kind === 'json') {
       ctx.capture?.setFinishReason(outcome.response.finishReason);
       // Response guardrails (stage=response) run on the canonical answer before it is encoded.
@@ -1966,6 +2012,7 @@ async function runRoute(
                   ok: true,
                   serviceTier: outcome.response.serviceTier,
                   priceMultiplier: key.priceMultiplier,
+                  byokFeePercent: byokFee(result.candidate),
                 }).chargeUsd,
               )
             : encoded,
@@ -2100,6 +2147,14 @@ async function runRoute(
         : result.value.result.serviceTier
       : undefined,
     hedgeAttempts: result.ok ? ((result as { hedgeAttempts?: number }).hedgeAttempts ?? 0) : 0,
+    ...(result.ok && byokFee(result.candidate) !== undefined
+      ? {
+          byok: {
+            keyId: result.candidate.credential.id,
+            feePercent: byokFee(result.candidate) ?? '0',
+          },
+        }
+      : {}),
   });
   return {
     tokens: usage ? usage.inputTokens + usage.outputTokens : 0,
@@ -2464,6 +2519,8 @@ function emitUsageEvent(
     policy?: UsageEvent['policy'];
     routeDecision?: RouteDecision;
     serviceTier?: string | undefined;
+    /** The customer's own key served the request (BYOK, card 35.8): charged the fee only. */
+    byok?: { keyId: string; feePercent: string };
   },
 ): { costUsd: string; chargeUsd: string } {
   try {
@@ -2485,6 +2542,7 @@ function emitUsageEvent(
       cacheHit: e.cacheHit,
       serviceTier: e.serviceTier,
       priceMultiplier: e.key.priceMultiplier,
+      byokFeePercent: e.byok?.feePercent,
     });
     const event: UsageEvent = {
       schemaVersion: USAGE_EVENT_SCHEMA_VERSION,
@@ -2512,6 +2570,7 @@ function emitUsageEvent(
       usage,
       costUsd,
       chargeUsd: charge,
+      ...(e.byok && e.ok ? { byok: e.byok } : {}),
       usageEstimated: e.usageEstimated,
       ...(e.cacheHit ? { cacheHit: true } : {}),
       ...(e.cacheKind ? { cacheKind: e.cacheKind } : {}),

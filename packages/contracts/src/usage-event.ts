@@ -126,6 +126,11 @@ export const UsageEvent = z.object({
   walletId: z.string().optional(),
   /** What the customer pays (sale price, card 19.4); defaults to costUsd when absent. */
   chargeUsd: UsdAmount.optional(),
+  /**
+   * The customer's own provider key served the request (BYOK, card 35.8): `costUsd` is 0 (the
+   * customer pays the provider itself) and `chargeUsd` is `feePercent` of the normal sale price.
+   */
+  byok: z.object({ keyId: z.string(), feePercent: z.string() }).optional(),
   /** true when tokens are estimated (the provider did not return usage). */
   usageEstimated: z.boolean().default(false),
   /** Served from the exact or semantic response cache (cards 13.1 and 13.2). */

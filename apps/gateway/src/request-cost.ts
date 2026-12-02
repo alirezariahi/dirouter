@@ -29,8 +29,10 @@ import type {
   UsageEvent,
 } from '@dirouter/contracts';
 import { computeCostUsd, pricingForServiceTier } from '@dirouter/model-catalog';
+import { formatUsd } from '@dirouter/shared';
 
-import { chargeUsd } from './pricing.js';
+import { byokFeeUnits } from './byok.js';
+import { chargeUnits } from './pricing.js';
 
 export const COST_HEADER = 'x-dirouter-cost';
 
@@ -88,6 +90,11 @@ export function billRequest(
     cacheHit?: boolean | undefined;
     serviceTier?: string | undefined;
     priceMultiplier?: string | undefined;
+    /**
+     * Set when the customer's own provider key served the request (BYOK, card 35.8): the platform
+     * paid nothing, and the customer pays this share of the normal sale price.
+     */
+    byokFeePercent?: string | undefined;
   },
 ): Billed {
   const tier =
@@ -97,18 +104,16 @@ export function billRequest(
   const priced = model
     ? { ...model, pricing: pricingForServiceTier(model.pricing, tier) }
     : undefined;
+  if (!priced || !options.ok) return { costUsd: '0', chargeUsd: '0.00000000' };
+  const charge = chargeUnits(usage, priced, {
+    groupMultiplier: options.priceMultiplier,
+    cacheHit: options.cacheHit === true,
+  });
+  if (options.byokFeePercent !== undefined)
+    return { costUsd: '0', chargeUsd: formatUsd(byokFeeUnits(charge, options.byokFeePercent)) };
   return {
-    costUsd:
-      priced && options.ok && options.cacheHit !== true
-        ? computeCostUsd(usage, priced.pricing)
-        : '0',
-    chargeUsd:
-      priced && options.ok
-        ? chargeUsd(usage, priced, {
-            groupMultiplier: options.priceMultiplier,
-            cacheHit: options.cacheHit === true,
-          })
-        : '0.00000000',
+    costUsd: options.cacheHit === true ? '0' : computeCostUsd(usage, priced.pricing),
+    chargeUsd: formatUsd(charge),
   };
 }
 

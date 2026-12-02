@@ -822,6 +822,39 @@ export const McpServerConfig = z.object({
 });
 export type McpServerConfig = z.infer<typeof McpServerConfig>;
 
+/**
+ * A customer's own provider key (BYOK, card 35.8). It belongs to one customer organization and
+ * stands in for the platform's credential on one platform provider, for that organization's
+ * requests only.
+ */
+export const CustomerKeyConfig = z.object({
+  id: z.string(),
+  /** The customer organization; the key is never used for any other. */
+  organizationId: z.string(),
+  /** The platform provider whose models the key serves. */
+  providerId: z.string(),
+  /** Encrypted like a credential, with the key's id as AAD. */
+  secret: EncryptedSecret,
+  /** The customer's own endpoint (e.g. its Azure resource); unset means the provider's. */
+  baseUrl: z.url().optional(),
+  /** When the key fails, serve the request from the platform's capacity at the normal price. */
+  fallback: z.boolean().default(false),
+});
+export type CustomerKeyConfig = z.infer<typeof CustomerKeyConfig>;
+
+/** A percentage with up to 4 decimals, 0 to 100. */
+export const FeePercent = z
+  .string()
+  .regex(/^(100(\.0{1,4})?|\d{1,2}(\.\d{1,4})?)$/, 'a percentage between 0 and 100');
+
+/** Customer keys and the fee charged on requests they serve (card 35.8). */
+export const ByokConfig = z.object({
+  /** Share of the normal sale price charged when the customer's own key served the request. */
+  feePercent: FeePercent.default('5'),
+  keys: z.array(CustomerKeyConfig).default([]),
+});
+export type ByokConfig = z.infer<typeof ByokConfig>;
+
 export const ConfigSnapshot = z.object({
   schemaVersion: z.literal(CONFIG_SNAPSHOT_SCHEMA_VERSION),
   version: z.int().positive(),
@@ -858,6 +891,8 @@ export const ConfigSnapshot = z.object({
   autoPolicies: z.array(AutoRoutingPolicyConfig).default([]),
   /** Routing policies per organization, project or key (cards 32.1, 32.5 and 32.7). */
   routingPolicies: z.array(RoutingPolicyRule).default([]),
+  /** Customers' own provider keys (card 35.8); absent while the operator keeps BYOK off. */
+  byok: ByokConfig.optional(),
 });
 export type ConfigSnapshot = z.infer<typeof ConfigSnapshot>;
 

@@ -76,6 +76,8 @@ export function toRequestLogRow(e: UsageEvent) {
     ...(e.routeDecision ? { routeDecision: e.routeDecision } : {}),
     // The service tier the request was priced at (card 31.5).
     ...(e.serviceTier ? { serviceTier: e.serviceTier } : {}),
+    // The customer's own provider key that served the request (BYOK, card 35.8).
+    ...(e.byok ? { byokKeyId: e.byok.keyId } : {}),
   };
 }
 
