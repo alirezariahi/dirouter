@@ -11,6 +11,7 @@ import { HomePage } from './pages/home';
 import { InvoicesPage } from './pages/invoices';
 import { KeysPage } from './pages/keys';
 import { MarketPage } from './pages/market';
+import { PhoneNotice } from './pages/phone';
 import { VerifyEmailPage, VerifyNotice } from './pages/verify';
 import { UsagePage } from './pages/usage';
 
@@ -56,8 +57,9 @@ export function App() {
       !ready || !user ? null : (
         <>
           <VerifyNotice />
+          <PhoneNotice onVerified={signedIn} />
           {path === '/app/keys' ? (
-            <KeysPage verified={user.emailVerified} />
+            <KeysPage verified={user.verified ?? user.emailVerified} />
           ) : path === '/app/billing' ? (
             <BillingPage />
           ) : path === '/app/usage' ? (

@@ -10,6 +10,13 @@ export interface Me {
   name: string;
   /** False until a password sign-up opens its verification link (card 23.4). */
   emailVerified: boolean;
+  /** False for an account created with a mobile number or Telegram (card 36.4). */
+  hasEmail?: boolean;
+  /** The mobile number, partly masked, and whether it is verified. */
+  phone?: string | null;
+  phoneVerified?: boolean;
+  /** A verified address, number or social account: the account may create API keys. */
+  verified?: boolean;
   organizations: { id: string; name: string; role: string }[];
 }
 

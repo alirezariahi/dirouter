@@ -5,7 +5,8 @@ import { type SyntheticEvent, useState } from 'react';
 import { api } from '../lib/api';
 import { date } from '../lib/format';
 import { useI18n } from '../lib/i18n';
-import { orgId } from '../lib/session';
+import { useSigninText } from '../lib/i18n-signin';
+import { me, orgId } from '../lib/session';
 import { Button, Card, CopyBlock, Field, Mono, Notice } from '../lib/ui';
 
 interface Key {
@@ -20,6 +21,7 @@ interface Key {
 /** `verified` false: the API refuses new keys until the email is verified (card 23.4). */
 export function KeysPage({ verified = true }: { verified?: boolean }) {
   const { t, lang } = useI18n();
+  const s = useSigninText();
   const client = useQueryClient();
   const org = orgId();
   const keys = useQuery({
@@ -72,7 +74,9 @@ export function KeysPage({ verified = true }: { verified?: boolean }) {
             {t.createKey}
           </Button>
         </form>
-        {!verified && <Notice>{t.verifyBeforeKeys}</Notice>}
+        {!verified && (
+          <Notice>{me()?.hasEmail === false ? s.verifyAccountFirst : t.verifyBeforeKeys}</Notice>
+        )}
         {create.error && <Notice tone="error">{create.error.message}</Notice>}
         {fresh && (
           <div className="mt-4 space-y-2">

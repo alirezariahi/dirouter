@@ -66,7 +66,8 @@ export function VerifyNotice() {
   const resend = useMutation({
     mutationFn: () => api<{ sent: boolean }>('/portal/verify-email/resend', { method: 'POST' }),
   });
-  if (me()?.emailVerified !== false) return null;
+  // An account without an email address (mobile number, Telegram) has nothing to verify here.
+  if (me()?.emailVerified !== false || me()?.hasEmail === false) return null;
   return (
     <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
       <p className="font-medium">{t.verifyPending}</p>
