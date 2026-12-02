@@ -17,6 +17,8 @@ Code: `packages/db` (Prisma 6, PostgreSQL 17) · cards 3.1 and 3.2
 
 Portal sign-in (card 36.4) adds `PhoneOtp` (phone_otps: SMS one-time codes, stored as a hash), `PhoneWelcomeGrant` (phone_welcome_grants: the welcome credit of a mobile number, keyed by the number's hash and kept when the account is deleted) and `UserIdentity` (user_identities: the Google, GitHub or Telegram account of a user), and the columns `phone` and `phone_verified_at` on `User`.
 
+The provisioning API (card 36.3) adds the column `kind` to `ManagementToken`: `management` for a token issued in the dashboard, `provisioning` for a customer's management key from the portal.
+
 ## ER diagram
 
 Only the main fields and relationships are shown for readability. This diagram was generated from `schema.prisma` by a script; regenerate it after schema changes.

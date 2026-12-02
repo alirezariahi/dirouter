@@ -7,7 +7,7 @@ All documentation is in English. Detailed guides live in `code/docs/`. See the [
 - [Sprint 2 feature guide](sprint-2.md) — routing, caching, security, guardrails, alerts, tracing, HA; what is verified and what is not
 - Migration guides: [from OpenRouter](migrate-from-openrouter.md) and [from LiteLLM](migrate-from-litellm.md)
 - Sprint 5 gateway features: [request-level routing](concepts/request-routing.md), [routing policies](concepts/routing-policies.md), [Files and Batch](gateway/batch.md), [videos](gateway/videos.md), [moderations](gateway/moderations.md), [rerank](gateway/rerank.md), [Realtime](gateway/realtime.md), [legacy endpoints](gateway/legacy-endpoints.md), [pass-through](gateway/passthrough.md), [web search](gateway/web-search.md), [upstream balances](upstream-balances.md); the official SDK checks are in `scripts/e2e/sprint-5/34.1.mjs`
-- Sprint 6 customer features: [portal sign-in with a mobile number, social accounts and captcha](control-api/portal-signin.md)
+- Sprint 6 customer features: [portal sign-in with a mobile number, social accounts and captcha](control-api/portal-signin.md), [provisioning API with management keys](api/provisioning.md)
 - [Operational runbook](runbook.md) — symptoms, diagnosis, action, and verification for service incidents
 - [Contribution guide](../CONTRIBUTING.md)
 - [Architecture](architecture.md)

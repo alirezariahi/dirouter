@@ -17,6 +17,8 @@ Each request to `/v1/chat/completions`, `/v1/messages` and `/v1/models` goes thr
 | 7. IP                       | if `ipAllowlist` is not empty, the client IP must be in one of the IPs/CIDRs. IPv4, IPv6 and IPv4-mapped are supported, and each key's `BlockList` is cached. | 403 `forbidden`                                             |
 | 8. allowed model            | after resolution: if `allowedModels` is not empty, the requested slug (model, alias or combo) must be in it                                                   | 403 `model_not_allowed`                                     |
 
+A **management key** (`drm_…`, [api/provisioning.md](../api/provisioning.md)) is not an API key: right after step 1 it is refused by its prefix with **403 `forbidden`** on every endpoint, with a message that says to use an API key. Management keys manage keys through the control API and never send model requests.
+
 ## Client IP behind Traefik
 
 Fastify runs with `trustProxy: true` and reads the IP from `X-Forwarded-For`. This is safe because:
