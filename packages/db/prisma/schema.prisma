@@ -60,6 +60,7 @@ model Organization {
   channels     NotificationChannel[]
   alertRules   AlertRule[]
   alertEvents  AlertEvent[]
+  slos         ProviderSlo[]
   wallet       Wallet?
   payments     Payment[]
   redemptions  GiftCodeRedemption[]
@@ -1217,6 +1218,80 @@ model ProviderHealthSample {
   @@index([providerId, checkedAt])
   @@index([credentialId, checkedAt])
   @@map("provider_health_samples")
+}
+
+/// Availability objective of an organization's provider (card 36.6): the share of health probes
+/// that must succeed over the window. The error budget is computed from provider_health_samples.
+model ProviderSlo {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  name           String
+  /// Null means every provider of the organization together.
+  providerId     String?  @map("provider_id")
+  /// Target availability in percent, e.g. 99.9.
+  targetPercent  Decimal  @map("target_percent") @db.Decimal(6, 3)
+  windowDays     Int      @default(30) @map("window_days")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("provider_slos")
+}
+
+/// Incident on the public status page (card 36.6), written by the operator. `providers` and
+/// `models` hold the public names (provider slug, model slug) the incident affects.
+model StatusIncident {
+  id          String    @id
+  title       String
+  /// investigating | identified | monitoring | resolved
+  status      String
+  /// minor | major | critical | maintenance
+  impact      String
+  providers   String[]  @default([])
+  models      String[]  @default([])
+  startedAt   DateTime  @default(now()) @map("started_at") @db.Timestamptz(3)
+  resolvedAt  DateTime? @map("resolved_at") @db.Timestamptz(3)
+  createdById String?   @map("created_by_id")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  updates StatusIncidentUpdate[]
+
+  @@index([startedAt])
+  @@map("status_incidents")
+}
+
+/// One public message of an incident's timeline, with the status it moved the incident to.
+model StatusIncidentUpdate {
+  id          String   @id
+  incidentId  String   @map("incident_id")
+  status      String
+  message     String
+  createdById String?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  incident StatusIncident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+
+  @@index([incidentId, createdAt])
+  @@map("status_incident_updates")
+}
+
+/// Webhook subscribed to status page incidents (card 36.6). `secret` signs every delivery; only
+/// the hash of the unsubscribe token is stored. Disabled after repeated failed deliveries.
+model StatusSubscription {
+  id              String    @id
+  url             String    @unique
+  secret          String
+  tokenHash       String    @unique @map("token_hash")
+  enabled         Boolean   @default(true)
+  failures        Int       @default(0)
+  lastDeliveredAt DateTime? @map("last_delivered_at") @db.Timestamptz(3)
+  lastError       String?   @map("last_error")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("status_subscriptions")
 }
 
 /// Gateway-wide runtime settings (single row, id = "global"); copied into ConfigSnapshot.settings.
