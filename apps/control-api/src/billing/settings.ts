@@ -4,6 +4,8 @@
  */
 import { z } from 'zod';
 
+import { PAYMENT_PROVIDERS } from './payments/providers.js';
+
 const Decimal = z
   .string()
   .trim()
@@ -16,7 +18,7 @@ export const BillingSettings = z.object({
     .object({ minUsd: Decimal.default('1'), maxUsd: Decimal.default('1000') })
     .default({ minUsd: '1', maxUsd: '1000' }),
   /** Payment providers offered to customers (each also needs its credentials in env). */
-  providers: z.array(z.enum(['zarinpal', 'stripe'])).default([]),
+  providers: z.array(z.enum(PAYMENT_PROVIDERS)).default([]),
   /** Self-service portal (card 19.5). */
   portal: z
     .object({

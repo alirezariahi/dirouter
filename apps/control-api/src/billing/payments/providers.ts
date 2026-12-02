@@ -7,11 +7,12 @@
  *   (code 101 = already verified).
  * - Stripe (Checkout): charges cents; the signed webhook carries the session, and `lookup` reads
  *   the session back for reconciliation.
+ * - Zibal, NextPay and Vandar (card 35.4) are in `iranian-providers.ts`.
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 /** Every payment provider there is an adapter for. */
-export const PAYMENT_PROVIDERS = ['zarinpal', 'stripe'] as const;
+export const PAYMENT_PROVIDERS = ['zarinpal', 'stripe', 'zibal', 'nextpay', 'vandar'] as const;
 export type PaymentProviderName = (typeof PAYMENT_PROVIDERS)[number];
 
 export interface CheckoutRequest {
@@ -58,6 +59,18 @@ export interface PaymentProvider {
   readonly currency: string;
   /** Minor units per major unit (rial: 1, cent: 100). */
   readonly minorPerMajor: number;
+  /** The amount is rounded up to a multiple of this many minor units (a toman is 10 rials). */
+  readonly minorStep?: number;
+  /**
+   * Redirect gateways whose `confirm` is a verify call that cannot tell "not paid yet" from
+   * "failed": reconciliation keeps such a payment pending until it is this old, then expires it.
+   */
+  readonly abandonAfterMs?: number;
+  /**
+   * Reads the gateway's browser callback (query or form fields): which payment it is about and
+   * whether the gateway already says the payer gave up. Absent on providers without one (Stripe).
+   */
+  callbackRef?(params: Record<string, string>): { providerRef: string; cancelled: boolean };
   createCheckout(request: CheckoutRequest): Promise<Checkout>;
   /** Asks the provider whether the payment was made (Zarinpal verify, Stripe session lookup). */
   confirm(payment: { providerRef: string; amountMinor: bigint }): Promise<PaymentState>;
@@ -105,7 +118,7 @@ export class PaymentProviderError extends Error {
 
 const TIMEOUT_MS = 15_000;
 
-async function call(
+export async function callProvider(
   provider: PaymentProviderName,
   url: string,
   init: RequestInit,
@@ -120,6 +133,9 @@ async function call(
     );
   }
   const text = await response.text();
+  // A gateway that is down answers 5xx (often with an HTML page): that is an outage, not a refusal.
+  if (response.status >= 500)
+    throw new PaymentProviderError(provider, `unreachable (HTTP ${String(response.status)})`);
   try {
     return { status: response.status, body: JSON.parse(text) as unknown };
   } catch {
@@ -138,6 +154,12 @@ export class ZarinpalProvider implements PaymentProvider {
   readonly name = 'zarinpal' as const;
   readonly currency = 'IRR';
   readonly minorPerMajor = 1;
+  /** A Zarinpal authority lives about 15 minutes; after that an unverified payment is dead. */
+  readonly abandonAfterMs = 30 * 60_000;
+
+  callbackRef(params: Record<string, string>) {
+    return { providerRef: params.Authority ?? '', cancelled: params.Status !== 'OK' };
+  }
 
   constructor(
     private readonly options: {
@@ -148,7 +170,7 @@ export class ZarinpalProvider implements PaymentProvider {
   ) {}
 
   #post(path: string, body: Record<string, unknown>) {
-    return call(this.name, `${this.options.baseUrl}/pg/v4/payment/${path}`, {
+    return callProvider(this.name, `${this.options.baseUrl}/pg/v4/payment/${path}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify({ merchant_id: this.options.merchantId, ...body }),
@@ -256,7 +278,7 @@ export class StripeProvider implements PaymentProvider, StoredMethodProvider {
     form?: URLSearchParams,
     headers: Record<string, string> = {},
   ) {
-    return call(this.name, `${this.options.baseUrl}/v1/${path}`, {
+    return callProvider(this.name, `${this.options.baseUrl}/v1/${path}`, {
       method,
       headers: {
         authorization: `Bearer ${this.options.secretKey}`,

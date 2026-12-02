@@ -9,6 +9,12 @@ describe('payment amounts', () => {
     expect(minorUnits('12.5', '1', 100)).toBe(1_250n);
     expect(minorUnits('0.00000001', '1', 100)).toBe(1n);
   });
+
+  it('rounds up to the gateway step: a toman gateway never gets a rial amount it cannot charge', () => {
+    expect(minorUnits('5', '1000000.5', 1, 10)).toBe(5_000_010n);
+    expect(minorUnits('5', '1000000', 1, 10)).toBe(5_000_000n);
+    expect(minorUnits('0.00000001', '1', 1, 10)).toBe(10n);
+  });
 });
 
 describe('Stripe webhooks', () => {

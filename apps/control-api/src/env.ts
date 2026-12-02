@@ -104,6 +104,22 @@ const envObject = baseEnvSchema.extend({
     (value) => (value === '' ? undefined : value),
     z.url().default('https://payment.zarinpal.com'),
   ),
+  /** More Iranian gateways (card 35.4); each is offered only when its key is set. */
+  ZIBAL_MERCHANT_ID: optionalString,
+  ZIBAL_BASE_URL: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.url().default('https://gateway.zibal.ir'),
+  ),
+  NEXTPAY_API_KEY: optionalString,
+  NEXTPAY_BASE_URL: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.url().default('https://nextpay.org'),
+  ),
+  VANDAR_API_KEY: optionalString,
+  VANDAR_BASE_URL: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.url().default('https://ipg.vandar.io'),
+  ),
   STRIPE_SECRET_KEY: optionalString,
   STRIPE_WEBHOOK_SECRET: optionalString,
   STRIPE_BASE_URL: z.preprocess(

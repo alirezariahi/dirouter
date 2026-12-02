@@ -21,7 +21,9 @@ import type { OrgContext } from '../../rbac/org.guard.js';
 import { CreditsService } from '../credits.service.js';
 import { BillingSettings, type BillingSettingsInput } from '../settings.js';
 import { ledgerProblem, WalletsService } from '../wallets.service.js';
+import { NextPayProvider, VandarProvider, ZibalProvider } from './iranian-providers.js';
 import {
+  PAYMENT_PROVIDERS,
   type PaymentProvider,
   type PaymentProviderName,
   PaymentProviderError,
@@ -32,8 +34,6 @@ import {
   ZarinpalProvider,
 } from './providers.js';
 
-/** A Zarinpal authority lives about 15 minutes; after that an unverified payment is dead. */
-const ZARINPAL_ABANDONED_MS = 30 * 60_000;
 const RECONCILE_EVERY_MS = 5 * 60_000;
 const RECONCILE_LOCK = 'dirouter:billing:payments:reconcile';
 
@@ -66,11 +66,22 @@ export function paymentView(p: PaymentRow) {
 }
 
 /** amountUsd × rate in integer minor units, rounded up (the payer never pays less than the credit). */
-export function minorUnits(amountUsd: string, rate: string, minorPerMajor: number): bigint {
+export function minorUnits(
+  amountUsd: string,
+  rate: string,
+  minorPerMajor: number,
+  step = 1,
+): bigint {
   const product = toUnits(amountUsd) * toUnits(rate) * BigInt(minorPerMajor);
-  const scale = 10n ** 16n;
-  return (product + scale - 1n) / scale;
+  const scale = 10n ** 16n * BigInt(step);
+  return ((product + scale - 1n) / scale) * BigInt(step);
 }
+
+const isProviderName = (name: string): name is PaymentProviderName =>
+  (PAYMENT_PROVIDERS as readonly string[]).includes(name);
+
+/** The provider could not start the checkout (outage or refusal); another gateway may. */
+class CheckoutNotStarted extends Error {}
 
 @Injectable()
 export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
@@ -92,6 +103,21 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
           merchantId: env.ZARINPAL_MERCHANT_ID,
           baseUrl: env.ZARINPAL_BASE_URL,
         }),
+      );
+    if (env.ZIBAL_MERCHANT_ID)
+      this.#providers.set(
+        'zibal',
+        new ZibalProvider({ merchant: env.ZIBAL_MERCHANT_ID, baseUrl: env.ZIBAL_BASE_URL }),
+      );
+    if (env.NEXTPAY_API_KEY)
+      this.#providers.set(
+        'nextpay',
+        new NextPayProvider({ apiKey: env.NEXTPAY_API_KEY, baseUrl: env.NEXTPAY_BASE_URL }),
+      );
+    if (env.VANDAR_API_KEY)
+      this.#providers.set(
+        'vandar',
+        new VandarProvider({ apiKey: env.VANDAR_API_KEY, baseUrl: env.VANDAR_BASE_URL }),
       );
     if (env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET)
       this.#providers.set(
@@ -172,9 +198,14 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
     const s = settings ?? (await this.settings());
     return {
       ...s,
-      available: s.providers.filter(
-        (p) => this.#providers.has(p) && (p === 'stripe' || s.exchangeRates.IRR !== undefined),
-      ),
+      available: s.providers.filter((p) => {
+        const provider = this.#providers.get(p);
+        // A gateway that charges another currency needs that currency's rate.
+        return (
+          provider !== undefined &&
+          (provider.currency === 'USD' || s.exchangeRates[provider.currency] !== undefined)
+        );
+      }),
     };
   }
 
@@ -222,19 +253,46 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
       couponCode?: string | undefined;
       returnUrl?: string | undefined;
       saveMethod?: boolean | undefined;
+      /** Try the other gateways of the same currency when the chosen one is down (default). */
+      fallback?: boolean | undefined;
     },
   ) {
     const user = await this.db.user.findUnique({
       where: { id: ctx.userId },
       select: { email: true },
     });
-    return this.start({
+    const { fallback, ...request } = input;
+    const base = {
       organizationId: ctx.organizationId,
       userId: ctx.userId,
       email: user?.email,
-      origin: 'customer',
-      ...input,
-    });
+      origin: 'customer' as const,
+    };
+    const chosen = this.#providers.get(input.provider);
+    // The customer's choice first; then, when it cannot start the checkout, every other offered
+    // gateway that charges the same currency, in the operator's order (card 35.4).
+    const others =
+      fallback === false || !chosen
+        ? []
+        : (await this.publicSettings()).available.filter(
+            (p) => p !== input.provider && this.#providers.get(p)?.currency === chosen.currency,
+          );
+    let failure: unknown;
+    for (const provider of [input.provider, ...others]) {
+      try {
+        const started = await this.start({ ...base, ...request, provider });
+        return {
+          ...started,
+          provider,
+          ...(provider === input.provider ? {} : { fallbackFrom: input.provider }),
+        };
+      } catch (error) {
+        if (!(error instanceof DiRouterError && error.cause instanceof CheckoutNotStarted))
+          throw error;
+        failure = error;
+      }
+    }
+    throw failure;
   }
 
   /**
@@ -289,7 +347,12 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
 
     const rate =
       provider.currency === 'USD' ? '1' : (settings.exchangeRates[provider.currency] ?? '');
-    const amountMinor = minorUnits(fromUnits(charged), rate, provider.minorPerMajor);
+    const amountMinor = minorUnits(
+      fromUnits(charged),
+      rate,
+      provider.minorPerMajor,
+      provider.minorStep,
+    );
     const id = prefixedId('pay');
     const returnUrl = this.#returnUrl(input.returnUrl, id);
     await this.db.payment.create({
@@ -337,6 +400,7 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
       this.logger.warn({ paymentId: id, err: error }, 'payment checkout could not be started');
       throw new DiRouterError('service_unavailable', {
         message: 'The payment provider could not start the checkout; try again later',
+        cause: new CheckoutNotStarted(reason),
       });
     }
   }
@@ -469,16 +533,26 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
     return url.toString();
   }
 
-  /** Zarinpal sends the payer back with `Authority` and `Status`; returns where to send them next. */
-  async zarinpalCallback(authority: string, status: string): Promise<string> {
+  /**
+   * A redirect gateway sends the payer back (Zarinpal with `Authority` and `Status`, Zibal with
+   * `trackId` and `success`, NextPay with `trans_id`, Vandar with `token` and `payment_status`).
+   * The parameters only say which payment it is: the gateway is asked before anything is
+   * credited. Returns where to send the payer next.
+   */
+  async gatewayCallback(providerName: string, params: Record<string, string>): Promise<string> {
+    const unknown = `${this.env.PUBLIC_DASHBOARD_URL}/billing?payment=unknown`;
+    const provider = isProviderName(providerName) ? this.#providers.get(providerName) : undefined;
+    const ref = provider?.callbackRef?.(params);
+    if (!provider || !ref?.providerRef) return unknown;
     const payment = await this.db.payment.findUnique({
-      where: { provider_providerRef: { provider: 'zarinpal', providerRef: authority } },
+      where: {
+        provider_providerRef: { provider: provider.name, providerRef: ref.providerRef },
+      },
     });
-    if (!payment) return `${this.env.PUBLIC_DASHBOARD_URL}/billing?payment=unknown`;
-    const state: PaymentState =
-      status === 'OK'
-        ? await this.#confirm(payment)
-        : { state: 'failed', reason: 'cancelled by the payer' };
+    if (!payment) return unknown;
+    const state: PaymentState = ref.cancelled
+      ? { state: 'failed', reason: 'cancelled by the payer' }
+      : await this.#confirm(payment);
     const final = await this.settle(payment.id, state);
     return this.#withStatus(payment.returnUrl, final);
   }
@@ -623,15 +697,16 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
     const outcome: Record<string, number> = {};
     for (const payment of pending) {
       let state = await this.#confirm(payment);
-      // Zarinpal refuses to verify an unpaid authority; only give up once it can no longer be paid.
-      if (
-        payment.provider === 'zarinpal' &&
-        state.state === 'failed' &&
-        now - payment.createdAt.getTime() < ZARINPAL_ABANDONED_MS
-      )
-        state = { state: 'pending' };
-      if (payment.provider === 'zarinpal' && state.state === 'failed')
-        state = { state: 'expired', reason: 'never verified' };
+      // A verify-only gateway refuses to verify an unpaid session; only give up once it can no
+      // longer be paid.
+      const abandonAfterMs = isProviderName(payment.provider)
+        ? this.#providers.get(payment.provider)?.abandonAfterMs
+        : undefined;
+      if (abandonAfterMs !== undefined && state.state === 'failed')
+        state =
+          now - payment.createdAt.getTime() < abandonAfterMs
+            ? { state: 'pending' }
+            : { state: 'expired', reason: 'never verified' };
       const status = await this.settle(payment.id, state);
       outcome[status] = (outcome[status] ?? 0) + 1;
     }

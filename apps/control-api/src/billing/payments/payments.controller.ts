@@ -31,10 +31,11 @@ import { Org, OrgGuard, type OrgContext, RequirePermission } from '../../rbac/or
 import { PlatformGuard } from '../platform.guard.js';
 import { BillingSettings } from '../settings.js';
 import { PaymentsService } from './payments.service.js';
+import { PAYMENT_PROVIDERS } from './providers.js';
 
 export const PaymentBody = z
   .object({
-    provider: z.enum(['zarinpal', 'stripe']),
+    provider: z.enum(PAYMENT_PROVIDERS),
     amountUsd: z
       .string()
       .trim()
@@ -48,6 +49,8 @@ export const PaymentBody = z
     returnUrl: z.url().max(2_000).optional(),
     /** Keep the payment method for auto-recharge, where the provider can (card 35.1). */
     saveMethod: z.boolean().optional(),
+    /** false: fail instead of trying another gateway when the chosen one is down (card 35.4). */
+    fallback: z.boolean().optional(),
   })
   .refine((v) => !(v.couponCode && v.packageId), {
     message: 'a coupon cannot be combined with a package',
@@ -57,6 +60,13 @@ export const PaymentBody = z
   });
 /** Query values arrive as anything (repeated keys become arrays); only a plain string counts. */
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
+/** Callback parameters as plain strings; anything else (arrays, objects) is dropped. */
+const fields = (value: unknown): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(value !== null && typeof value === 'object' ? value : {}).flatMap(([k, v]) =>
+      typeof v === 'string' || typeof v === 'number' ? [[k, String(v)]] : [],
+    ),
+  );
 const ListQuery = z.object({ limit: z.coerce.number().int().min(1).max(500).default(50) });
 const AdminListQuery = ListQuery.extend({
   status: z.enum(['pending', 'succeeded', 'failed', 'expired']).optional(),
@@ -80,7 +90,15 @@ export class WalletPaymentsController {
   @Post('payments')
   @RequirePermission('billing:write')
   @ApiZodBody(PaymentBody)
-  @ApiZodOk(z.object({ paymentId: z.string(), redirectUrl: z.string() }))
+  @ApiZodOk(
+    z.object({
+      paymentId: z.string(),
+      redirectUrl: z.string(),
+      /** The gateway that took the checkout, and the chosen one when it was down. */
+      provider: z.string(),
+      fallbackFrom: z.string().optional(),
+    }),
+  )
   create(
     @Org() org: OrgContext,
     @Body(new ZodPipe(PaymentBody)) body: z.infer<typeof PaymentBody>,
@@ -110,12 +128,13 @@ export class WalletPaymentsController {
 export class PaymentCallbacksController {
   constructor(@Inject(PaymentsService) private readonly payments: PaymentsService) {}
 
-  @Get('zarinpal/callback')
+  /** Where a redirect gateway (Zarinpal, Zibal, NextPay, Vandar) sends the payer back. */
+  @Get(':provider/callback')
   @Redirect()
   @ApiExcludeEndpoint()
-  async zarinpal(@Query('Authority') authority: unknown, @Query('Status') status: unknown) {
+  async callback(@Param('provider') provider: string, @Query() query: unknown) {
     return {
-      url: await this.payments.zarinpalCallback(text(authority), text(status)),
+      url: await this.payments.gatewayCallback(provider, fields(query)),
       statusCode: 302,
     };
   }
