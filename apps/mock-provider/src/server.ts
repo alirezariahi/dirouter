@@ -37,6 +37,7 @@ import { anthropicToolPairingError, openAIToolPairingError } from './tool-pairin
 import { type PaymentMockOptions, registerPayments } from './payments.js';
 import { registerWeb } from './web.js';
 import { registerBalance } from './balance.js';
+import { registerSignin } from './signin.js';
 
 type Api = 'openai' | 'anthropic' | 'gemini';
 
@@ -904,6 +905,7 @@ export function buildServer(options: MockServerOptions = {}) {
   });
   registerWeb(app);
   registerBalance(app);
+  registerSignin(app);
 
   app.get('/healthz', () => ({ status: 'ok' }));
   app.get('/__mock/stats', () => stats);
