@@ -9,7 +9,7 @@
  * a webhook retry or a race between them credit exactly once. A failed payment only changes its own
  * status.
  */
-import { fromUnits, postInTransaction, SYSTEM_WALLETS, toUnits } from '@dirouter/db';
+import { fromUnits, type PostResult, toUnits } from '@dirouter/db';
 import { DiRouterError, type Logger, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';
 
@@ -18,6 +18,7 @@ import { LOGGER } from '../../infra/tokens.js';
 import { PrismaService } from '../../infra/prisma.service.js';
 import { ValkeyService } from '../../infra/valkey.service.js';
 import type { OrgContext } from '../../rbac/org.guard.js';
+import { CreditsService } from '../credits.service.js';
 import { BillingSettings, type BillingSettingsInput } from '../settings.js';
 import { ledgerProblem, WalletsService } from '../wallets.service.js';
 import {
@@ -51,6 +52,7 @@ export function paymentView(p: PaymentRow) {
     providerTxId: p.providerTxId,
     failureReason: p.failureReason,
     transactionId: p.transactionId,
+    packageId: p.packageId,
     createdAt: p.createdAt.toISOString(),
     completedAt: p.completedAt?.toISOString() ?? null,
   };
@@ -74,6 +76,7 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(ValkeyService) private readonly valkey: ValkeyService,
     @Inject(WalletsService) private readonly wallets: WalletsService,
+    @Inject(CreditsService) private readonly credits: CreditsService,
   ) {
     if (env.ZARINPAL_MERCHANT_ID)
       this.#providers.set(
@@ -182,7 +185,14 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
 
   async create(
     ctx: OrgContext,
-    input: { provider: PaymentProviderName; amountUsd: string; returnUrl?: string | undefined },
+    input: {
+      provider: PaymentProviderName;
+      /** Not needed with `packageId`: a package has its own price. */
+      amountUsd?: string | undefined;
+      /** Buys a credit package (card 35.2) instead of plain credit. */
+      packageId?: string | undefined;
+      returnUrl?: string | undefined;
+    },
   ) {
     const settings = await this.publicSettings();
     const provider = this.#providers.get(input.provider);
@@ -190,8 +200,13 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
       throw new DiRouterError('validation_failed', {
         message: `payment provider '${input.provider}' is not available`,
       });
-    const amount = toUnits(input.amountUsd);
-    if (amount < toUnits(settings.topup.minUsd) || amount > toUnits(settings.topup.maxUsd))
+    const pkg = input.packageId ? await this.credits.packageForSale(input.packageId) : undefined;
+    const amount = toUnits(pkg?.priceUsd ?? input.amountUsd ?? '');
+    // The operator set a package's price; the top-up limits are for free amounts.
+    if (
+      !pkg &&
+      (amount < toUnits(settings.topup.minUsd) || amount > toUnits(settings.topup.maxUsd))
+    )
       throw new DiRouterError('validation_failed', {
         message: `amount must be between USD ${settings.topup.minUsd} and ${settings.topup.maxUsd}`,
       });
@@ -224,6 +239,7 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
         amountMinor,
         exchangeRate: rate,
         returnUrl,
+        ...(pkg ? { packageId: pkg.id } : {}),
         createdById: ctx.userId,
       },
     });
@@ -232,7 +248,9 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
       const checkout = await provider.createCheckout({
         paymentId: id,
         amountMinor,
-        description: `DiRouter credit USD ${fromUnits(amount)} (${org.name})`,
+        description: pkg
+          ? `DiRouter package ${pkg.name} (${org.name})`
+          : `DiRouter credit USD ${fromUnits(amount)} (${org.name})`,
         callbackUrl:
           provider.name === 'stripe' ? `${base}/return?payment=${id}` : `${base}/callback`,
         cancelUrl: `${base}/return?payment=${id}`,
@@ -378,7 +396,7 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
       const row = await this.db.payment.findUnique({ where: { id: paymentId } });
       return row?.status.toLowerCase() ?? 'unknown';
     }
-    let mirrored: Awaited<ReturnType<typeof postInTransaction>>['wallets'] = [];
+    let mirrored: PostResult['wallets'] = [];
     try {
       await this.db.$transaction(async (tx) => {
         // A payment the payer completed after we gave up on it (expired, failed) is still credited:
@@ -399,23 +417,8 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
         });
         const walletId = payment.organization.wallet?.id;
         if (!walletId) throw new Error(`organization ${payment.organizationId} has no wallet`);
-        const amount = payment.amountUsd.toFixed(8);
-        const posted = await postInTransaction(tx, {
-          kind: 'topup',
-          idempotencyKey: `payment:${payment.id}`,
-          description: `${payment.provider} payment ${state.providerTxId}`,
-          metadata: {
-            paymentId: payment.id,
-            provider: payment.provider,
-            providerTxId: state.providerTxId,
-            currency: payment.currency,
-            amountMinor: payment.amountMinor.toString(),
-          },
-          legs: [
-            { walletId, amountUsd: amount },
-            { walletId: SYSTEM_WALLETS.funding, amountUsd: `-${amount}` },
-          ],
-        });
+        // Plain credit, or a package's grant with its bonus (card 35.2).
+        const posted = await this.credits.creditPayment(tx, payment, walletId, state.providerTxId);
         await tx.payment.update({
           where: { id: paymentId },
           data: { transactionId: posted.transactionId },

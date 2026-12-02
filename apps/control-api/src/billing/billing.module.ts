@@ -7,6 +7,8 @@ import {
   WalletPaymentsController,
 } from './payments/payments.controller.js';
 import { PaymentsService } from './payments/payments.service.js';
+import { CreditsAdminController, WalletCreditsController } from './credits.controller.js';
+import { CreditsService } from './credits.service.js';
 import { GiftBatchesController, RedeemController } from './gift-codes.controller.js';
 import { GiftCodesService } from './gift-codes.service.js';
 import {
@@ -38,6 +40,8 @@ import { WalletsService } from './wallets.service.js';
     InvoicesAdminController,
     BillingProfileController,
     UsageController,
+    WalletCreditsController,
+    CreditsAdminController,
   ],
   providers: [
     WalletsService,
@@ -46,9 +50,10 @@ import { WalletsService } from './wallets.service.js';
     PricingService,
     InvoicesService,
     UsageService,
+    CreditsService,
     OrgGuard,
     PlatformGuard,
   ],
-  exports: [WalletsService, PaymentsService],
+  exports: [WalletsService, PaymentsService, CreditsService],
 })
 export class BillingModule {}

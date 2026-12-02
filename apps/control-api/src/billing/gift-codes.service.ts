@@ -12,7 +12,9 @@
 import { createHmac, randomInt } from 'node:crypto';
 
 import {
+  daysFrom,
   fromUnits,
+  grantCreditInTransaction,
   postInTransaction,
   SYSTEM_WALLETS,
   toUnits,
@@ -59,6 +61,7 @@ export interface BatchInput {
   count: number;
   maxRedemptions: number;
   expiresAt?: string | undefined;
+  creditValidDays?: number | undefined;
 }
 
 @Injectable()
@@ -93,6 +96,7 @@ export class GiftCodesService {
           amountUsd: input.amountUsd,
           maxRedemptions: input.maxRedemptions,
           ...(input.expiresAt ? { expiresAt: new Date(input.expiresAt) } : {}),
+          ...(input.creditValidDays ? { creditValidDays: input.creditValidDays } : {}),
           createdById: ctx.userId,
         },
       }),
@@ -194,6 +198,7 @@ export class GiftCodesService {
       amountUsd: { toFixed(n: number): string };
       maxRedemptions: number;
       expiresAt: Date | null;
+      creditValidDays: number | null;
       revokedAt: Date | null;
       createdAt: Date;
     },
@@ -208,6 +213,7 @@ export class GiftCodesService {
       amountUsd: amount,
       maxRedemptions: b.maxRedemptions,
       expiresAt: b.expiresAt?.toISOString() ?? null,
+      creditValidDays: b.creditValidDays,
       revokedAt: b.revokedAt?.toISOString() ?? null,
       createdAt: b.createdAt.toISOString(),
       codes: stats?.codes ?? 0,
@@ -278,20 +284,31 @@ export class GiftCodesService {
           ON CONFLICT ("code_id", "organization_id") DO NOTHING`;
         // Rolls back, giving the use back: this organization already has credit from this code.
         if (inserted === 0) throw new AlreadyRedeemed();
-        const posted = await postInTransaction(tx, {
-          kind: 'gift',
+        const posting = {
+          kind: 'gift' as const,
           idempotencyKey: `gift:${found.id}:${org.id}`,
           description: `${found.batch.kind === 'gift' ? 'Gift' : 'Recharge'} code ${found.hint}…`,
           createdById: ctx.userId,
           metadata: { batchId: found.batchId, codeId: found.id, redemptionId },
-          legs: [
-            { walletId: wallet.id, amountUsd: amount },
-            {
-              walletId: found.batch.kind === 'gift' ? SYSTEM_WALLETS.promo : SYSTEM_WALLETS.funding,
-              amountUsd: `-${amount}`,
-            },
-          ],
-        });
+        };
+        const funding = {
+          walletId: found.batch.kind === 'gift' ? SYSTEM_WALLETS.promo : SYSTEM_WALLETS.funding,
+          amountUsd: `-${amount}`,
+        };
+        // Credit with a validity (card 35.2) becomes a grant that expires; otherwise plain credit.
+        const posted = found.batch.creditValidDays
+          ? await grantCreditInTransaction(tx, {
+              ...posting,
+              walletId: wallet.id,
+              source: 'gift',
+              sourceRef: redemptionId,
+              expiresAt: daysFrom(new Date(), found.batch.creditValidDays),
+              funding: [funding],
+            })
+          : await postInTransaction(tx, {
+              ...posting,
+              legs: [{ walletId: wallet.id, amountUsd: amount }, funding],
+            });
         await tx.giftCodeRedemption.update({
           where: { id: redemptionId },
           data: { transactionId: posted.transactionId },

@@ -180,6 +180,7 @@ const KIND_LABELS: [string, string][] = [
   ['refund', 'بازپرداخت'],
   ['plan', 'حق اشتراک'],
   ['usage', 'مصرف'],
+  ['expiry', 'انقضای اعتبار'],
 ];
 
 interface Item {

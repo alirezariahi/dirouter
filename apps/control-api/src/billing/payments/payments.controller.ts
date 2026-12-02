@@ -32,15 +32,22 @@ import { PlatformGuard } from '../platform.guard.js';
 import { BillingSettings } from '../settings.js';
 import { PaymentsService } from './payments.service.js';
 
-export const PaymentBody = z.object({
-  provider: z.enum(['zarinpal', 'stripe']),
-  amountUsd: z
-    .string()
-    .trim()
-    .regex(/^\d{1,10}(\.\d{1,2})?$/, 'a USD amount with at most 2 decimals'),
-  /** Where to send the payer afterwards; its origin must be the dashboard or the portal. */
-  returnUrl: z.url().max(2_000).optional(),
-});
+export const PaymentBody = z
+  .object({
+    provider: z.enum(['zarinpal', 'stripe']),
+    amountUsd: z
+      .string()
+      .trim()
+      .regex(/^\d{1,10}(\.\d{1,2})?$/, 'a USD amount with at most 2 decimals')
+      .optional(),
+    /** Buys this credit package (card 35.2) at its own price instead of a free amount. */
+    packageId: z.string().trim().min(1).max(100).optional(),
+    /** Where to send the payer afterwards; its origin must be the dashboard or the portal. */
+    returnUrl: z.url().max(2_000).optional(),
+  })
+  .refine((v) => (v.amountUsd === undefined) !== (v.packageId === undefined), {
+    message: 'give either amountUsd or packageId',
+  });
 /** Query values arrive as anything (repeated keys become arrays); only a plain string counts. */
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
 const ListQuery = z.object({ limit: z.coerce.number().int().min(1).max(500).default(50) });

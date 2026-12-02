@@ -16,7 +16,10 @@ import {
   checkLedger,
   ensureSystemWallets,
   ensureWallet,
+  fromUnits,
+  grantedUnits,
   LedgerError,
+  mirroredGrants,
   type PostInput,
   postTransaction,
   SYSTEM_WALLETS,
@@ -81,7 +84,10 @@ export class WalletsService implements OnApplicationBootstrap {
     return result;
   }
 
-  /** Copies balances (and the plan allowance left, card 19.4) to the gateway's Valkey view. */
+  /**
+   * Copies balances (with the plan allowance left, card 19.4, and the conditional credit grants,
+   * card 35.2) to the gateway's Valkey view.
+   */
   async mirror(wallets: readonly WalletState[]): Promise<void> {
     for (const w of wallets) {
       const owner = await this.db.wallet.findUnique({
@@ -99,6 +105,7 @@ export class WalletsService implements OnApplicationBootstrap {
           usdToUnits(w.balanceUsd),
           w.version,
           Number(quota),
+          await mirroredGrants(this.db, w.walletId),
         )
         .catch(() => undefined);
     }
@@ -129,6 +136,7 @@ export class WalletsService implements OnApplicationBootstrap {
     const balanceUsd = wallet.balanceUsd.toFixed(8);
     const heldUsd = await this.#held(wallet.id);
     const available = toUnits(balanceUsd) - toUnits(heldUsd);
+    const granted = await grantedUnits(this.db, wallet.id);
     return {
       prepaid: org.prepaid,
       wallet: {
@@ -136,6 +144,8 @@ export class WalletsService implements OnApplicationBootstrap {
         balanceUsd,
         heldUsd,
         availableUsd: unitsToUsd(Number(available > 0n ? available : 0n)),
+        /** The part of the balance held by credit grants (card 35.2): see `wallet/grants`. */
+        grantedUsd: fromUnits(granted),
         updatedAt: wallet.updatedAt.toISOString(),
       },
     };

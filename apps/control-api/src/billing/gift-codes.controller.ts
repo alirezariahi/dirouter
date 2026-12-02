@@ -20,6 +20,8 @@ export const BatchBody = z.object({
   /** How many organizations may redeem each code; 1 = single use. */
   maxRedemptions: z.int().min(1).max(1_000_000).default(1),
   expiresAt: z.iso.datetime().optional(),
+  /** Days the redeemed credit stays valid (card 35.2); without it the credit never expires. */
+  creditValidDays: z.int().min(1).max(3_650).optional(),
 });
 export const RedeemBody = z.object({ code: z.string().trim().min(4).max(64) });
 
