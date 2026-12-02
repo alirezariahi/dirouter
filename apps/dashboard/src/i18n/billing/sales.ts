@@ -61,6 +61,14 @@ export const salesFa = {
       public: 'بازار',
     },
   },
+  byok: {
+    title: 'کلید خود مشتری (BYOK)',
+    help: 'مشتری در پرتال کلید provider خودش را ثبت می‌کند و درخواست‌هایش روی مدل‌های آن provider با همان کلید اجرا می‌شود. برای این درخواست‌ها فقط کارمزد (درصدی از قیمت فروش عادی) از کیف پول کم می‌شود. فال‌بک به ظرفیت پلتفرم را خود مشتری برای هر کلید روشن می‌کند.',
+    enabled: 'مشتری‌ها بتوانند کلید خودشان را ثبت کنند',
+    fee: 'کارمزد (درصد قیمت عادی)',
+    count: '{{keys}} کلید از {{customers}} مشتری',
+    saved: 'ذخیره شد؛ با snapshot بعدی اعمال می‌شود.',
+  },
   groups: {
     title: 'گروه‌های مشتری',
     help: 'ضریب گروه روی همهٔ قیمت‌های اعضای آن اعمال می‌شود (مثلاً ۰٫۸ یعنی ۲۰٪ تخفیف). با حذف گروه، اعضا به قیمت فهرست برمی‌گردند.',
@@ -246,6 +254,14 @@ export const salesEn = {
       sale: 'Sale price',
       public: 'Marketplace',
     },
+  },
+  byok: {
+    title: 'Customer keys (BYOK)',
+    help: 'A customer registers its own provider key in the portal and its requests for that provider’s models run on it. Those requests take only the fee (a percentage of the normal sale price) from the wallet. Fallback to the platform’s capacity is switched on by the customer, per key.',
+    enabled: 'Customers may register their own keys',
+    fee: 'Fee (% of the normal price)',
+    count: '{{keys}} keys from {{customers}} customers',
+    saved: 'Saved; applies with the next snapshot.',
   },
   groups: {
     title: 'Customer groups',

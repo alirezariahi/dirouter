@@ -277,6 +277,39 @@ describe('billing pricing (card 25.2)', () => {
     });
   });
 
+  it('the operator switches customer keys on and sets the fee (card 35.8)', async () => {
+    const base = routes();
+    let stored = { enabled: false, feePercent: '5' };
+    const calls = mockApi((call) => {
+      if (call.path === '/orgs/org_p/billing/byok') {
+        if (call.method === 'PUT') stored = call.body as typeof stored;
+        return { status: 200, body: { ...stored, keys: 3, customers: 2 } };
+      }
+      return base(call);
+    });
+    await renderPage(PricingPage);
+    const section = within(await screen.findByTestId('byok-settings'));
+    expect(await section.findByText('3 keys from 2 customers')).toBeTruthy();
+    const save = section.getByRole('button', { name: 'Save' });
+    expect(save.matches(':disabled')).toBe(true);
+    fireEvent.click(
+      section.getByRole('checkbox', { name: 'Customers may register their own keys' }),
+    );
+    fireEvent.change(section.getByLabelText('Fee (% of the normal price)'), {
+      target: { value: '120' },
+    });
+    expect(save.matches(':disabled')).toBe(true);
+    fireEvent.change(section.getByLabelText('Fee (% of the normal price)'), {
+      target: { value: '7.5' },
+    });
+    fireEvent.click(save);
+    expect(await screen.findByText('Saved; applies with the next snapshot.')).toBeTruthy();
+    expect(calls.find((c) => c.method === 'PUT')).toMatchObject({
+      path: '/orgs/org_p/billing/byok',
+      body: { enabled: true, feePercent: '7.5' },
+    });
+  });
+
   it('model prices stay read-only without models:write', async () => {
     mockApi(routes(), member({ role: 'MEMBER', permissions: ALL_BILLING }));
     await renderPage(PricingPage);
