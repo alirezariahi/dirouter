@@ -213,6 +213,8 @@ optional allow-list, see the token once, and revoke tokens.
 
 ## Portal sign-up and email verification (card 23.4)
 
+Sign-in with a mobile number, Google, GitHub and Telegram, the once-per-number welcome credit and the captcha on `POST /auth/login` are described in [portal-signin.md](portal-signin.md) (card 36.4).
+
 Code: `apps/control-api/src/portal` · tests: `portal.integration.test.ts` (against a real SMTP listener)
 
 A password sign-up in the self-service portal (`POST /api/v1/portal/signup`) creates the user, a prepaid workspace and its default project, and signs the user in, but the address is **not verified** yet:

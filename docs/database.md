@@ -15,6 +15,8 @@ Code: `packages/db` (Prisma 6, PostgreSQL 17) · cards 3.1 and 3.2
 | Usage               | `RequestLog` (request_log, monthly partition), `UsageLedger`, `UsageHourly`, `UsageDaily`                                                                            | no FK on request_log (high volume and partitioning)               |
 | Config and audit    | `ConfigVersion` (config_versions), `AuditLog` (audit_logs)                                                                                                           | versioned snapshot of the gateway                                 |
 
+Portal sign-in (card 36.4) adds `PhoneOtp` (phone_otps: SMS one-time codes, stored as a hash), `PhoneWelcomeGrant` (phone_welcome_grants: the welcome credit of a mobile number, keyed by the number's hash and kept when the account is deleted) and `UserIdentity` (user_identities: the Google, GitHub or Telegram account of a user), and the columns `phone` and `phone_verified_at` on `User`.
+
 ## ER diagram
 
 Only the main fields and relationships are shown for readability. This diagram was generated from `schema.prisma` by a script; regenerate it after schema changes.
@@ -54,6 +56,30 @@ erDiagram
     string tokenHash UK
     datetime expiresAt
     datetime usedAt
+    datetime createdAt
+  }
+  PhoneOtp {
+    string id PK
+    string phone
+    string phoneHash
+    string purpose
+    string userId
+    string codeHash
+    int attempts
+    datetime expiresAt
+    datetime usedAt
+    datetime createdAt
+  }
+  PhoneWelcomeGrant {
+    string phoneHash PK
+    string organizationId
+    datetime createdAt
+  }
+  UserIdentity {
+    string id PK
+    string userId FK
+    string provider
+    string subject
     datetime createdAt
   }
   Invitation {
@@ -326,6 +352,7 @@ erDiagram
   User ||--o{ Invitation : "invitedBy (Cascade)"
   User ||--o{ RefreshToken : "user (Cascade)"
   User ||--o{ EmailVerification : "user (Cascade)"
+  User ||--o{ UserIdentity : "user (Cascade)"
   Organization ||--o{ Team : "organization (Cascade)"
   Organization ||--o{ Project : "organization (Cascade)"
   Team |o--o{ Project : "team (SetNull)"

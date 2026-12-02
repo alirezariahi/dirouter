@@ -107,6 +107,14 @@ curl -sN http://mock.localhost/v1/chat/completions -H 'x-mock: chunks=20,chunk_d
 | `mock/azure`   | healthy, type `azure-openai` | deployment path in Azure                     |
 | `mock/long`    | 600 chunks, 1 second apart   | ten-minute stream through Traefik            |
 
+## Sign-in simulators (card 36.4)
+
+For the portal's sign-in ([control-api/portal-signin.md](control-api/portal-signin.md)) the mock stands in for the SMS services, the captcha and GitHub:
+
+- **SMS.** `POST /v1/{apiKey}/verify/lookup.json` (Kavenegar's verify lookup), `POST /v1/send/verify` (SMS.ir, with `x-api-key`) and `POST /sms/webhook` (the generic webhook sender) accept a code and keep it in an inbox instead of sending it. An API key containing `fail` is refused the way each service refuses a bad key. `GET /__mock/sms?to=09123456789` lists the messages for a number (as the service received it); `DELETE /__mock/sms` empties the inbox.
+- **Captcha.** `POST /captcha/siteverify` speaks the "siteverify" protocol of Turnstile, hCaptcha and reCAPTCHA. The answer `mock-pass` is accepted and anything else is refused; a secret containing `fail` is refused.
+- **GitHub OAuth.** `GET /login/oauth/authorize` redirects back at once with a code; `POST /login/oauth/access_token` exchanges it and checks that the PKCE verifier matches the challenge of the authorization; `GET /user` and `GET /user/emails` answer for the account set with `PUT /__mock/github {"id":1,"login":"dev","name":"Dev","email":"dev@example.com","verified":true}`. `POST /__mock/github/code {"clientId","challenge"}` issues a code without a browser.
+
 ## OAuth token endpoints (card 27.4)
 
 `POST /oauth2/token` accepts Google's JWT-bearer grant: the assertion must be an RS256 JWT with `iss`, `scope`, `aud` (ending in `/oauth2/token`), `iat` and `exp` (at most one hour later); the signature is not verified. `POST /{tenant}/oauth2/v2.0/token` accepts Entra ID's client-credentials grant (`scope` must end in `/.default`). An identity (`iss` or `client_id`) containing `fail` gets `401 invalid_client`, so one credential can fail while another works. Issued tokens start with `mock-oauth-`; any request that presents such a token after it expired, or one the mock never issued, gets `401`, which shows whether the gateway refreshes in time. `PUT /__mock/oauth {"ttlSeconds":4}` shortens the lifetime of new tokens; `GET /__mock/oauth` returns `byIdentity` counts and `refused`.

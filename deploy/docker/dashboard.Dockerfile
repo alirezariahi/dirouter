@@ -29,7 +29,8 @@ COPY deploy/docker/nginx/dashboard.conf.template /etc/nginx/templates/default.co
 COPY deploy/docker/nginx/security-headers.inc.template /etc/nginx/templates/security-headers.inc.template
 COPY --from=build /repo/apps/dashboard/dist /usr/share/nginx/html
 # The control-api address is injected into /config.js from env at runtime.
-ENV DIROUTER_API_URL=/api
+ENV DIROUTER_API_URL=/api \
+    DIROUTER_CSP_EXTRA_SRC=
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=3s --retries=3 \
   CMD wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1

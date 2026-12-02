@@ -130,6 +130,25 @@ services:
       PORTAL_OIDC_CLIENT_ID: ${PORTAL_OIDC_CLIENT_ID:-}
       PORTAL_OIDC_CLIENT_SECRET: ${PORTAL_OIDC_CLIENT_SECRET:-}
       PORTAL_OIDC_NAME: ${PORTAL_OIDC_NAME:-}
+      # Ready-made social sign-in, SMS one-time codes and captcha of the portal (card 36.4);
+      # each one is off until its values are set.
+      PORTAL_GOOGLE_CLIENT_ID: ${PORTAL_GOOGLE_CLIENT_ID:-}
+      PORTAL_GOOGLE_CLIENT_SECRET: ${PORTAL_GOOGLE_CLIENT_SECRET:-}
+      PORTAL_GOOGLE_ISSUER: ${PORTAL_GOOGLE_ISSUER:-}
+      PORTAL_GITHUB_CLIENT_ID: ${PORTAL_GITHUB_CLIENT_ID:-}
+      PORTAL_GITHUB_CLIENT_SECRET: ${PORTAL_GITHUB_CLIENT_SECRET:-}
+      PORTAL_GITHUB_URL: ${PORTAL_GITHUB_URL:-}
+      PORTAL_GITHUB_API_URL: ${PORTAL_GITHUB_API_URL:-}
+      PORTAL_TELEGRAM_BOT_TOKEN: ${PORTAL_TELEGRAM_BOT_TOKEN:-}
+      PORTAL_TELEGRAM_BOT_NAME: ${PORTAL_TELEGRAM_BOT_NAME:-}
+      SMS_PROVIDER: ${SMS_PROVIDER:-}
+      SMS_API_KEY: ${SMS_API_KEY:-}
+      SMS_TEMPLATE: ${SMS_TEMPLATE:-}
+      SMS_BASE_URL: ${SMS_BASE_URL:-}
+      CAPTCHA_PROVIDER: ${CAPTCHA_PROVIDER:-}
+      CAPTCHA_SITE_KEY: ${CAPTCHA_SITE_KEY:-}
+      CAPTCHA_SECRET: ${CAPTCHA_SECRET:-}
+      CAPTCHA_VERIFY_URL: ${CAPTCHA_VERIFY_URL:-}
       PAYMENT_RETURN_ORIGINS: ${PAYMENT_RETURN_ORIGINS:-}
       ZARINPAL_MERCHANT_ID: ${ZARINPAL_MERCHANT_ID:-}
       ZARINPAL_BASE_URL: ${ZARINPAL_BASE_URL:-}
@@ -270,6 +289,8 @@ services:
     restart: unless-stopped
     environment:
       DIROUTER_API_URL: https://admin.${DOMAIN:-localhost}/api/v1
+      # Origins of the captcha widget on the sign-in page (card 36.4); empty without a captcha.
+      DIROUTER_CSP_EXTRA_SRC: ${DIROUTER_CSP_EXTRA_SRC:-}
     networks: [edge]
     labels:
       traefik.enable: 'true'
@@ -307,6 +328,8 @@ services:
     environment:
       DIROUTER_API_URL: https://admin.${DOMAIN:-localhost}/api/v1
       DIROUTER_GATEWAY_URL: https://api.${DOMAIN:-localhost}
+      # Origins of the captcha and Telegram login widgets (card 36.4); empty without them.
+      DIROUTER_CSP_EXTRA_SRC: ${DIROUTER_CSP_EXTRA_SRC:-}
     networks: [edge]
     labels:
       traefik.enable: 'true'
