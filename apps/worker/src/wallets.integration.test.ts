@@ -29,6 +29,7 @@ import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { chargeWallet, syncWallets } from './wallets.js';
+import { toRequestLogRow, type UsageDb } from './writer.js';
 
 const DATABASE_URL = process.env.INTEGRATION_DATABASE_URL;
 const VALKEY_URL = process.env.INTEGRATION_VALKEY_URL;
@@ -226,6 +227,64 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('wallet ledger on real services', 
     await redis.hset(key, 'version', 0);
     await syncWallets(db, redis);
     expect(await redis.hget(key, 'balance')).toBe(String(usdToUnits('0.45')));
+  });
+
+  it('the charge of a usage event is its request log row and its wallet debit, digit for digit', async () => {
+    // What the gateway told the client (cards 35.6 and 36.5) is `chargeUsd` of the usage event;
+    // the worker must store and debit exactly that, never a recomputed or rounded amount.
+    const requestId = `req_${RUN}_exact`;
+    const event: UsageEvent = {
+      schemaVersion: USAGE_EVENT_SCHEMA_VERSION,
+      eventId: '01JCW000000000000000EXACT1',
+      idempotencyKey: requestId,
+      requestId,
+      occurredAt: new Date().toISOString(),
+      gatewayInstance: 'test',
+      configVersion: 1,
+      organizationId: `org_wallet_${RUN}`,
+      teamId: null,
+      projectId: 'prj',
+      virtualKeyId: 'vk',
+      walletId,
+      inboundApi: 'openai.chat',
+      requestedModel: 'm',
+      resolvedModelId: 'm',
+      providerId: 'p',
+      credentialId: 'c',
+      stream: true,
+      status: 'success',
+      httpStatus: 200,
+      usage: {
+        inputTokens: 250_001,
+        outputTokens: 17,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+      },
+      // A tiered sale price: the cost at the provider tier, the charge at the sale tier.
+      costUsd: '0.00516003',
+      chargeUsd: '0.00670801',
+      usageEstimated: false,
+      latencyMs: 1,
+      attempts: [],
+    };
+    await (db as unknown as UsageDb).requestLog.createMany({
+      data: [toRequestLogRow(event)],
+      skipDuplicates: true,
+    });
+    expect(await chargeWallet(db, redis, event, logger)).toMatchObject({ charged: true });
+
+    const row = await db.requestLog.findFirstOrThrow({ where: { id: requestId } });
+    expect(row.chargeUsd.toFixed(8)).toBe(event.chargeUsd);
+    expect(row.costUsd.toFixed(8)).toBe(event.costUsd);
+    const posted = await db.walletTransaction.findUniqueOrThrow({
+      where: { idempotencyKey: `usage:${requestId}` },
+      include: { entries: true },
+    });
+    expect(posted.entries.find((e) => e.walletId === walletId)?.amountUsd.toFixed(8)).toBe(
+      `-${event.chargeUsd ?? ''}`,
+    );
+    expect(await balance()).toBe(fromUnits(toUnits('0.45') - toUnits('0.00670801')));
   });
 });
 

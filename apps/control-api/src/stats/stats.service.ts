@@ -415,6 +415,57 @@ export class StatsService {
   }
 
   /**
+   * One request by id for its caller (card 36.5): what the organization was charged, the provider
+   * and model that served it and its tokens. `projectId` narrows it to one project (a virtual key
+   * reads its own project's requests). The purchase cost of the platform is not part of it.
+   */
+  async requestDetails(organizationId: string, id: string, projectId?: string) {
+    const row = await this.db.requestLog.findFirst({
+      where: { id, organizationId, ...(projectId ? { projectId } : {}) },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (!row) throw new DiRouterError('not_found', { message: 'Request not found' });
+    // The serving model and provider may belong to the platform, not to the caller.
+    const [model, provider] = await Promise.all([
+      row.modelId
+        ? this.db.model.findUnique({ where: { id: row.modelId }, select: { slug: true } })
+        : null,
+      row.providerId
+        ? this.db.provider.findUnique({ where: { id: row.providerId }, select: { slug: true } })
+        : null,
+    ]);
+    const charge = row.chargeUsd.toFixed(8);
+    return {
+      id: row.id,
+      object: 'request' as const,
+      created_at: row.createdAt.toISOString(),
+      status: row.status,
+      http_status: row.httpStatus,
+      error_code: row.errorCode,
+      api: row.inboundApi,
+      model: row.requestedModel,
+      resolved_model: model?.slug ?? null,
+      provider: provider?.slug ?? null,
+      stream: row.stream,
+      usage: {
+        input_tokens: row.inputTokens,
+        output_tokens: row.outputTokens,
+        total_tokens: row.inputTokens + row.outputTokens,
+        cache_read_tokens: row.cacheReadTokens,
+        cache_write_tokens: row.cacheWriteTokens,
+        reasoning_tokens: row.reasoningTokens,
+        estimated: row.usageEstimated,
+      },
+      cost_usd: charge,
+      cost: Number(charge),
+      cache_hit: row.cacheHit,
+      latency_ms: row.latencyMs,
+      ttft_ms: row.ttftMs,
+      source: 'log' as const,
+    };
+  }
+
+  /**
    * Ledger totals for the range (card 16.1). The cost page shows this next to the rollup total:
    * the ledger is the financial source of truth, so the two must agree once rollups caught up.
    */
