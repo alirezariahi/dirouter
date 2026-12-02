@@ -20,6 +20,8 @@ import { InvoicesService } from './invoices.service.js';
 import { PlatformGuard } from './platform.guard.js';
 import { PricingAdminController, SubscriptionController } from './pricing.controller.js';
 import { PricingService } from './pricing.service.js';
+import { RefundsAdminController, WalletRefundsController } from './refunds.controller.js';
+import { RefundsService } from './refunds.service.js';
 import { UsageController } from './usage.controller.js';
 import { UsageService } from './usage.service.js';
 import { BillingAdminController, WalletController } from './wallets.controller.js';
@@ -42,6 +44,8 @@ import { WalletsService } from './wallets.service.js';
     UsageController,
     WalletCreditsController,
     CreditsAdminController,
+    WalletRefundsController,
+    RefundsAdminController,
   ],
   providers: [
     WalletsService,
@@ -51,6 +55,7 @@ import { WalletsService } from './wallets.service.js';
     InvoicesService,
     UsageService,
     CreditsService,
+    RefundsService,
     OrgGuard,
     PlatformGuard,
   ],

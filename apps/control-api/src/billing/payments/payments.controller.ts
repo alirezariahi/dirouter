@@ -168,7 +168,10 @@ export class BillingPaymentsAdminController {
   putSettings(
     @Org() org: OrgContext,
     @Body(new ZodPipe(BillingSettings)) body: z.infer<typeof BillingSettings>,
+    @Body() raw: unknown,
   ) {
-    return this.payments.putSettings(org, body);
+    // Sections the request left out keep their stored value instead of falling back to defaults.
+    const sent = raw && typeof raw === 'object' ? Object.keys(raw) : [];
+    return this.payments.putSettings(org, body, sent);
   }
 }

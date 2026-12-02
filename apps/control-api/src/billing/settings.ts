@@ -26,6 +26,18 @@ export const BillingSettings = z.object({
       welcomeCreditUsd: Decimal.default('0'),
     })
     .default({ signupEnabled: false, welcomeCreditUsd: '0' }),
+  /** Refunds of unspent credit (card 35.7). */
+  refunds: z
+    .object({
+      /** Days after a payment in which the customer may ask for a refund; 0 turns asking off. */
+      requestWindowDays: z.int().min(0).max(3_650).default(30),
+      /**
+       * Days after a payment in which a request is carried out at once, without the operator,
+       * when the payment provider can refund. 0 means every request waits for the operator.
+       */
+      autoWindowDays: z.int().min(0).max(3_650).default(0),
+    })
+    .default({ requestWindowDays: 30, autoWindowDays: 0 }),
   /**
    * Invoice tax (card 26.1). Charges include VAT: each invoice splits what the customer paid for
    * services into net + VAT at this rate, as of the day it is issued. 0 (the default) means no VAT.

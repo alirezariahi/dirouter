@@ -115,6 +115,11 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
     clearInterval(this.#timer);
   }
 
+  /** The configured adapter of a provider (refunds, card 35.7, ask it for the money back). */
+  providerFor(name: string): PaymentProvider | undefined {
+    return this.#providers.get(name as PaymentProviderName);
+  }
+
   // ───────────── Settings ─────────────
 
   async settings(): Promise<BillingSettings> {
@@ -123,8 +128,18 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
     return parsed.success ? parsed.data : BillingSettings.parse({});
   }
 
-  async putSettings(ctx: OrgContext, input: BillingSettingsInput) {
-    const settings = BillingSettings.parse(input);
+  /**
+   * Saves the settings. `sent` names the top-level sections the request really carried: the
+   * others keep their stored value, so a page that edits one section (refunds, say) does not
+   * reset the rest to their defaults. Without it the input replaces everything.
+   */
+  async putSettings(ctx: OrgContext, input: BillingSettingsInput, sent?: readonly string[]) {
+    const kept = sent
+      ? Object.fromEntries(
+          Object.entries(await this.settings()).filter(([section]) => !sent.includes(section)),
+        )
+      : {};
+    const settings = BillingSettings.parse({ ...input, ...kept });
     await this.db.billingSetting.upsert({
       where: { id: 'global' },
       create: { id: 'global', settings, updatedBy: ctx.userId },

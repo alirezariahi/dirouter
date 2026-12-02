@@ -6,7 +6,15 @@
  * (`PATCH /orgs/:orgId/models/:id` with `sale` and `isPublic`).
  */
 import type { SaleVolumeTier } from '@dirouter/contracts';
-import { fromUnits, leftOf, type Prisma, startSubscriptionPeriod } from '@dirouter/db';
+import {
+  changeSubscriptionPlan,
+  fromUnits,
+  leftOf,
+  PlanChangeError,
+  type Prisma,
+  quotePlanChange,
+  startSubscriptionPeriod,
+} from '@dirouter/db';
 import { volumeTiersProblem } from '@dirouter/routing';
 import { DiRouterError, parseUsd, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
@@ -14,7 +22,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
 import { storedVolumeTiers } from '../snapshot/snapshot.service.js';
-import { WalletsService } from './wallets.service.js';
+import { ledgerProblem, WalletsService } from './wallets.service.js';
 
 const dec = (d: { toFixed(n: number): string }) => d.toFixed(8);
 
@@ -295,6 +303,20 @@ export class PricingService {
     const existing = await this.db.subscription.findUnique({ where: { organizationId: org.id } });
     if (existing?.status === 'ACTIVE' && existing.planId === planId && !existing.cancelAtPeriodEnd)
       throw new DiRouterError('conflict', { message: 'Already subscribed to this plan' });
+    // Another plan in the middle of a paid period: the difference is prorated and the period
+    // keeps running (card 35.7), instead of starting over at the full price.
+    if (existing?.status === 'ACTIVE' && existing.planId !== planId && existing.periodEnd > now) {
+      const change = await this.#planChange(() =>
+        changeSubscriptionPlan(this.db, org.id, planId, now),
+      );
+      if (change.wallet) await this.wallets.mirror([change.wallet]);
+      await this.#audit(ctx, 'billing.plan_changed', 'subscription', existing.id, {
+        fromPlanId: change.fromPlanId,
+        toPlanId: change.toPlanId,
+        ...change.proration,
+      });
+      return { ...(await this.subscription(org.id)), proration: change.proration };
+    }
     const id = existing?.id ?? prefixedId('sub');
     await this.db.subscription.upsert({
       where: { organizationId: org.id },
@@ -323,6 +345,26 @@ export class PricingService {
     }
     await this.#audit(ctx, 'billing.subscribed', 'subscription', id, { planId });
     return this.subscription(org.id);
+  }
+
+  async #planChange<T>(run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (error) {
+      if (error instanceof PlanChangeError)
+        throw new DiRouterError(error.code === 'same_plan' ? 'conflict' : 'not_found', {
+          message: error.message,
+        });
+      throw ledgerProblem(error);
+    }
+  }
+
+  /**
+   * What switching to another plan would cost (positive `netUsd`) or give back (negative) right
+   * now. Nothing changes; `POST wallet/subscription` with the plan carries it out.
+   */
+  async changeQuote(organizationId: string, planId: string) {
+    return this.#planChange(() => quotePlanChange(this.db, organizationId, planId));
   }
 
   /** Ends the subscription when the current (already paid) period ends. */

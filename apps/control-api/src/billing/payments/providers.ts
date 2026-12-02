@@ -34,6 +34,20 @@ export type PaymentState =
   | { state: 'pending' }
   | { state: 'failed' | 'expired'; reason: string };
 
+/** A refund asked of the provider (card 35.7). */
+export interface RefundRequest {
+  /** Our refund id: the provider's idempotency key, so a retry never refunds twice. */
+  refundId: string;
+  /** The provider's id of the paid payment (Stripe payment_intent). */
+  providerTxId: string;
+  /** Integer minor units of the provider's currency. */
+  amountMinor: bigint;
+}
+
+/** The provider's answer about a refund; an unreachable provider throws instead. */
+export type RefundState =
+  { state: 'refunded'; providerRefundId: string } | { state: 'failed'; reason: string };
+
 export interface PaymentProvider {
   readonly name: PaymentProviderName;
   /** ISO 4217 code of what the provider charges. */
@@ -43,6 +57,11 @@ export interface PaymentProvider {
   createCheckout(request: CheckoutRequest): Promise<Checkout>;
   /** Asks the provider whether the payment was made (Zarinpal verify, Stripe session lookup). */
   confirm(payment: { providerRef: string; amountMinor: bigint }): Promise<PaymentState>;
+  /**
+   * Returns money through the provider (card 35.7). A provider without it is refunded by hand:
+   * the operator pays the customer back and records the payout reference.
+   */
+  refund?(request: RefundRequest): Promise<RefundState>;
 }
 
 export class PaymentProviderError extends Error {
@@ -182,12 +201,18 @@ export class StripeProvider implements PaymentProvider {
     },
   ) {}
 
-  #request(method: 'GET' | 'POST', path: string, form?: URLSearchParams) {
+  #request(
+    method: 'GET' | 'POST',
+    path: string,
+    form?: URLSearchParams,
+    headers: Record<string, string> = {},
+  ) {
     return call(this.name, `${this.options.baseUrl}/v1/${path}`, {
       method,
       headers: {
         authorization: `Bearer ${this.options.secretKey}`,
         ...(form ? { 'content-type': 'application/x-www-form-urlencoded' } : {}),
+        ...headers,
       },
       ...(form ? { body: form.toString() } : {}),
     }) as Promise<{ status: number; body: StripeSession }>;
@@ -221,6 +246,30 @@ export class StripeProvider implements PaymentProvider {
     if (status >= 400)
       throw new PaymentProviderError(this.name, body.error?.message ?? `HTTP ${String(status)}`);
     return stripeState(body, payment.amountMinor);
+  }
+
+  /**
+   * Stripe Refunds API. The refund id is sent as `Idempotency-Key`, so repeating the call after a
+   * timeout returns the first refund. A 4xx is a refusal (nothing was returned); a 5xx or a
+   * network error is unknown and throws, and the caller tries again later.
+   */
+  async refund(request: RefundRequest): Promise<RefundState> {
+    const form = new URLSearchParams({
+      payment_intent: request.providerTxId,
+      amount: request.amountMinor.toString(),
+      'metadata[refundId]': request.refundId,
+    });
+    const { status, body } = (await this.#request('POST', 'refunds', form, {
+      'idempotency-key': request.refundId,
+    })) as { status: number; body: { id?: string; status?: string; error?: { message?: string } } };
+    if (status >= 500)
+      throw new PaymentProviderError(this.name, body.error?.message ?? `HTTP ${String(status)}`);
+    if (status >= 400 || !body.id || body.status === 'failed' || body.status === 'canceled')
+      return {
+        state: 'failed',
+        reason: body.error?.message ?? `refund ${body.status ?? 'refused'}`,
+      };
+    return { state: 'refunded', providerRefundId: body.id };
   }
 
   /** Verifies `Stripe-Signature` (HMAC-SHA256 of `t.payload`) and parses the event. */

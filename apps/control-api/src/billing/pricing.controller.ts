@@ -10,13 +10,21 @@ import {
   Patch,
   Post,
   Put,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiNoContentResponse, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 
 import { AccessGuard } from '../auth/auth.guard.js';
-import { ApiZodBody, ApiZodOk, JsonListSchema, JsonObjectSchema, ZodPipe } from '../common/zod.js';
+import {
+  ApiZodBody,
+  ApiZodOk,
+  ApiZodQuery,
+  JsonListSchema,
+  JsonObjectSchema,
+  ZodPipe,
+} from '../common/zod.js';
 import { Org, OrgGuard, type OrgContext, RequirePermission } from '../rbac/org.guard.js';
 import { PlatformGuard } from './platform.guard.js';
 import { PricingService } from './pricing.service.js';
@@ -181,6 +189,18 @@ export class SubscriptionController {
     @Body(new ZodPipe(SubscribeBody)) body: z.infer<typeof SubscribeBody>,
   ) {
     return this.pricing.subscribe(org, body.planId);
+  }
+
+  /** The prorated cost or credit of switching the running subscription to another plan. */
+  @Get('subscription/change-quote')
+  @RequirePermission('billing:read')
+  @ApiZodQuery(SubscribeBody)
+  @ApiZodOk(JsonObjectSchema)
+  changeQuote(
+    @Org() org: OrgContext,
+    @Query(new ZodPipe(SubscribeBody)) query: z.infer<typeof SubscribeBody>,
+  ) {
+    return this.pricing.changeQuote(org.organizationId, query.planId);
   }
 
   @Delete('subscription')
