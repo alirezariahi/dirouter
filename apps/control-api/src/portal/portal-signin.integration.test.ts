@@ -49,725 +49,747 @@ interface Challenge {
   resendAfterSeconds: number;
 }
 
-describe.skipIf(!DATABASE_URL || !VALKEY_URL)('portal sign-in over HTTP (card 36.4)', () => {
-  let app: NestFastifyApplication;
-  const mock = buildMock();
-  let mockUrl = '';
-  const idp = Fastify();
-  let idpUrl = '';
-  let nextIdentity: Record<string, unknown> = {};
-  const codes = new Map<string, { nonce: string }>();
-  let smtp: SmtpSink;
-  let operator = '';
-  let platform = '';
+// Each test signs several accounts up (a password hash each), so the default 5 seconds is too
+// little on a busy machine.
+describe.skipIf(!DATABASE_URL || !VALKEY_URL)(
+  'portal sign-in over HTTP (card 36.4)',
+  { timeout: 60_000 },
+  () => {
+    let app: NestFastifyApplication;
+    const mock = buildMock();
+    let mockUrl = '';
+    const idp = Fastify();
+    let idpUrl = '';
+    let nextIdentity: Record<string, unknown> = {};
+    const codes = new Map<string, { nonce: string }>();
+    let smtp: SmtpSink;
+    let operator = '';
+    let platform = '';
 
-  const db = () => app.get(PrismaService).client;
-  const valkey = () => app.get(ValkeyService).client;
+    const db = () => app.get(PrismaService).client;
+    const valkey = () => app.get(ValkeyService).client;
 
-  const inject = (
-    method: string,
-    url: string,
-    opts: { token?: string; body?: unknown; cookie?: string; ip?: string } = {},
-  ) =>
-    app
-      .getHttpAdapter()
-      .getInstance()
-      .inject({
-        method: method as 'GET',
-        url: `/api/v1/${url}`,
-        remoteAddress: opts.ip ?? '10.36.0.1',
-        headers: {
-          ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}),
-          ...(opts.cookie ? { cookie: opts.cookie } : {}),
-        },
-        ...(opts.body !== undefined ? { payload: opts.body as Record<string, unknown> } : {}),
-      });
+    const inject = (
+      method: string,
+      url: string,
+      opts: { token?: string; body?: unknown; cookie?: string; ip?: string } = {},
+    ) =>
+      app
+        .getHttpAdapter()
+        .getInstance()
+        .inject({
+          method: method as 'GET',
+          url: `/api/v1/${url}`,
+          remoteAddress: opts.ip ?? '10.36.0.1',
+          headers: {
+            ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}),
+            ...(opts.cookie ? { cookie: opts.cookie } : {}),
+          },
+          ...(opts.body !== undefined ? { payload: opts.body as Record<string, unknown> } : {}),
+        });
 
-  /** The newest code the SMS simulator received for a number (as Kavenegar gets it: 09…). */
-  const smsCode = async (national: string) => {
-    const res = await fetch(`${mockUrl}/__mock/sms?to=${national}`);
-    const { messages } = (await res.json()) as { messages: { code: string }[] };
-    return messages.at(-1)?.code ?? '';
-  };
-  const smsCount = async (national: string) => {
-    const res = await fetch(`${mockUrl}/__mock/sms?to=${national}`);
-    return ((await res.json()) as { messages: unknown[] }).messages.length;
-  };
-  /** Moves the codes already sent to a number into the past, so the pause between two is over. */
-  const waitOutGap = async (e164: string, minutes = 2) => {
-    const hash = phoneHash(e164, PEPPER);
-    const rows = await db().phoneOtp.findMany({ where: { phoneHash: hash } });
-    for (const row of rows)
-      await db().phoneOtp.update({
-        where: { id: row.id },
-        data: { createdAt: new Date(row.createdAt.getTime() - minutes * 60_000) },
-      });
-    await valkey().del(`portal:otp:gap:${hash}`);
-  };
-  const start = (phone: string, ip: string, captchaToken: string | undefined = CAPTCHA) =>
-    inject('POST', 'portal/phone/start', {
-      ip,
-      body: { phone, ...(captchaToken ? { captchaToken } : {}) },
-    });
-  const verify = (challengeId: string, code: string, ip: string, name?: string) =>
-    inject('POST', 'portal/phone/verify', {
-      ip,
-      body: { challengeId, code, ...(name ? { name } : {}) },
-    });
-  /** Signs up (or in) with a number, start to session. */
-  const phoneSession = async (phone: string, national: string, ip: string, name = 'Mobile') => {
-    const started = await start(phone, ip);
-    expect(started.statusCode, started.body).toBe(200);
-    const res = await verify(
-      started.json<Challenge>().challengeId,
-      await smsCode(national),
-      ip,
-      name,
-    );
-    expect(res.statusCode, res.body).toBe(200);
-    return res.json<SessionBody>();
-  };
-  const workspace = async (token: string) => {
-    const me = (await inject('GET', 'auth/me', { token })).json<{
-      emailVerified: boolean;
-      hasEmail: boolean;
-      phone: string | null;
-      phoneVerified: boolean;
-      verified: boolean;
-      organizations: { id: string }[];
-    }>();
-    const org = me.organizations[0]?.id ?? '';
-    const balance = async () =>
-      (await inject('GET', `orgs/${org}/wallet`, { token })).json<{
-        wallet: { balanceUsd: string };
-      }>().wallet.balanceUsd;
-    const createKey = async () => {
-      const project = (await inject('GET', `orgs/${org}/projects`, { token }))
-        .json<{ id: string; slug: string }[]>()
-        .find((p) => p.slug === 'default');
-      return inject('POST', `orgs/${org}/keys`, {
-        token,
-        body: { name: 'k', projectId: project?.id },
-      });
+    /** The newest code the SMS simulator received for a number (as Kavenegar gets it: 09…). */
+    const smsCode = async (national: string) => {
+      const res = await fetch(`${mockUrl}/__mock/sms?to=${national}`);
+      const { messages } = (await res.json()) as { messages: { code: string }[] };
+      return messages.at(-1)?.code ?? '';
     };
-    return { me, org, balance, createKey };
-  };
-  /** An email sign-up whose address is verified through the emailed link. */
-  const emailUser = async (email: string, ip: string) => {
-    const res = await inject('POST', 'portal/signup', {
-      ip,
-      body: { name: 'Mail', email, password: PW, captchaToken: CAPTCHA },
-    });
-    expect(res.statusCode, res.body).toBe(201);
-    const body = decodeBody(smtp.to(email).at(-1)?.raw ?? '');
-    const token = /verify-email\?token=([A-Za-z0-9_-]+)/.exec(body)?.[1] ?? '';
-    expect((await inject('POST', 'portal/verify-email', { body: { token } })).statusCode).toBe(200);
-    return res.json<SessionBody>();
-  };
-  const linkPhone = async (token: string, phone: string, national: string, ip: string) => {
-    const started = await inject('POST', 'portal/phone/link/start', { token, ip, body: { phone } });
-    expect(started.statusCode, started.body).toBe(200);
-    return inject('POST', 'portal/phone/link/verify', {
-      token,
-      ip,
-      body: { challengeId: started.json<Challenge>().challengeId, code: await smsCode(national) },
-    });
-  };
-  const welcomeGifts = (org: string) =>
-    db().walletTransaction.count({ where: { idempotencyKey: `welcome:${org}` } });
-
-  /** A provider sign-in up to the redirect: the authorization URL and the browser's cookie. */
-  const oauthStart = async (provider: string) => {
-    const res = await inject('POST', 'portal/oauth/start', { body: { provider } });
-    expect(res.statusCode, res.body).toBe(200);
-    return {
-      url: new URL(res.json<{ authorizationUrl: string }>().authorizationUrl),
-      cookie: String(res.headers['set-cookie']).split(';')[0] ?? '',
-      setCookie: String(res.headers['set-cookie']),
+    const smsCount = async (national: string) => {
+      const res = await fetch(`${mockUrl}/__mock/sms?to=${national}`);
+      return ((await res.json()) as { messages: unknown[] }).messages.length;
     };
-  };
-  const oauthFinish = (code: string, state: string, cookie: string, ip = '10.36.5.1') =>
-    inject('GET', `portal/oauth/callback?code=${code}&state=${state}`, { cookie, ip });
-
-  const signTelegram = (fields: Record<string, string>, botToken = BOT_TOKEN) => {
-    const check = Object.keys(fields)
-      .sort()
-      .map((key) => `${key}=${fields[key] ?? ''}`)
-      .join('\n');
-    const secret = createHash('sha256').update(botToken).digest();
-    return { ...fields, hash: createHmac('sha256', secret).update(check).digest('hex') };
-  };
-
-  beforeAll(async () => {
-    await mock.listen({ port: 0, host: '127.0.0.1' });
-    const ma = mock.server.address();
-    mockUrl = `http://127.0.0.1:${String(typeof ma === 'object' && ma ? ma.port : 0)}`;
-
-    const { publicKey, privateKey } = await generateKeyPair('RS256');
-    const jwk = { ...(await exportJWK(publicKey)), kid: 'k1', alg: 'RS256', use: 'sig' };
-    idp.get('/.well-known/openid-configuration', () => ({
-      issuer: idpUrl,
-      authorization_endpoint: `${idpUrl}/authorize`,
-      token_endpoint: `${idpUrl}/token`,
-      jwks_uri: `${idpUrl}/jwks`,
-    }));
-    idp.get('/jwks', () => ({ keys: [jwk] }));
-    idp.addContentTypeParser(
-      'application/x-www-form-urlencoded',
-      { parseAs: 'string' },
-      (_req, body, done) => {
-        done(null, Object.fromEntries(new URLSearchParams(String(body))));
-      },
-    );
-    idp.post<{ Body: Record<string, string> }>('/token', async (req, reply) => {
-      const grant = codes.get(req.body.code ?? '');
-      if (!grant || !req.body.code_verifier)
-        return reply.status(400).send({ error: 'invalid_grant' });
-      codes.delete(req.body.code ?? '');
-      const idToken = await new SignJWT({ nonce: grant.nonce, ...nextIdentity })
-        .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
-        .setIssuer(idpUrl)
-        .setAudience('google-client')
-        .setSubject(typeof nextIdentity.sub === 'string' ? nextIdentity.sub : 'google-subject-1')
-        .setIssuedAt()
-        .setExpirationTime('5m')
-        .sign(privateKey);
-      return { id_token: idToken, access_token: 'x', token_type: 'Bearer' };
-    });
-    await idp.listen({ port: 0, host: '127.0.0.1' });
-    const ia = idp.server.address();
-    idpUrl = `http://127.0.0.1:${String(typeof ia === 'object' && ia ? ia.port : 0)}`;
-
-    smtp = await startSmtpSink();
-    app = await createApp(
-      envSchema.parse({
-        SMTP_URL: smtp.url,
-        SMTP_FROM: 'DiRouter <noreply@portal.example.test>',
-        NODE_ENV: 'test',
-        LOG_LEVEL: 'silent',
-        DATABASE_URL,
-        VALKEY_URL,
-        MASTER_KEY: generateKey(),
-        KEY_PEPPER: PEPPER,
-        JWT_SECRET: 'j'.repeat(32),
-        INTERNAL_TOKEN: 'i'.repeat(32),
-        PUBLIC_PORTAL_URL: 'https://portal.example.test',
-        SMS_PROVIDER: 'kavenegar',
-        SMS_API_KEY: 'kave-test-key',
-        SMS_TEMPLATE: 'dirouter-otp',
-        SMS_BASE_URL: mockUrl,
-        CAPTCHA_PROVIDER: 'turnstile',
-        CAPTCHA_SITE_KEY: 'site-key',
-        CAPTCHA_SECRET: 'captcha-secret',
-        CAPTCHA_VERIFY_URL: `${mockUrl}/captcha/siteverify`,
-        PORTAL_GOOGLE_CLIENT_ID: 'google-client',
-        PORTAL_GOOGLE_CLIENT_SECRET: 'google-secret',
-        PORTAL_GOOGLE_ISSUER: idpUrl,
-        PORTAL_GITHUB_CLIENT_ID: 'gh-client',
-        PORTAL_GITHUB_CLIENT_SECRET: 'gh-secret',
-        PORTAL_GITHUB_URL: mockUrl,
-        PORTAL_GITHUB_API_URL: mockUrl,
-        PORTAL_TELEGRAM_BOT_TOKEN: BOT_TOKEN,
-        PORTAL_TELEGRAM_BOT_NAME: 'dirouter_test_bot',
-      }),
-    );
-    await db().$executeRawUnsafe(
-      'TRUNCATE refresh_tokens, memberships, audit_logs, users, api_keys, projects, models, providers, billing_settings, wallet_transactions, wallets, organizations, phone_otps, phone_welcome_grants CASCADE',
-    );
-    await app.init();
-    await app.getHttpAdapter().getInstance().ready();
-    const stale = [
-      ...(await valkey().keys('portal:signups:*')),
-      ...(await valkey().keys('portal:otp:*')),
-      ...(await valkey().keys('portal:telegram:*')),
-      ...(await valkey().keys('dirouter:login:*')),
-    ];
-    if (stale.length > 0) await valkey().del(...stale);
-    operator = (
-      await inject('POST', 'auth/setup', {
-        body: {
-          organizationName: 'Operator',
-          name: 'O',
-          email: 'signin-op@example.com',
-          password: PW,
-        },
-      })
-    ).json<{ accessToken: string }>().accessToken;
-    platform =
-      (await inject('GET', 'auth/me', { token: operator })).json<{
+    /** Moves the codes already sent to a number into the past, so the pause between two is over. */
+    const waitOutGap = async (e164: string, minutes = 2) => {
+      const hash = phoneHash(e164, PEPPER);
+      const rows = await db().phoneOtp.findMany({ where: { phoneHash: hash } });
+      for (const row of rows)
+        await db().phoneOtp.update({
+          where: { id: row.id },
+          data: { createdAt: new Date(row.createdAt.getTime() - minutes * 60_000) },
+        });
+      await valkey().del(`portal:otp:gap:${hash}`);
+    };
+    const start = (phone: string, ip: string, captchaToken: string | undefined = CAPTCHA) =>
+      inject('POST', 'portal/phone/start', {
+        ip,
+        body: { phone, ...(captchaToken ? { captchaToken } : {}) },
+      });
+    const verify = (challengeId: string, code: string, ip: string, name?: string) =>
+      inject('POST', 'portal/phone/verify', {
+        ip,
+        body: { challengeId, code, ...(name ? { name } : {}) },
+      });
+    /** Signs up (or in) with a number, start to session. */
+    const phoneSession = async (phone: string, national: string, ip: string, name = 'Mobile') => {
+      const started = await start(phone, ip);
+      expect(started.statusCode, started.body).toBe(200);
+      const res = await verify(
+        started.json<Challenge>().challengeId,
+        await smsCode(national),
+        ip,
+        name,
+      );
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json<SessionBody>();
+    };
+    const workspace = async (token: string) => {
+      const me = (await inject('GET', 'auth/me', { token })).json<{
+        emailVerified: boolean;
+        hasEmail: boolean;
+        phone: string | null;
+        phoneVerified: boolean;
+        verified: boolean;
         organizations: { id: string }[];
-      }>().organizations[0]?.id ?? '';
-    const opened = await inject('PUT', `orgs/${platform}/billing/settings`, {
-      token: operator,
-      body: {
-        exchangeRates: {},
-        providers: [],
-        portal: { signupEnabled: true, welcomeCreditUsd: '1.5' },
-      },
-    });
-    expect(opened.statusCode, opened.body).toBe(200);
-  });
-
-  afterAll(async () => {
-    await app.close();
-    await idp.close();
-    await mock.close();
-    await smtp.close();
-  });
-
-  it('the public configuration lists the sign-in methods and never a secret', async () => {
-    const res = await inject('GET', 'portal/config');
-    expect(res.json()).toMatchObject({
-      signupEnabled: true,
-      google: { enabled: true },
-      github: { enabled: true },
-      telegram: { enabled: true, botName: 'dirouter_test_bot' },
-      phone: { enabled: true },
-      captcha: { enabled: true, provider: 'turnstile', siteKey: 'site-key' },
-      welcomeRequiresPhone: true,
-    });
-    for (const secret of ['captcha-secret', 'gh-secret', 'google-secret', BOT_TOKEN, 'kave-test'])
-      expect(res.body).not.toContain(secret);
-    expect((await inject('GET', 'auth/captcha')).json()).toEqual({
-      enabled: true,
-      provider: 'turnstile',
-      siteKey: 'site-key',
-    });
-  });
-
-  it('sign-up with a mobile number and an SMS code completes against the mock', async () => {
-    const ip = '10.36.1.1';
-    // The captcha comes first: no answer or a wrong one sends no SMS.
-    const noCaptcha = await start('0912 111 0001', ip, '');
-    expect(noCaptcha.statusCode).toBe(400);
-    expect(noCaptcha.json<Problem>().code).toBe('captcha_failed');
-    expect((await start('09121110001', ip, 'wrong-answer')).json<Problem>().code).toBe(
-      'captcha_failed',
-    );
-    expect(await smsCount('09121110001')).toBe(0);
-    expect((await start('021-22334455', ip)).statusCode).toBe(422);
-
-    const started = await start('0912 111 0001', ip);
-    expect(started.statusCode, started.body).toBe(200);
-    const challenge = started.json<Challenge>();
-    expect(challenge).toMatchObject({ phone: '+98912***0001', resendAfterSeconds: 60 });
-    expect(started.body).not.toContain(await smsCode('09121110001'));
-    const code = await smsCode('09121110001');
-    expect(code).toMatch(/^\d{6}$/);
-
-    // A new number needs a name; the same code still works once the form sends it.
-    const nameless = await verify(challenge.challengeId, code, ip);
-    expect(nameless.statusCode).toBe(422);
-    const signedUp = await verify(challenge.challengeId, code, ip, 'Sara');
-    expect(signedUp.statusCode, signedUp.body).toBe(200);
-    expect(signedUp.headers['set-cookie']).toContain('dr_refresh=');
-    expect(signedUp.json<SessionBody>().created).toBe(true);
-
-    const account = await workspace(signedUp.json<SessionBody>().accessToken);
-    expect(account.me).toMatchObject({
-      phone: '+98912***0001',
-      phoneVerified: true,
-      verified: true,
-      hasEmail: false,
-      emailVerified: false,
-    });
-    // A verified number unlocks the welcome credit and API keys without an email address.
-    expect(await account.balance()).toBe('1.50000000');
-    expect((await account.createKey()).statusCode).toBe(201);
-    const stored = await db().user.findUnique({ where: { phone: '+989121110001' } });
-    expect(stored?.phoneVerifiedAt).toBeInstanceOf(Date);
-
-    // The same number signs in to the same account afterwards, whatever its spelling.
-    await waitOutGap('+989121110001');
-    const again = await phoneSession('+98 912 111 0001', '09121110001', ip);
-    expect(again.created).toBe(false);
-    expect(again.user.id).toBe(signedUp.json<SessionBody>().user.id);
-    expect(await account.balance()).toBe('1.50000000');
-  });
-
-  it('a code is stored hashed, works once, expires and locks after too many wrong answers', async () => {
-    const ip = '10.36.1.2';
-    const first = (await start('09121110010', ip)).json<Challenge>();
-    const code = await smsCode('09121110010');
-    const row = await db().phoneOtp.findUnique({ where: { id: first.challengeId } });
-    expect(row?.codeHash).toMatch(/^[0-9a-f]{64}$/);
-    expect(JSON.stringify(row)).not.toContain(code);
-
-    // Wrong answers count; after the cap even the right code is refused.
-    const wrong = code === '000000' ? '000001' : '000000';
-    for (let attempt = 1; attempt <= OTP_MAX_ATTEMPTS; attempt++) {
-      const res = await verify(first.challengeId, wrong, ip, 'Lock');
-      expect(res.statusCode).toBe(400);
-      expect(res.json<Problem>().code).toBe('otp_invalid');
-    }
-    const locked = await verify(first.challengeId, code, ip, 'Lock');
-    expect(locked.statusCode).toBe(400);
-    expect(locked.json<Problem>().detail).toContain('Too many wrong attempts');
-    expect(await db().user.findUnique({ where: { phone: '+989121110010' } })).toBeNull();
-
-    // An expired code is refused.
-    await waitOutGap('+989121110010');
-    const second = (await start('09121110010', ip)).json<Challenge>();
-    const secondCode = await smsCode('09121110010');
-    await db().phoneOtp.update({
-      where: { id: second.challengeId },
-      data: { expiresAt: new Date(Date.now() - 1000) },
-    });
-    const expired = await verify(second.challengeId, secondCode, ip, 'Late');
-    expect(expired.statusCode).toBe(400);
-    expect(expired.json<Problem>().detail).toContain('expired');
-
-    // A newer code replaces the older one, and a used code does not work twice.
-    await waitOutGap('+989121110010');
-    const third = (await start('09121110010', ip)).json<Challenge>();
-    const thirdCode = await smsCode('09121110010');
-    await waitOutGap('+989121110010');
-    const fourth = (await start('09121110010', ip)).json<Challenge>();
-    expect((await verify(third.challengeId, thirdCode, ip, 'Old')).statusCode).toBe(400);
-    const fourthCode = await smsCode('09121110010');
-    expect((await verify(fourth.challengeId, fourthCode, ip, 'New')).statusCode).toBe(200);
-    const reused = await verify(fourth.challengeId, fourthCode, ip, 'New');
-    expect(reused.statusCode).toBe(400);
-    expect(reused.json<Problem>().code).toBe('otp_invalid');
-    expect((await verify('otp_unknown', '123456', ip)).statusCode).toBe(400);
-  });
-
-  it('sending codes is rate limited per number and per client address', async () => {
-    const ip = '10.36.1.3';
-    expect((await start('09121110020', ip)).statusCode).toBe(200);
-    // A second code inside the pause is refused and says when to try again; no SMS goes out.
-    const tooSoon = await start('+989121110020', ip);
-    expect(tooSoon.statusCode).toBe(429);
-    const retryAfter = Number(tooSoon.headers['retry-after']);
-    expect(retryAfter).toBeGreaterThan(0);
-    expect(retryAfter).toBeLessThanOrEqual(OTP_RESEND_GAP_SECONDS);
-    expect(await smsCount('09121110020')).toBe(1);
-
-    // After the pause more codes go out, up to the hourly cap of the number.
-    const statuses: number[] = [];
-    for (let i = 1; i < OTP_SENDS_PER_HOUR + 1; i++) {
-      await waitOutGap('+989121110020');
-      statuses.push((await start('0098 912 111 0020', ip)).statusCode);
-    }
-    expect(statuses).toEqual([...Array<number>(OTP_SENDS_PER_HOUR - 1).fill(200), 429]);
-    expect(await smsCount('09121110020')).toBe(OTP_SENDS_PER_HOUR);
-    // The cap is per number: another number from the same address still gets its code.
-    expect((await start('09121110021', ip)).statusCode).toBe(200);
-
-    // One address cannot spray codes over many numbers.
-    const sprayIp = '10.36.1.4';
-    await valkey().set(`portal:otp:ip:${sprayIp}`, String(OTP_SENDS_PER_IP_PER_HOUR), 'EX', 3600);
-    const sprayed = await start('09121110022', sprayIp);
-    expect(sprayed.statusCode).toBe(429);
-    expect(await smsCount('09121110022')).toBe(0);
-    // Verifying a number on an account is limited the same way.
-    const mail = await emailUser('limits@example.com', '10.36.1.5');
-    const link = () =>
-      inject('POST', 'portal/phone/link/start', {
-        token: mail.accessToken,
-        ip: '10.36.1.5',
-        body: { phone: '09121110023' },
-      });
-    expect((await link()).statusCode).toBe(200);
-    expect((await link()).statusCode).toBe(429);
-  });
-
-  it('one number gets the welcome credit once: across accounts, spellings and re-registration', async () => {
-    // The first account of the number gets the credit.
-    const first = await phoneSession('09121110030', '09121110030', '10.36.2.1', 'First');
-    const firstAccount = await workspace(first.accessToken);
-    expect(await firstAccount.balance()).toBe('1.50000000');
-    expect(await welcomeGifts(firstAccount.org)).toBe(1);
-
-    // An email account waits for a number: a verified address alone gives no credit any more.
-    const mail = await emailUser('second@example.com', '10.36.2.2');
-    const mailAccount = await workspace(mail.accessToken);
-    expect(mailAccount.me).toMatchObject({ emailVerified: true, phoneVerified: false });
-    expect(await mailAccount.balance()).toBe('0.00000000');
-    // The number of another account cannot be attached, however it is written.
-    await waitOutGap('+989121110030');
-    const taken = await linkPhone(
-      mail.accessToken,
-      '0098 912 111 0030',
-      '09121110030',
-      '10.36.2.2',
-    );
-    expect(taken.statusCode).toBe(409);
-    expect(await mailAccount.balance()).toBe('0.00000000');
-
-    // The first account is deleted and the same person registers again with the same number,
-    // typed with Persian digits: a new account, but no second credit.
-    await db().user.update({
-      where: { id: first.user.id },
-      data: { deletedAt: new Date(), isActive: false },
-    });
-    await waitOutGap('+989121110030');
-    const again = await phoneSession('۰۹۱۲۱۱۱۰۰۳۰', '09121110030', '10.36.2.3', 'Again');
-    expect(again.created).toBe(true);
-    expect(again.user.id).not.toBe(first.user.id);
-    const againAccount = await workspace(again.accessToken);
-    expect(againAccount.me.phoneVerified).toBe(true);
-    expect(await againAccount.balance()).toBe('0.00000000');
-    expect(await welcomeGifts(againAccount.org)).toBe(0);
-    // Signing in again does not change that.
-    await waitOutGap('+989121110030');
-    await phoneSession('+989121110030', '09121110030', '10.36.2.3');
-    expect(await againAccount.balance()).toBe('0.00000000');
-
-    // A number nobody used before gives the email account its credit, exactly once.
-    const linked = await linkPhone(mail.accessToken, '0912 111 0031', '09121110031', '10.36.2.2');
-    expect(linked.statusCode, linked.body).toBe(200);
-    expect(linked.json()).toEqual({ verified: true, phone: '+98912***0031' });
-    expect(await mailAccount.balance()).toBe('1.50000000');
-    expect(await welcomeGifts(mailAccount.org)).toBe(1);
-    const relink = await inject('POST', 'portal/phone/link/start', {
-      token: mail.accessToken,
-      ip: '10.36.2.2',
-      body: { phone: '09121110032' },
-    });
-    expect(relink.statusCode).toBe(409);
-    // The registry holds one row per number, keyed by a hash and not by the number itself.
-    const grants = await db().phoneWelcomeGrant.findMany({
-      where: { organizationId: { in: [firstAccount.org, againAccount.org, mailAccount.org] } },
-    });
-    expect(grants.map((g) => g.organizationId).sort()).toEqual(
-      [firstAccount.org, mailAccount.org].sort(),
-    );
-    expect(JSON.stringify(grants)).not.toContain('9121110030');
-  });
-
-  it('a code of one account cannot verify a number for another account', async () => {
-    const a = await emailUser('link-a@example.com', '10.36.2.5');
-    const b = await emailUser('link-b@example.com', '10.36.2.6');
-    const started = await inject('POST', 'portal/phone/link/start', {
-      token: a.accessToken,
-      ip: '10.36.2.5',
-      body: { phone: '09121110040' },
-    });
-    const body = {
-      challengeId: started.json<Challenge>().challengeId,
-      code: await smsCode('09121110040'),
+      }>();
+      const org = me.organizations[0]?.id ?? '';
+      const balance = async () =>
+        (await inject('GET', `orgs/${org}/wallet`, { token })).json<{
+          wallet: { balanceUsd: string };
+        }>().wallet.balanceUsd;
+      const createKey = async () => {
+        const project = (await inject('GET', `orgs/${org}/projects`, { token }))
+          .json<{ id: string; slug: string }[]>()
+          .find((p) => p.slug === 'default');
+        return inject('POST', `orgs/${org}/keys`, {
+          token,
+          body: { name: 'k', projectId: project?.id },
+        });
+      };
+      return { me, org, balance, createKey };
     };
-    const stolen = await inject('POST', 'portal/phone/link/verify', { token: b.accessToken, body });
-    expect(stolen.statusCode).toBe(400);
-    // Nor can it be used to sign in: it was issued to verify, not to sign in.
-    expect((await verify(body.challengeId, body.code, '10.36.2.6', 'X')).statusCode).toBe(400);
-    expect((await inject('POST', 'portal/phone/link/verify', { body })).statusCode).toBe(401);
-  });
-
-  it('the captcha guards email sign-up and password sign-in', async () => {
-    const signup = (captchaToken?: string) =>
-      inject('POST', 'portal/signup', {
-        ip: '10.36.3.1',
-        body: {
-          name: 'Cap',
-          email: 'captcha@example.com',
-          password: PW,
-          ...(captchaToken ? { captchaToken } : {}),
-        },
+    /** An email sign-up whose address is verified through the emailed link. */
+    const emailUser = async (email: string, ip: string) => {
+      const res = await inject('POST', 'portal/signup', {
+        ip,
+        body: { name: 'Mail', email, password: PW, captchaToken: CAPTCHA },
       });
-    expect((await signup()).json<Problem>().code).toBe('captcha_failed');
-    expect((await signup('robot')).json<Problem>().code).toBe('captcha_failed');
-    expect(await db().user.findUnique({ where: { email: 'captcha@example.com' } })).toBeNull();
-    expect((await signup(CAPTCHA)).statusCode).toBe(201);
-
-    const login = (captchaToken?: string, password = PW) =>
-      inject('POST', 'auth/login', {
-        ip: '10.36.3.1',
-        body: {
-          email: 'captcha@example.com',
-          password,
-          ...(captchaToken ? { captchaToken } : {}),
-        },
-      });
-    const refused = await login();
-    expect(refused.statusCode).toBe(400);
-    expect(refused.json<Problem>().code).toBe('captcha_failed');
-    // Without a solved captcha the password is not even looked at: no failure is counted.
-    expect(await valkey().keys('dirouter:login:ip:10.36.3.1')).toEqual([]);
-    expect((await login(CAPTCHA, 'wrong-password')).statusCode).toBe(401);
-    expect((await login(CAPTCHA)).statusCode).toBe(200);
-  });
-
-  it('Google: state, PKCE and the browser binding; a verified address signs up and in', async () => {
-    const begin = async () => {
-      const flow = await oauthStart('google');
-      const code = `g-${String(Math.random())}`;
-      codes.set(code, { nonce: flow.url.searchParams.get('nonce') ?? '' });
-      return { ...flow, code, state: flow.url.searchParams.get('state') ?? '' };
+      expect(res.statusCode, res.body).toBe(201);
+      const body = decodeBody(smtp.to(email).at(-1)?.raw ?? '');
+      const token = /verify-email\?token=([A-Za-z0-9_-]+)/.exec(body)?.[1] ?? '';
+      expect((await inject('POST', 'portal/verify-email', { body: { token } })).statusCode).toBe(
+        200,
+      );
+      return res.json<SessionBody>();
     };
-    const flow = await begin();
-    expect(flow.url.origin).toBe(idpUrl);
-    expect(flow.url.searchParams.get('client_id')).toBe('google-client');
-    expect(flow.url.searchParams.get('scope')).toBe('openid email profile');
-    expect(flow.url.searchParams.get('code_challenge_method')).toBe('S256');
-    expect(flow.url.searchParams.get('code_challenge')).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect(flow.state.length).toBeGreaterThanOrEqual(32);
-    expect(flow.setCookie).toContain('HttpOnly');
-
-    nextIdentity = { sub: 'g-100', email: 'Gina@Example.com', email_verified: true, name: 'Gina' };
-    const first = await oauthFinish(flow.code, flow.state, flow.cookie);
-    expect(first.statusCode, first.body).toBe(200);
-    const user = first.json<SessionBody>().user;
-    expect(user.email).toBe('gina@example.com');
-    expect(
-      await db().userIdentity.findUnique({
-        where: { provider_subject: { provider: 'google', subject: 'g-100' } },
-      }),
-    ).toMatchObject({ userId: user.id });
-    // The state works once, and not from another browser.
-    expect((await oauthFinish(flow.code, flow.state, flow.cookie)).statusCode).toBe(400);
-    const other = await begin();
-    expect((await oauthFinish(other.code, other.state, '')).statusCode).toBe(400);
-    const stolen = await begin();
-    expect((await oauthFinish(stolen.code, stolen.state, flow.cookie)).statusCode).toBe(400);
-
-    // The identity finds the account again even if the address at the provider changed.
-    nextIdentity = { sub: 'g-100', email: 'gina.new@example.com', email_verified: true };
-    const again = await begin();
-    expect(
-      (await oauthFinish(again.code, again.state, again.cookie)).json<SessionBody>().user.id,
-    ).toBe(user.id);
-    nextIdentity = { sub: 'g-200', email: 'unverified@example.com', email_verified: false };
-    const unverified = await begin();
-    expect(
-      (await oauthFinish(unverified.code, unverified.state, unverified.cookie)).statusCode,
-    ).toBe(401);
-    // With SMS codes on, a social account still needs a number for the welcome credit.
-    const account = await workspace(first.json<SessionBody>().accessToken);
-    expect(account.me).toMatchObject({ emailVerified: true, verified: true });
-    expect(await account.balance()).toBe('0.00000000');
-    expect((await account.createKey()).statusCode).toBe(201);
-    // The operator's own account is not reachable through the public portal.
-    nextIdentity = { sub: 'g-300', email: 'signin-op@example.com', email_verified: true };
-    const op = await begin();
-    expect((await oauthFinish(op.code, op.state, op.cookie)).statusCode).toBe(403);
-    expect(
-      (await inject('POST', 'portal/oauth/start', { body: { provider: 'oidc' } })).statusCode,
-    ).toBe(404);
-  });
-
-  it('GitHub: PKCE is enforced by the provider and only a verified primary address counts', async () => {
-    const setAccount = (account: Record<string, unknown>) =>
-      fetch(`${mockUrl}/__mock/github`, {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(account),
+    const linkPhone = async (token: string, phone: string, national: string, ip: string) => {
+      const started = await inject('POST', 'portal/phone/link/start', {
+        token,
+        ip,
+        body: { phone },
       });
-    /** What the browser would bring back: a code bound to the challenge of this sign-in. */
-    const begin = async (challenge?: string) => {
-      const flow = await oauthStart('github');
-      const res = await fetch(`${mockUrl}/__mock/github/code`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          clientId: flow.url.searchParams.get('client_id'),
-          challenge: challenge ?? flow.url.searchParams.get('code_challenge'),
+      expect(started.statusCode, started.body).toBe(200);
+      return inject('POST', 'portal/phone/link/verify', {
+        token,
+        ip,
+        body: { challengeId: started.json<Challenge>().challengeId, code: await smsCode(national) },
+      });
+    };
+    const welcomeGifts = (org: string) =>
+      db().walletTransaction.count({ where: { idempotencyKey: `welcome:${org}` } });
+
+    /** A provider sign-in up to the redirect: the authorization URL and the browser's cookie. */
+    const oauthStart = async (provider: string) => {
+      const res = await inject('POST', 'portal/oauth/start', { body: { provider } });
+      expect(res.statusCode, res.body).toBe(200);
+      return {
+        url: new URL(res.json<{ authorizationUrl: string }>().authorizationUrl),
+        cookie: String(res.headers['set-cookie']).split(';')[0] ?? '',
+        setCookie: String(res.headers['set-cookie']),
+      };
+    };
+    const oauthFinish = (code: string, state: string, cookie: string, ip = '10.36.5.1') =>
+      inject('GET', `portal/oauth/callback?code=${code}&state=${state}`, { cookie, ip });
+
+    const signTelegram = (fields: Record<string, string>, botToken = BOT_TOKEN) => {
+      const check = Object.keys(fields)
+        .sort()
+        .map((key) => `${key}=${fields[key] ?? ''}`)
+        .join('\n');
+      const secret = createHash('sha256').update(botToken).digest();
+      return { ...fields, hash: createHmac('sha256', secret).update(check).digest('hex') };
+    };
+
+    beforeAll(async () => {
+      await mock.listen({ port: 0, host: '127.0.0.1' });
+      const ma = mock.server.address();
+      mockUrl = `http://127.0.0.1:${String(typeof ma === 'object' && ma ? ma.port : 0)}`;
+
+      const { publicKey, privateKey } = await generateKeyPair('RS256');
+      const jwk = { ...(await exportJWK(publicKey)), kid: 'k1', alg: 'RS256', use: 'sig' };
+      idp.get('/.well-known/openid-configuration', () => ({
+        issuer: idpUrl,
+        authorization_endpoint: `${idpUrl}/authorize`,
+        token_endpoint: `${idpUrl}/token`,
+        jwks_uri: `${idpUrl}/jwks`,
+      }));
+      idp.get('/jwks', () => ({ keys: [jwk] }));
+      idp.addContentTypeParser(
+        'application/x-www-form-urlencoded',
+        { parseAs: 'string' },
+        (_req, body, done) => {
+          done(null, Object.fromEntries(new URLSearchParams(String(body))));
+        },
+      );
+      idp.post<{ Body: Record<string, string> }>('/token', async (req, reply) => {
+        const grant = codes.get(req.body.code ?? '');
+        if (!grant || !req.body.code_verifier)
+          return reply.status(400).send({ error: 'invalid_grant' });
+        codes.delete(req.body.code ?? '');
+        const idToken = await new SignJWT({ nonce: grant.nonce, ...nextIdentity })
+          .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
+          .setIssuer(idpUrl)
+          .setAudience('google-client')
+          .setSubject(typeof nextIdentity.sub === 'string' ? nextIdentity.sub : 'google-subject-1')
+          .setIssuedAt()
+          .setExpirationTime('5m')
+          .sign(privateKey);
+        return { id_token: idToken, access_token: 'x', token_type: 'Bearer' };
+      });
+      await idp.listen({ port: 0, host: '127.0.0.1' });
+      const ia = idp.server.address();
+      idpUrl = `http://127.0.0.1:${String(typeof ia === 'object' && ia ? ia.port : 0)}`;
+
+      smtp = await startSmtpSink();
+      app = await createApp(
+        envSchema.parse({
+          SMTP_URL: smtp.url,
+          SMTP_FROM: 'DiRouter <noreply@portal.example.test>',
+          NODE_ENV: 'test',
+          LOG_LEVEL: 'silent',
+          DATABASE_URL,
+          VALKEY_URL,
+          MASTER_KEY: generateKey(),
+          KEY_PEPPER: PEPPER,
+          JWT_SECRET: 'j'.repeat(32),
+          INTERNAL_TOKEN: 'i'.repeat(32),
+          PUBLIC_PORTAL_URL: 'https://portal.example.test',
+          SMS_PROVIDER: 'kavenegar',
+          SMS_API_KEY: 'kave-test-key',
+          SMS_TEMPLATE: 'dirouter-otp',
+          SMS_BASE_URL: mockUrl,
+          CAPTCHA_PROVIDER: 'turnstile',
+          CAPTCHA_SITE_KEY: 'site-key',
+          CAPTCHA_SECRET: 'captcha-secret',
+          CAPTCHA_VERIFY_URL: `${mockUrl}/captcha/siteverify`,
+          PORTAL_GOOGLE_CLIENT_ID: 'google-client',
+          PORTAL_GOOGLE_CLIENT_SECRET: 'google-secret',
+          PORTAL_GOOGLE_ISSUER: idpUrl,
+          PORTAL_GITHUB_CLIENT_ID: 'gh-client',
+          PORTAL_GITHUB_CLIENT_SECRET: 'gh-secret',
+          PORTAL_GITHUB_URL: mockUrl,
+          PORTAL_GITHUB_API_URL: mockUrl,
+          PORTAL_TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+          PORTAL_TELEGRAM_BOT_NAME: 'dirouter_test_bot',
         }),
-      });
-      const { code } = (await res.json()) as { code: string };
-      return { ...flow, code, state: flow.url.searchParams.get('state') ?? '' };
-    };
-    await setAccount({ id: 501, login: 'octo', name: 'Octo Cat', email: 'Octo@Example.com' });
-    const flow = await begin();
-    expect(flow.url.pathname).toBe('/login/oauth/authorize');
-    expect(flow.url.searchParams.get('code_challenge_method')).toBe('S256');
-    expect(flow.url.searchParams.get('redirect_uri')).toBe(
-      'https://portal.example.test/oauth/callback',
-    );
-    const first = await oauthFinish(flow.code, flow.state, flow.cookie, '10.36.5.2');
-    expect(first.statusCode, first.body).toBe(200);
-    const user = first.json<SessionBody>().user;
-    expect(user.email).toBe('octo@example.com');
-    const stored = await db().user.findUnique({
-      where: { id: user.id },
-      include: { identities: true },
-    });
-    expect(stored?.emailVerifiedAt).toBeInstanceOf(Date);
-    expect(stored?.identities).toEqual([
-      expect.objectContaining({ provider: 'github', subject: '501' }),
-    ]);
-    const again = await begin();
-    expect(
-      (await oauthFinish(again.code, again.state, again.cookie, '10.36.5.2')).json<SessionBody>()
-        .user.id,
-    ).toBe(user.id);
-
-    // A code that was issued for another challenge fails at the provider: our verifier is sent.
-    const mismatch = await begin('challenge-of-somebody-else');
-    expect(
-      (await oauthFinish(mismatch.code, mismatch.state, mismatch.cookie, '10.36.5.2')).statusCode,
-    ).toBe(401);
-    const unbound = await begin();
-    expect((await oauthFinish(unbound.code, unbound.state, '', '10.36.5.2')).statusCode).toBe(400);
-    // An unverified address at GitHub creates nothing.
-    await setAccount({ id: 502, login: 'ghost', email: 'ghost@example.com', verified: false });
-    const ghost = await begin();
-    expect((await oauthFinish(ghost.code, ghost.state, ghost.cookie, '10.36.5.2')).statusCode).toBe(
-      401,
-    );
-    expect(await db().user.findUnique({ where: { email: 'ghost@example.com' } })).toBeNull();
-  });
-
-  it('Telegram: the signature and its age are checked, and a signed set works once', async () => {
-    const now = Math.floor(Date.now() / 1000);
-    const login = (body: Record<string, unknown>) =>
-      inject('POST', 'portal/telegram', { ip: '10.36.6.1', body });
-    const fields = { id: '900100', first_name: 'Tara', username: 'tara', auth_date: String(now) };
-
-    expect((await login({ ...signTelegram(fields), id: '900101' })).statusCode).toBe(401);
-    expect((await login(signTelegram(fields, 'another-bot-token'))).statusCode).toBe(401);
-    expect(
-      (await login(signTelegram({ ...fields, auth_date: String(now - 3600) }))).statusCode,
-    ).toBe(401);
-    expect(await db().userIdentity.count({ where: { provider: 'telegram' } })).toBe(0);
-
-    const signed = signTelegram(fields);
-    // The widget hands numbers for id and auth_date; they are signed as their text.
-    const first = await login({ ...signed, id: 900100, auth_date: now });
-    expect(first.statusCode, first.body).toBe(200);
-    const replay = await login(signed);
-    expect(replay.statusCode).toBe(401);
-    expect(replay.json<Problem>().detail).toContain('already used');
-
-    const account = await workspace(first.json<SessionBody>().accessToken);
-    // No address and no number yet: keys are allowed, the welcome credit waits for the number.
-    expect(account.me).toMatchObject({ hasEmail: false, emailVerified: false, verified: true });
-    expect(await account.balance()).toBe('0.00000000');
-    expect((await account.createKey()).statusCode).toBe(201);
-    expect(
-      (
-        await inject('POST', 'portal/verify-email/resend', {
-          token: first.json<SessionBody>().accessToken,
+      );
+      await db().$executeRawUnsafe(
+        'TRUNCATE refresh_tokens, memberships, audit_logs, users, api_keys, projects, models, providers, billing_settings, wallet_transactions, wallets, organizations, phone_otps, phone_welcome_grants CASCADE',
+      );
+      await app.init();
+      await app.getHttpAdapter().getInstance().ready();
+      const stale = [
+        ...(await valkey().keys('portal:signups:*')),
+        ...(await valkey().keys('portal:otp:*')),
+        ...(await valkey().keys('portal:telegram:*')),
+        ...(await valkey().keys('dirouter:login:*')),
+      ];
+      if (stale.length > 0) await valkey().del(...stale);
+      operator = (
+        await inject('POST', 'auth/setup', {
+          body: {
+            organizationName: 'Operator',
+            name: 'O',
+            email: 'signin-op@example.com',
+            password: PW,
+          },
         })
-      ).statusCode,
-    ).toBe(409);
-    const linked = await linkPhone(
-      first.json<SessionBody>().accessToken,
-      '09121110050',
-      '09121110050',
-      '10.36.6.1',
-    );
-    expect(linked.statusCode, linked.body).toBe(200);
-    expect(await account.balance()).toBe('1.50000000');
-
-    // A later sign-in (a fresh signed set) reaches the same account.
-    const later = await login(signTelegram({ ...fields, auth_date: String(now + 1) }));
-    expect(later.json<SessionBody>().user.id).toBe(first.json<SessionBody>().user.id);
-  });
-
-  it('an account that requires a second factor cannot be entered with an SMS code alone', async () => {
-    const user = await phoneSession('09121110060', '09121110060', '10.36.7.1', 'Mfa');
-    await db().userMfa.create({
-      data: { id: 'mfa_signin_test', userId: user.user.id, secretEnc: 'x', enabled: true },
+      ).json<{ accessToken: string }>().accessToken;
+      platform =
+        (await inject('GET', 'auth/me', { token: operator })).json<{
+          organizations: { id: string }[];
+        }>().organizations[0]?.id ?? '';
+      const opened = await inject('PUT', `orgs/${platform}/billing/settings`, {
+        token: operator,
+        body: {
+          exchangeRates: {},
+          providers: [],
+          portal: { signupEnabled: true, welcomeCreditUsd: '1.5' },
+        },
+      });
+      expect(opened.statusCode, opened.body).toBe(200);
     });
-    await waitOutGap('+989121110060');
-    const started = await start('09121110060', '10.36.7.1');
-    const res = await verify(
-      started.json<Challenge>().challengeId,
-      await smsCode('09121110060'),
-      '10.36.7.1',
-    );
-    expect(res.statusCode).toBe(403);
-  });
-});
+
+    afterAll(async () => {
+      await app.close();
+      await idp.close();
+      await mock.close();
+      await smtp.close();
+    });
+
+    it('the public configuration lists the sign-in methods and never a secret', async () => {
+      const res = await inject('GET', 'portal/config');
+      expect(res.json()).toMatchObject({
+        signupEnabled: true,
+        google: { enabled: true },
+        github: { enabled: true },
+        telegram: { enabled: true, botName: 'dirouter_test_bot' },
+        phone: { enabled: true },
+        captcha: { enabled: true, provider: 'turnstile', siteKey: 'site-key' },
+        welcomeRequiresPhone: true,
+      });
+      for (const secret of ['captcha-secret', 'gh-secret', 'google-secret', BOT_TOKEN, 'kave-test'])
+        expect(res.body).not.toContain(secret);
+      expect((await inject('GET', 'auth/captcha')).json()).toEqual({
+        enabled: true,
+        provider: 'turnstile',
+        siteKey: 'site-key',
+      });
+    });
+
+    it('sign-up with a mobile number and an SMS code completes against the mock', async () => {
+      const ip = '10.36.1.1';
+      // The captcha comes first: no answer or a wrong one sends no SMS.
+      const noCaptcha = await start('0912 111 0001', ip, '');
+      expect(noCaptcha.statusCode).toBe(400);
+      expect(noCaptcha.json<Problem>().code).toBe('captcha_failed');
+      expect((await start('09121110001', ip, 'wrong-answer')).json<Problem>().code).toBe(
+        'captcha_failed',
+      );
+      expect(await smsCount('09121110001')).toBe(0);
+      expect((await start('021-22334455', ip)).statusCode).toBe(422);
+
+      const started = await start('0912 111 0001', ip);
+      expect(started.statusCode, started.body).toBe(200);
+      const challenge = started.json<Challenge>();
+      expect(challenge).toMatchObject({ phone: '+98912***0001', resendAfterSeconds: 60 });
+      expect(started.body).not.toContain(await smsCode('09121110001'));
+      const code = await smsCode('09121110001');
+      expect(code).toMatch(/^\d{6}$/);
+
+      // A new number needs a name; the same code still works once the form sends it.
+      const nameless = await verify(challenge.challengeId, code, ip);
+      expect(nameless.statusCode).toBe(422);
+      const signedUp = await verify(challenge.challengeId, code, ip, 'Sara');
+      expect(signedUp.statusCode, signedUp.body).toBe(200);
+      expect(signedUp.headers['set-cookie']).toContain('dr_refresh=');
+      expect(signedUp.json<SessionBody>().created).toBe(true);
+
+      const account = await workspace(signedUp.json<SessionBody>().accessToken);
+      expect(account.me).toMatchObject({
+        phone: '+98912***0001',
+        phoneVerified: true,
+        verified: true,
+        hasEmail: false,
+        emailVerified: false,
+      });
+      // A verified number unlocks the welcome credit and API keys without an email address.
+      expect(await account.balance()).toBe('1.50000000');
+      expect((await account.createKey()).statusCode).toBe(201);
+      const stored = await db().user.findUnique({ where: { phone: '+989121110001' } });
+      expect(stored?.phoneVerifiedAt).toBeInstanceOf(Date);
+
+      // The same number signs in to the same account afterwards, whatever its spelling.
+      await waitOutGap('+989121110001');
+      const again = await phoneSession('+98 912 111 0001', '09121110001', ip);
+      expect(again.created).toBe(false);
+      expect(again.user.id).toBe(signedUp.json<SessionBody>().user.id);
+      expect(await account.balance()).toBe('1.50000000');
+    });
+
+    it('a code is stored hashed, works once, expires and locks after too many wrong answers', async () => {
+      const ip = '10.36.1.2';
+      const first = (await start('09121110010', ip)).json<Challenge>();
+      const code = await smsCode('09121110010');
+      const row = await db().phoneOtp.findUnique({ where: { id: first.challengeId } });
+      expect(row?.codeHash).toMatch(/^[0-9a-f]{64}$/);
+      expect(JSON.stringify(row)).not.toContain(code);
+
+      // Wrong answers count; after the cap even the right code is refused.
+      const wrong = code === '000000' ? '000001' : '000000';
+      for (let attempt = 1; attempt <= OTP_MAX_ATTEMPTS; attempt++) {
+        const res = await verify(first.challengeId, wrong, ip, 'Lock');
+        expect(res.statusCode).toBe(400);
+        expect(res.json<Problem>().code).toBe('otp_invalid');
+      }
+      const locked = await verify(first.challengeId, code, ip, 'Lock');
+      expect(locked.statusCode).toBe(400);
+      expect(locked.json<Problem>().detail).toContain('Too many wrong attempts');
+      expect(await db().user.findUnique({ where: { phone: '+989121110010' } })).toBeNull();
+
+      // An expired code is refused.
+      await waitOutGap('+989121110010');
+      const second = (await start('09121110010', ip)).json<Challenge>();
+      const secondCode = await smsCode('09121110010');
+      await db().phoneOtp.update({
+        where: { id: second.challengeId },
+        data: { expiresAt: new Date(Date.now() - 1000) },
+      });
+      const expired = await verify(second.challengeId, secondCode, ip, 'Late');
+      expect(expired.statusCode).toBe(400);
+      expect(expired.json<Problem>().detail).toContain('expired');
+
+      // A newer code replaces the older one, and a used code does not work twice.
+      await waitOutGap('+989121110010');
+      const third = (await start('09121110010', ip)).json<Challenge>();
+      const thirdCode = await smsCode('09121110010');
+      await waitOutGap('+989121110010');
+      const fourth = (await start('09121110010', ip)).json<Challenge>();
+      expect((await verify(third.challengeId, thirdCode, ip, 'Old')).statusCode).toBe(400);
+      const fourthCode = await smsCode('09121110010');
+      expect((await verify(fourth.challengeId, fourthCode, ip, 'New')).statusCode).toBe(200);
+      const reused = await verify(fourth.challengeId, fourthCode, ip, 'New');
+      expect(reused.statusCode).toBe(400);
+      expect(reused.json<Problem>().code).toBe('otp_invalid');
+      expect((await verify('otp_unknown', '123456', ip)).statusCode).toBe(400);
+    });
+
+    it('sending codes is rate limited per number and per client address', async () => {
+      const ip = '10.36.1.3';
+      expect((await start('09121110020', ip)).statusCode).toBe(200);
+      // A second code inside the pause is refused and says when to try again; no SMS goes out.
+      const tooSoon = await start('+989121110020', ip);
+      expect(tooSoon.statusCode).toBe(429);
+      const retryAfter = Number(tooSoon.headers['retry-after']);
+      expect(retryAfter).toBeGreaterThan(0);
+      expect(retryAfter).toBeLessThanOrEqual(OTP_RESEND_GAP_SECONDS);
+      expect(await smsCount('09121110020')).toBe(1);
+
+      // After the pause more codes go out, up to the hourly cap of the number.
+      const statuses: number[] = [];
+      for (let i = 1; i < OTP_SENDS_PER_HOUR + 1; i++) {
+        await waitOutGap('+989121110020');
+        statuses.push((await start('0098 912 111 0020', ip)).statusCode);
+      }
+      expect(statuses).toEqual([...Array<number>(OTP_SENDS_PER_HOUR - 1).fill(200), 429]);
+      expect(await smsCount('09121110020')).toBe(OTP_SENDS_PER_HOUR);
+      // The cap is per number: another number from the same address still gets its code.
+      expect((await start('09121110021', ip)).statusCode).toBe(200);
+
+      // One address cannot spray codes over many numbers.
+      const sprayIp = '10.36.1.4';
+      await valkey().set(`portal:otp:ip:${sprayIp}`, String(OTP_SENDS_PER_IP_PER_HOUR), 'EX', 3600);
+      const sprayed = await start('09121110022', sprayIp);
+      expect(sprayed.statusCode).toBe(429);
+      expect(await smsCount('09121110022')).toBe(0);
+      // Verifying a number on an account is limited the same way.
+      const mail = await emailUser('limits@example.com', '10.36.1.5');
+      const link = () =>
+        inject('POST', 'portal/phone/link/start', {
+          token: mail.accessToken,
+          ip: '10.36.1.5',
+          body: { phone: '09121110023' },
+        });
+      expect((await link()).statusCode).toBe(200);
+      expect((await link()).statusCode).toBe(429);
+    });
+
+    it('one number gets the welcome credit once: across accounts, spellings and re-registration', async () => {
+      // The first account of the number gets the credit.
+      const first = await phoneSession('09121110030', '09121110030', '10.36.2.1', 'First');
+      const firstAccount = await workspace(first.accessToken);
+      expect(await firstAccount.balance()).toBe('1.50000000');
+      expect(await welcomeGifts(firstAccount.org)).toBe(1);
+
+      // An email account waits for a number: a verified address alone gives no credit any more.
+      const mail = await emailUser('second@example.com', '10.36.2.2');
+      const mailAccount = await workspace(mail.accessToken);
+      expect(mailAccount.me).toMatchObject({ emailVerified: true, phoneVerified: false });
+      expect(await mailAccount.balance()).toBe('0.00000000');
+      // The number of another account cannot be attached, however it is written.
+      await waitOutGap('+989121110030');
+      const taken = await linkPhone(
+        mail.accessToken,
+        '0098 912 111 0030',
+        '09121110030',
+        '10.36.2.2',
+      );
+      expect(taken.statusCode).toBe(409);
+      expect(await mailAccount.balance()).toBe('0.00000000');
+
+      // The first account is deleted and the same person registers again with the same number,
+      // typed with Persian digits: a new account, but no second credit.
+      await db().user.update({
+        where: { id: first.user.id },
+        data: { deletedAt: new Date(), isActive: false },
+      });
+      await waitOutGap('+989121110030');
+      const again = await phoneSession('۰۹۱۲۱۱۱۰۰۳۰', '09121110030', '10.36.2.3', 'Again');
+      expect(again.created).toBe(true);
+      expect(again.user.id).not.toBe(first.user.id);
+      const againAccount = await workspace(again.accessToken);
+      expect(againAccount.me.phoneVerified).toBe(true);
+      expect(await againAccount.balance()).toBe('0.00000000');
+      expect(await welcomeGifts(againAccount.org)).toBe(0);
+      // Signing in again does not change that.
+      await waitOutGap('+989121110030');
+      await phoneSession('+989121110030', '09121110030', '10.36.2.3');
+      expect(await againAccount.balance()).toBe('0.00000000');
+
+      // A number nobody used before gives the email account its credit, exactly once.
+      const linked = await linkPhone(mail.accessToken, '0912 111 0031', '09121110031', '10.36.2.2');
+      expect(linked.statusCode, linked.body).toBe(200);
+      expect(linked.json()).toEqual({ verified: true, phone: '+98912***0031' });
+      expect(await mailAccount.balance()).toBe('1.50000000');
+      expect(await welcomeGifts(mailAccount.org)).toBe(1);
+      const relink = await inject('POST', 'portal/phone/link/start', {
+        token: mail.accessToken,
+        ip: '10.36.2.2',
+        body: { phone: '09121110032' },
+      });
+      expect(relink.statusCode).toBe(409);
+      // The registry holds one row per number, keyed by a hash and not by the number itself.
+      const grants = await db().phoneWelcomeGrant.findMany({
+        where: { organizationId: { in: [firstAccount.org, againAccount.org, mailAccount.org] } },
+      });
+      expect(grants.map((g) => g.organizationId).sort()).toEqual(
+        [firstAccount.org, mailAccount.org].sort(),
+      );
+      expect(JSON.stringify(grants)).not.toContain('9121110030');
+    });
+
+    it('a code of one account cannot verify a number for another account', async () => {
+      const a = await emailUser('link-a@example.com', '10.36.2.5');
+      const b = await emailUser('link-b@example.com', '10.36.2.6');
+      const started = await inject('POST', 'portal/phone/link/start', {
+        token: a.accessToken,
+        ip: '10.36.2.5',
+        body: { phone: '09121110040' },
+      });
+      const body = {
+        challengeId: started.json<Challenge>().challengeId,
+        code: await smsCode('09121110040'),
+      };
+      const stolen = await inject('POST', 'portal/phone/link/verify', {
+        token: b.accessToken,
+        body,
+      });
+      expect(stolen.statusCode).toBe(400);
+      // Nor can it be used to sign in: it was issued to verify, not to sign in.
+      expect((await verify(body.challengeId, body.code, '10.36.2.6', 'X')).statusCode).toBe(400);
+      expect((await inject('POST', 'portal/phone/link/verify', { body })).statusCode).toBe(401);
+    });
+
+    it('the captcha guards email sign-up and password sign-in', async () => {
+      const signup = (captchaToken?: string) =>
+        inject('POST', 'portal/signup', {
+          ip: '10.36.3.1',
+          body: {
+            name: 'Cap',
+            email: 'captcha@example.com',
+            password: PW,
+            ...(captchaToken ? { captchaToken } : {}),
+          },
+        });
+      expect((await signup()).json<Problem>().code).toBe('captcha_failed');
+      expect((await signup('robot')).json<Problem>().code).toBe('captcha_failed');
+      expect(await db().user.findUnique({ where: { email: 'captcha@example.com' } })).toBeNull();
+      expect((await signup(CAPTCHA)).statusCode).toBe(201);
+
+      const login = (captchaToken?: string, password = PW) =>
+        inject('POST', 'auth/login', {
+          ip: '10.36.3.1',
+          body: {
+            email: 'captcha@example.com',
+            password,
+            ...(captchaToken ? { captchaToken } : {}),
+          },
+        });
+      const refused = await login();
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json<Problem>().code).toBe('captcha_failed');
+      // Without a solved captcha the password is not even looked at: no failure is counted.
+      expect(await valkey().keys('dirouter:login:ip:10.36.3.1')).toEqual([]);
+      expect((await login(CAPTCHA, 'wrong-password')).statusCode).toBe(401);
+      expect((await login(CAPTCHA)).statusCode).toBe(200);
+    });
+
+    it('Google: state, PKCE and the browser binding; a verified address signs up and in', async () => {
+      const begin = async () => {
+        const flow = await oauthStart('google');
+        const code = `g-${String(Math.random())}`;
+        codes.set(code, { nonce: flow.url.searchParams.get('nonce') ?? '' });
+        return { ...flow, code, state: flow.url.searchParams.get('state') ?? '' };
+      };
+      const flow = await begin();
+      expect(flow.url.origin).toBe(idpUrl);
+      expect(flow.url.searchParams.get('client_id')).toBe('google-client');
+      expect(flow.url.searchParams.get('scope')).toBe('openid email profile');
+      expect(flow.url.searchParams.get('code_challenge_method')).toBe('S256');
+      expect(flow.url.searchParams.get('code_challenge')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      expect(flow.state.length).toBeGreaterThanOrEqual(32);
+      expect(flow.setCookie).toContain('HttpOnly');
+
+      nextIdentity = {
+        sub: 'g-100',
+        email: 'Gina@Example.com',
+        email_verified: true,
+        name: 'Gina',
+      };
+      const first = await oauthFinish(flow.code, flow.state, flow.cookie);
+      expect(first.statusCode, first.body).toBe(200);
+      const user = first.json<SessionBody>().user;
+      expect(user.email).toBe('gina@example.com');
+      expect(
+        await db().userIdentity.findUnique({
+          where: { provider_subject: { provider: 'google', subject: 'g-100' } },
+        }),
+      ).toMatchObject({ userId: user.id });
+      // The state works once, and not from another browser.
+      expect((await oauthFinish(flow.code, flow.state, flow.cookie)).statusCode).toBe(400);
+      const other = await begin();
+      expect((await oauthFinish(other.code, other.state, '')).statusCode).toBe(400);
+      const stolen = await begin();
+      expect((await oauthFinish(stolen.code, stolen.state, flow.cookie)).statusCode).toBe(400);
+
+      // The identity finds the account again even if the address at the provider changed.
+      nextIdentity = { sub: 'g-100', email: 'gina.new@example.com', email_verified: true };
+      const again = await begin();
+      expect(
+        (await oauthFinish(again.code, again.state, again.cookie)).json<SessionBody>().user.id,
+      ).toBe(user.id);
+      nextIdentity = { sub: 'g-200', email: 'unverified@example.com', email_verified: false };
+      const unverified = await begin();
+      expect(
+        (await oauthFinish(unverified.code, unverified.state, unverified.cookie)).statusCode,
+      ).toBe(401);
+      // With SMS codes on, a social account still needs a number for the welcome credit.
+      const account = await workspace(first.json<SessionBody>().accessToken);
+      expect(account.me).toMatchObject({ emailVerified: true, verified: true });
+      expect(await account.balance()).toBe('0.00000000');
+      expect((await account.createKey()).statusCode).toBe(201);
+      // The operator's own account is not reachable through the public portal.
+      nextIdentity = { sub: 'g-300', email: 'signin-op@example.com', email_verified: true };
+      const op = await begin();
+      expect((await oauthFinish(op.code, op.state, op.cookie)).statusCode).toBe(403);
+      expect(
+        (await inject('POST', 'portal/oauth/start', { body: { provider: 'oidc' } })).statusCode,
+      ).toBe(404);
+    });
+
+    it('GitHub: PKCE is enforced by the provider and only a verified primary address counts', async () => {
+      const setAccount = (account: Record<string, unknown>) =>
+        fetch(`${mockUrl}/__mock/github`, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(account),
+        });
+      /** What the browser would bring back: a code bound to the challenge of this sign-in. */
+      const begin = async (challenge?: string) => {
+        const flow = await oauthStart('github');
+        const res = await fetch(`${mockUrl}/__mock/github/code`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            clientId: flow.url.searchParams.get('client_id'),
+            challenge: challenge ?? flow.url.searchParams.get('code_challenge'),
+          }),
+        });
+        const { code } = (await res.json()) as { code: string };
+        return { ...flow, code, state: flow.url.searchParams.get('state') ?? '' };
+      };
+      await setAccount({ id: 501, login: 'octo', name: 'Octo Cat', email: 'Octo@Example.com' });
+      const flow = await begin();
+      expect(flow.url.pathname).toBe('/login/oauth/authorize');
+      expect(flow.url.searchParams.get('code_challenge_method')).toBe('S256');
+      expect(flow.url.searchParams.get('redirect_uri')).toBe(
+        'https://portal.example.test/oauth/callback',
+      );
+      const first = await oauthFinish(flow.code, flow.state, flow.cookie, '10.36.5.2');
+      expect(first.statusCode, first.body).toBe(200);
+      const user = first.json<SessionBody>().user;
+      expect(user.email).toBe('octo@example.com');
+      const stored = await db().user.findUnique({
+        where: { id: user.id },
+        include: { identities: true },
+      });
+      expect(stored?.emailVerifiedAt).toBeInstanceOf(Date);
+      expect(stored?.identities).toEqual([
+        expect.objectContaining({ provider: 'github', subject: '501' }),
+      ]);
+      const again = await begin();
+      expect(
+        (await oauthFinish(again.code, again.state, again.cookie, '10.36.5.2')).json<SessionBody>()
+          .user.id,
+      ).toBe(user.id);
+
+      // A code that was issued for another challenge fails at the provider: our verifier is sent.
+      const mismatch = await begin('challenge-of-somebody-else');
+      expect(
+        (await oauthFinish(mismatch.code, mismatch.state, mismatch.cookie, '10.36.5.2')).statusCode,
+      ).toBe(401);
+      const unbound = await begin();
+      expect((await oauthFinish(unbound.code, unbound.state, '', '10.36.5.2')).statusCode).toBe(
+        400,
+      );
+      // An unverified address at GitHub creates nothing.
+      await setAccount({ id: 502, login: 'ghost', email: 'ghost@example.com', verified: false });
+      const ghost = await begin();
+      expect(
+        (await oauthFinish(ghost.code, ghost.state, ghost.cookie, '10.36.5.2')).statusCode,
+      ).toBe(401);
+      expect(await db().user.findUnique({ where: { email: 'ghost@example.com' } })).toBeNull();
+    });
+
+    it('Telegram: the signature and its age are checked, and a signed set works once', async () => {
+      const now = Math.floor(Date.now() / 1000);
+      const login = (body: Record<string, unknown>) =>
+        inject('POST', 'portal/telegram', { ip: '10.36.6.1', body });
+      const fields = { id: '900100', first_name: 'Tara', username: 'tara', auth_date: String(now) };
+
+      expect((await login({ ...signTelegram(fields), id: '900101' })).statusCode).toBe(401);
+      expect((await login(signTelegram(fields, 'another-bot-token'))).statusCode).toBe(401);
+      expect(
+        (await login(signTelegram({ ...fields, auth_date: String(now - 3600) }))).statusCode,
+      ).toBe(401);
+      expect(await db().userIdentity.count({ where: { provider: 'telegram' } })).toBe(0);
+
+      const signed = signTelegram(fields);
+      // The widget hands numbers for id and auth_date; they are signed as their text.
+      const first = await login({ ...signed, id: 900100, auth_date: now });
+      expect(first.statusCode, first.body).toBe(200);
+      const replay = await login(signed);
+      expect(replay.statusCode).toBe(401);
+      expect(replay.json<Problem>().detail).toContain('already used');
+
+      const account = await workspace(first.json<SessionBody>().accessToken);
+      // No address and no number yet: keys are allowed, the welcome credit waits for the number.
+      expect(account.me).toMatchObject({ hasEmail: false, emailVerified: false, verified: true });
+      expect(await account.balance()).toBe('0.00000000');
+      expect((await account.createKey()).statusCode).toBe(201);
+      expect(
+        (
+          await inject('POST', 'portal/verify-email/resend', {
+            token: first.json<SessionBody>().accessToken,
+          })
+        ).statusCode,
+      ).toBe(409);
+      const linked = await linkPhone(
+        first.json<SessionBody>().accessToken,
+        '09121110050',
+        '09121110050',
+        '10.36.6.1',
+      );
+      expect(linked.statusCode, linked.body).toBe(200);
+      expect(await account.balance()).toBe('1.50000000');
+
+      // A later sign-in (a fresh signed set) reaches the same account.
+      const later = await login(signTelegram({ ...fields, auth_date: String(now + 1) }));
+      expect(later.json<SessionBody>().user.id).toBe(first.json<SessionBody>().user.id);
+    });
+
+    it('an account that requires a second factor cannot be entered with an SMS code alone', async () => {
+      const user = await phoneSession('09121110060', '09121110060', '10.36.7.1', 'Mfa');
+      await db().userMfa.create({
+        data: { id: 'mfa_signin_test', userId: user.user.id, secretEnc: 'x', enabled: true },
+      });
+      await waitOutGap('+989121110060');
+      const started = await start('09121110060', '10.36.7.1');
+      const res = await verify(
+        started.json<Challenge>().challengeId,
+        await smsCode('09121110060'),
+        '10.36.7.1',
+      );
+      expect(res.statusCode).toBe(403);
+    });
+  },
+);
