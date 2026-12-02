@@ -8,8 +8,10 @@ import { type SyntheticEvent, useState } from 'react';
 import { api, download } from '../lib/api';
 import { date, usd } from '../lib/format';
 import { useI18n } from '../lib/i18n';
+import { isValidNationalId } from '../lib/national-id';
 import { orgId } from '../lib/session';
 import { Button, Card, Field, Mono, Notice } from '../lib/ui';
+import { OfficialInvoicesCard } from './official-invoices';
 
 export interface Invoice {
   id: string;
@@ -58,6 +60,8 @@ function ProfileFields({ initial }: { initial: Profile }) {
   const org = orgId();
   const client = useQueryClient();
   const [form, setForm] = useState<Profile>(initial);
+  // The check digit is verified before anything is sent; the API checks it again.
+  const badId = Boolean(form.nationalId) && !isValidNationalId(form.nationalId ?? '');
   const save = useMutation({
     mutationFn: () => {
       const blank = (v: string | null | undefined) => (v ? v : null);
@@ -95,7 +99,7 @@ function ProfileFields({ initial }: { initial: Profile }) {
         className="grid gap-3 sm:grid-cols-2"
         onSubmit={(e: SyntheticEvent<HTMLFormElement>) => {
           e.preventDefault();
-          save.mutate();
+          if (!badId) save.mutate();
         }}
       >
         {field('legalName', t.legalName)}
@@ -103,8 +107,13 @@ function ProfileFields({ initial }: { initial: Profile }) {
         {field('economicCode', t.economicCode, true)}
         {field('postalCode', t.postalCode, true)}
         <div className="sm:col-span-2">{field('address', t.address)}</div>
+        {badId && (
+          <div className="sm:col-span-2">
+            <Notice tone="error">{t.nationalIdInvalid}</Notice>
+          </div>
+        )}
         <div className="flex items-center gap-3 sm:col-span-2">
-          <Button type="submit" disabled={save.isPending}>
+          <Button type="submit" disabled={save.isPending || badId}>
             {t.save}
           </Button>
           {save.isSuccess && <span className="text-sm text-teal-700">{t.saved}</span>}
@@ -213,6 +222,7 @@ export function InvoicesPage() {
         )}
         {pdf.error && <Notice tone="error">{pdf.error.message}</Notice>}
       </Card>
+      <OfficialInvoicesCard />
       <ProfileForm />
     </div>
   );
