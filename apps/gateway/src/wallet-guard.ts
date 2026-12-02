@@ -100,6 +100,11 @@ export class WalletGuard {
     amountUsd: string,
     /** How long the hold lasts; batches and async tasks (cards 30.1, 30.6) hold for hours. */
     holdMs: number = WALLET_HOLD_TTL_MS,
+    /**
+     * Ids of the models the request may land on (card 35.2): credit limited to a model list only
+     * counts when it allows all of them. Without it such credit is never reserved against.
+     */
+    modelIds: readonly string[] = [],
   ): Promise<WalletReservation> {
     const redis = this.#redis;
     // Single node without Valkey: nothing to reserve against; the worker still debits the ledger.
@@ -113,6 +118,8 @@ export class WalletGuard {
           requestId,
           units,
           this.#now() + holdMs,
+          this.#now(),
+          [...new Set(modelIds)].join(','),
         ),
         this.#timeoutMs,
       );

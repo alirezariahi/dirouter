@@ -1148,6 +1148,9 @@ async function proxyRequest(
           key.priceMultiplier,
         ),
       ),
+      undefined,
+      // Credit limited to some models (card 35.2) only counts when it allows every candidate.
+      route.candidates.map((c) => c.model.id),
     );
     if (!reservation.ok) {
       admission.cancel();

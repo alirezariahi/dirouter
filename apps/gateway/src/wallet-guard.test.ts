@@ -118,6 +118,52 @@ describe.skipIf(!VALKEY_URL)('wallet reservations on real Valkey', () => {
     expect((await guard.reserve(walletId, 'c', '0.9')).ok).toBe(true);
   });
 
+  it('credit limited to some models is reserved only for requests on those models', async () => {
+    const redis = conn();
+    const walletId = `w-${randomUUID()}`;
+    // 3 in the wallet: 1 plain and 2 in a package for model a and b (card 35.2).
+    await fund(redis, walletId, '3');
+    await redis.hset(
+      walletKey(walletId),
+      'grants',
+      JSON.stringify([[usdToUnits('2'), 0, ['a', 'b']]]),
+    );
+    const guard = new WalletGuard({ redis, logger, failMode: () => 'open' });
+    // Another model, a fallback outside the list, or no model at all: only the plain 1 counts.
+    expect(await guard.reserve(walletId, 'other', '1.5', undefined, ['c'])).toMatchObject({
+      ok: false,
+      availableUsd: '1.00000000',
+    });
+    expect((await guard.reserve(walletId, 'mixed', '1.5', undefined, ['a', 'c'])).ok).toBe(false);
+    expect((await guard.reserve(walletId, 'none', '1.5')).ok).toBe(false);
+    expect((await guard.reserve(walletId, 'listed', '2.5', undefined, ['a', 'b'])).ok).toBe(true);
+    // What is left (0.5) is less than the package holds, so nothing remains for other models.
+    expect((await guard.reserve(walletId, 'other-2', '0.1', undefined, ['c'])).ok).toBe(false);
+  });
+
+  it('expired credit is not reserved against, even before the worker has posted the expiry', async () => {
+    const redis = conn();
+    const walletId = `w-${randomUUID()}`;
+    await fund(redis, walletId, '5');
+    const expiresAt = 1_800_000_000_000;
+    await redis.hset(
+      walletKey(walletId),
+      'grants',
+      JSON.stringify([[usdToUnits('4'), expiresAt, []]]),
+    );
+    let now = expiresAt - 1;
+    const guard = new WalletGuard({ redis, logger, failMode: () => 'open', clock: () => now });
+    expect((await guard.reserve(walletId, 'before', '2')).ok).toBe(true);
+    guard.settle(walletId, 'before', '0');
+    await expect.poll(() => redis.hget(walletKey(walletId), 'held'), { timeout: 5_000 }).toBe('0');
+    now = expiresAt;
+    expect(await guard.reserve(walletId, 'after', '2')).toMatchObject({
+      ok: false,
+      availableUsd: '1.00000000',
+    });
+    expect((await guard.reserve(walletId, 'plain', '1')).ok).toBe(true);
+  });
+
   it('an unknown wallet has no credit', async () => {
     const guard = new WalletGuard({ redis: conn(), logger, failMode: () => 'open' });
     expect(await guard.reserve(`missing-${randomUUID()}`, 'r', '0.01')).toMatchObject({

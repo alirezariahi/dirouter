@@ -224,7 +224,13 @@ export async function runMetered<T>(
     }
     // Without fallback only the customer's own keys can serve it, at the BYOK fee.
     if (byok && !byok.fallback) worst = byokFeeUnits(worst, byok.feePercent);
-    const reservation = await deps.wallets.reserve(walletId, requestId, formatUsd(worst));
+    const reservation = await deps.wallets.reserve(
+      walletId,
+      requestId,
+      formatUsd(worst),
+      undefined,
+      candidates.map((c) => c.model.id),
+    );
     if (!reservation.ok) {
       releaseAdmission();
       deps.metrics?.reject('wallet', reservation.unavailable ? 'unavailable' : 'insufficient');
