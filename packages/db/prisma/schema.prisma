@@ -66,6 +66,8 @@ model Organization {
   customerNotifications  CustomerNotification[]
   wallet       Wallet?
   payments     Payment[]
+  autoRecharge AutoRecharge?
+  storedPaymentMethods StoredPaymentMethod[]
   redemptions  GiftCodeRedemption[]
   /// Customer group whose price multiplier applies to this organization (card 19.4).
   customerGroupId String?       @map("customer_group_id")
@@ -1621,12 +1623,20 @@ model Payment {
   createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
   completedAt    DateTime?     @map("completed_at") @db.Timestamptz(3)
+  /// Who started it (card 35.1): customer | auto_recharge (charged to a stored payment method) |
+  /// auto_recharge_link (a checkout prepared by auto-recharge and sent to the customer).
+  origin         String        @default("customer")
+  /// The provider's payment page of a prepared checkout, kept so the customer can be sent to it.
+  checkoutUrl    String?       @map("checkout_url")
+  /// The payer asked to keep the payment method for auto-recharge.
+  saveMethod     Boolean       @default(false) @map("save_method")
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   refunds      Refund[]
 
   @@unique([provider, providerRef])
   @@index([organizationId, createdAt])
+  @@index([organizationId, origin, createdAt])
   @@index([status, createdAt])
   @@map("payments")
 }
@@ -1706,6 +1716,50 @@ model CreditNote {
 
   @@index([organizationId, createdAt])
   @@map("credit_notes")
+}
+
+/// Auto-recharge of one organization's wallet (card 35.1): when the balance falls to
+/// `thresholdUsd`, `amountUsd` is charged through `provider` (to the stored payment method when
+/// the provider has one, otherwise a payment link is sent). Attempts are capped per day and stop
+/// after repeated failures until the customer saves the settings again.
+model AutoRecharge {
+  organizationId      String    @id @map("organization_id")
+  enabled             Boolean   @default(false)
+  thresholdUsd        Decimal   @map("threshold_usd") @db.Decimal(18, 8)
+  amountUsd           Decimal   @map("amount_usd") @db.Decimal(18, 8)
+  provider            String
+  /// Attempts (charges and payment links) allowed in any 24 hours.
+  maxPerDay           Int       @default(3) @map("max_per_day")
+  consecutiveFailures Int       @default(0) @map("consecutive_failures")
+  lastAttemptAt       DateTime? @map("last_attempt_at") @db.Timestamptz(3)
+  lastFailureReason   String?   @map("last_failure_reason")
+  /// Set after too many failures in a row; cleared when the customer saves the settings.
+  pausedAt            DateTime? @map("paused_at") @db.Timestamptz(3)
+  updatedById         String?   @map("updated_by_id")
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("auto_recharges")
+}
+
+/// A payment method the provider keeps for an organization (card 35.1): only the provider's own
+/// references are stored, never card data.
+model StoredPaymentMethod {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  provider       String
+  customerRef    String   @map("customer_ref")
+  methodRef      String   @map("method_ref")
+  /// What the customer sees, e.g. "visa •••• 4242".
+  label          String?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, provider])
+  @@map("stored_payment_methods")
 }
 
 /// Operator billing settings (single row, id = "global"): exchange rates, top-up limits and the
