@@ -70,7 +70,9 @@ export function codeRows(batch: Batch, codes: readonly string[]) {
 
 // ───────────── Gateway settings ─────────────
 
-export const PROVIDERS = ['zarinpal', 'stripe'] as const;
+export const PROVIDERS = ['zarinpal', 'zibal', 'nextpay', 'vandar', 'stripe'] as const;
+/** Gateways that charge rials and so need an IRR rate (card 35.4). */
+export const RIAL_PROVIDERS: readonly string[] = ['zarinpal', 'zibal', 'nextpay', 'vandar'];
 export type Provider = (typeof PROVIDERS)[number];
 const DECIMAL = /^\d{1,10}(\.\d{1,8})?$/;
 const CURRENCY = /^[A-Z]{3}$/;
@@ -121,7 +123,8 @@ export function settingsBody(
   if (![minUsd, maxUsd, welcomeCreditUsd].every((v) => DECIMAL.test(v)))
     return { problem: 'amount' };
   if (Number(minUsd) > Number(maxUsd)) return { problem: 'limits' };
-  if (draft.providers.includes('zarinpal') && !rates.IRR) return { problem: 'irr' };
+  if (draft.providers.some((p) => RIAL_PROVIDERS.includes(p)) && !rates.IRR)
+    return { problem: 'irr' };
   return {
     body: {
       exchangeRates: rates,

@@ -34,7 +34,7 @@ type Filter = (typeof STATUSES)[number];
 interface Payment {
   id: string;
   organizationId: string;
-  provider: 'zarinpal' | 'stripe';
+  provider: 'zarinpal' | 'stripe' | 'zibal' | 'nextpay' | 'vandar';
   status: 'pending' | 'succeeded' | 'failed' | 'expired';
   amountUsd: string;
   currency: string;

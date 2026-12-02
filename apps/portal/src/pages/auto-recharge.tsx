@@ -157,7 +157,7 @@ function Form({ initial, providers }: { initial: AutoRecharge; providers: string
           >
             {providers.map((p) => (
               <option key={p} value={p}>
-                {p}
+                {t.gateways[p] ?? p}
               </option>
             ))}
           </select>

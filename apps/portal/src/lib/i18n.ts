@@ -61,6 +61,15 @@ export const fa = {
   noPayments: 'پرداختی ثبت نشده است.',
   noProviders: 'درگاه پرداختی فعال نیست؛ از کد شارژ استفاده کنید.',
   saveCard: 'کارت برای شارژ خودکار نگه داشته شود (Stripe)',
+  gateways: {
+    zarinpal: 'زرین‌پال',
+    zibal: 'زیبال',
+    nextpay: 'نکست‌پی',
+    vandar: 'وندار',
+    stripe: 'Stripe',
+  } as Record<string, string>,
+  chooseGateway:
+    'درگاه پرداخت را انتخاب کنید. اگر درگاه انتخابی در دسترس نباشد، پرداخت از درگاه ریالی دیگری انجام می‌شود.',
   autoRecharge: 'شارژ خودکار و هشدار موجودی',
   autoRechargeHint:
     'وقتی موجودی به آستانه برسد، مبلغ تعیین‌شده خودکار شارژ می‌شود تا سرویس شما قطع نشود.',
@@ -217,6 +226,15 @@ export const en: Dictionary = {
   noPayments: 'No payments yet.',
   noProviders: 'No payment method is available; use a recharge code.',
   saveCard: 'Keep the card for auto-recharge (Stripe)',
+  gateways: {
+    zarinpal: 'Zarinpal',
+    zibal: 'Zibal',
+    nextpay: 'NextPay',
+    vandar: 'Vandar',
+    stripe: 'Stripe',
+  },
+  chooseGateway:
+    'Choose a payment gateway. If the one you pick is unavailable, the payment goes through another rial gateway.',
   autoRecharge: 'Auto-recharge and balance alert',
   autoRechargeHint:
     'When the balance reaches the threshold, the amount is charged automatically so your service keeps running.',

@@ -15,7 +15,7 @@ import { PlanChangeQuote, RefundsCard } from './refunds';
 import { AutoRechargeCard } from './auto-recharge';
 
 interface Options {
-  providers: ('zarinpal' | 'stripe')[];
+  providers: string[];
   topup: { minUsd: string; maxUsd: string };
 }
 interface Entry {
@@ -151,7 +151,10 @@ export function BillingPage() {
                 dir="ltr"
               />
               <CouponField amount={amount} value={coupon} onChange={setCoupon} />
-              <div className="flex gap-2">
+              {(options.data?.providers.length ?? 0) > 1 && (
+                <p className="text-sm text-stone-600">{t.chooseGateway}</p>
+              )}
+              <div className="flex flex-wrap gap-2">
                 {options.data?.providers.map((p) => (
                   <Button
                     key={p}
@@ -160,7 +163,7 @@ export function BillingPage() {
                     }}
                     disabled={pay.isPending}
                   >
-                    {t.pay} · {p === 'zarinpal' ? 'زرین‌پال' : 'Stripe'}
+                    {t.pay} · {t.gateways[p] ?? p}
                   </Button>
                 ))}
               </div>

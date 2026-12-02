@@ -30,7 +30,13 @@ export const billingFa = {
     remove: 'حذف',
     save: 'ذخیره',
   },
-  provider: { zarinpal: 'زرین‌پال', stripe: 'Stripe' },
+  provider: {
+    zarinpal: 'زرین‌پال',
+    stripe: 'Stripe',
+    zibal: 'زیبال',
+    nextpay: 'نکست‌پی',
+    vandar: 'وندار',
+  },
   kind: {
     topup: 'شارژ آنلاین',
     gift: 'کد هدیه',
@@ -137,6 +143,9 @@ export const billingFa = {
     notReady: {
       zarinpal: 'روشن ولی آماده نیست (ZARINPAL_MERCHANT_ID یا نرخ IRR)',
       stripe: 'روشن ولی آماده نیست (STRIPE_SECRET_KEY)',
+      zibal: 'روشن ولی آماده نیست (ZIBAL_MERCHANT_ID یا نرخ IRR)',
+      nextpay: 'روشن ولی آماده نیست (NEXTPAY_API_KEY یا نرخ IRR)',
+      vandar: 'روشن ولی آماده نیست (VANDAR_API_KEY یا نرخ IRR)',
     },
     rates: 'نرخ ارز',
     ratesHelp:
@@ -237,7 +246,13 @@ export const billingEn = {
     remove: 'Remove',
     save: 'Save',
   },
-  provider: { zarinpal: 'Zarinpal', stripe: 'Stripe' },
+  provider: {
+    zarinpal: 'Zarinpal',
+    stripe: 'Stripe',
+    zibal: 'Zibal',
+    nextpay: 'NextPay',
+    vandar: 'Vandar',
+  },
   kind: {
     topup: 'Online top-up',
     gift: 'Gift code',
@@ -344,6 +359,9 @@ export const billingEn = {
     notReady: {
       zarinpal: 'On but not ready (ZARINPAL_MERCHANT_ID or the IRR rate)',
       stripe: 'On but not ready (STRIPE_SECRET_KEY)',
+      zibal: 'On but not ready (ZIBAL_MERCHANT_ID or the IRR rate)',
+      nextpay: 'On but not ready (NEXTPAY_API_KEY or the IRR rate)',
+      vandar: 'On but not ready (VANDAR_API_KEY or the IRR rate)',
     },
     rates: 'Exchange rates',
     ratesHelp:
