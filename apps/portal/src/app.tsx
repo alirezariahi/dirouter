@@ -8,6 +8,7 @@ import { Link } from './lib/link';
 import { slugFromPath } from './lib/model-path';
 import { navigate, usePath } from './lib/router';
 import { me, restore, signOut } from './lib/session';
+import { useUnreadCount } from './lib/unread';
 import { AuthPage, OAuthCallbackPage } from './pages/auth';
 import { BillingPage } from './pages/billing';
 import { ComparePage } from './pages/compare';
@@ -18,6 +19,7 @@ import { MarketPage } from './pages/market';
 import { PhoneNotice } from './pages/phone';
 import { ModelPage } from './pages/model';
 import { ModelsPage } from './pages/models';
+import { AnnouncementBanner, NotificationsPage } from './pages/notifications';
 import { StatusPage } from './pages/status';
 import { VerifyEmailPage, VerifyNotice } from './pages/verify';
 import { UsagePage } from './pages/usage';
@@ -44,6 +46,8 @@ export function App() {
     if (ready && !user && path.startsWith('/app')) navigate('/signin', true);
   }, [ready, user, path]);
 
+  const unread = useUnreadCount(ready && Boolean(user));
+
   const nav = user
     ? [
         ['/app', t.home],
@@ -51,6 +55,10 @@ export function App() {
         ['/app/usage', t.usage],
         ['/app/billing', t.billing],
         ['/app/invoices', t.invoices],
+        [
+          '/app/notifications',
+          unread > 0 ? `${p.notifications} (${String(unread)})` : p.notifications,
+        ],
         ['/', t.market],
         ['/models', p.models],
         ['/status', p.statusNav],
@@ -92,6 +100,8 @@ export function App() {
             <UsagePage />
           ) : path === '/app/invoices' ? (
             <InvoicesPage />
+          ) : path === '/app/notifications' ? (
+            <NotificationsPage />
           ) : (
             <HomePage />
           )}
@@ -148,7 +158,10 @@ export function App() {
           </div>
         </div>
       </header>
-      <main className="mx-auto max-w-5xl px-4 py-8">{page}</main>
+      <main className="mx-auto max-w-5xl space-y-6 px-4 py-8">
+        <AnnouncementBanner />
+        {page}
+      </main>
     </div>
   );
 }
