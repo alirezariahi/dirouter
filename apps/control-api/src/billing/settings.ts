@@ -17,6 +17,22 @@ export const BillingSettings = z.object({
   topup: z
     .object({ minUsd: Decimal.default('1'), maxUsd: Decimal.default('1000') })
     .default({ minUsd: '1', maxUsd: '1000' }),
+  /**
+   * Which rial rate is in force (card 35.3). `manual` uses `exchangeRates.IRR` as typed (the manual
+   * override); `auto` uses the newest rate of the automatic source plus `marginPercent`, and warns
+   * once that rate is older than `staleAfterMinutes`.
+   */
+  fx: z
+    .object({
+      source: z.enum(['manual', 'auto']).default('manual'),
+      marginPercent: z
+        .string()
+        .trim()
+        .regex(/^\d{1,2}(\.\d{1,2})?$/, 'a percentage below 100 with at most 2 decimals')
+        .default('0'),
+      staleAfterMinutes: z.int().min(1).max(10_080).default(120),
+    })
+    .default({ source: 'manual', marginPercent: '0', staleAfterMinutes: 120 }),
   /** Payment providers offered to customers (each also needs its credentials in env). */
   providers: z.array(z.enum(PAYMENT_PROVIDERS)).default([]),
   /** Self-service portal (card 19.5). */

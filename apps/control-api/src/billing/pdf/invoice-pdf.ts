@@ -7,7 +7,14 @@
  */
 import { readFileSync } from 'node:fs';
 
-import { allocate, fromUnits, type InvoiceParty, rialTotals, toUnits } from '@dirouter/db';
+import {
+  allocate,
+  fromUnits,
+  type InvoiceParty,
+  type InvoiceTopup,
+  rialTotals,
+  toUnits,
+} from '@dirouter/db';
 import PDFDocument from 'pdfkit';
 
 import { faDecimal, faDigits, faInteger, jalaliDate, jalaliPeriod } from './format.js';
@@ -33,6 +40,8 @@ export interface InvoicePdfInput {
   closingUsd: string;
   totals: Record<string, string>;
   lines: { model: string; requests: number; amountUsd: string }[];
+  /** Online top-ups of the period with the rate recorded on each (card 35.3). */
+  topups?: InvoiceTopup[] | null | undefined;
   /** null on invoices issued before the tax fields. */
   vatPercent: string | null;
   grossUsd: string;
@@ -171,6 +180,17 @@ function partyRows(p: InvoiceParty | null): [string, string][] {
     ['کد پستی', v(p?.postalCode)],
     ['تلفن', v(p?.phone)],
   ];
+}
+
+/** What the gateway charged for a top-up: tomans for a rial payment, otherwise the currency's own. */
+export function topupPaid(t: InvoiceTopup): string {
+  const minor = BigInt(/^\d+$/.test(t.amountMinor) ? t.amountMinor : '0');
+  if (t.currency === 'IRR') {
+    const toman = `${(minor / 10n).toString()}.${(minor % 10n).toString()}`;
+    return `${faDecimal(toman, 0)} تومان`;
+  }
+  const major = `${(minor / 100n).toString()}.${(minor % 100n).toString().padStart(2, '0')}`;
+  return `${faDecimal(major)} ${t.currency === 'USD' ? 'دلار' : t.currency}`;
 }
 
 const KIND_LABELS: [string, string][] = [
@@ -387,6 +407,46 @@ export async function renderInvoicePdf(input: InvoicePdfInput): Promise<Buffer> 
     for (const [kind, label] of kinds) row(label, input.totals[kind] ?? '0');
     page.rule(page.y - 3);
     row('موجودی پایان دوره', input.closingUsd, true);
+  }
+
+  // ── Top-ups, each at the exchange rate recorded when it was made (card 35.3) ──
+  const topups = input.topups ?? [];
+  if (topups.length > 0) {
+    page.ensure(60 + 15 * Math.min(topups.length, 5));
+    page.y += 10;
+    const xDate = RIGHT - 8;
+    const xGateway = xDate - 105;
+    const xPaid = xGateway - 75;
+    const xRate = xPaid - 135;
+    const xCredit = xRate - 110;
+    const head = () => {
+      page.band(page.y, 18);
+      const y = page.y + 3;
+      const o = { size: 8.5, bold: true };
+      page.line('شارژهای این دوره', xGateway, xDate, 'right', { size: 10, bold: true }, y);
+      page.line('درگاه', xPaid, xGateway, 'center', o, y + 1);
+      page.line('مبلغ پرداختی', xRate, xPaid, 'center', o, y + 1);
+      page.line('نرخ هر دلار در لحظهٔ شارژ', xCredit, xRate, 'center', o, y + 1);
+      page.line('اعتبار (دلار)', MARGIN, xCredit, 'center', o, y + 1);
+      page.y += 24;
+    };
+    head();
+    for (const t of topups) {
+      if (page.ensure(20)) head();
+      const paid = topupPaid(t);
+      page.line(jalaliDate(new Date(t.at)), xGateway, xDate, 'right');
+      page.line(t.provider || dash, xPaid, xGateway, 'center', { base: 'ltr' });
+      page.line(paid, xRate, xPaid, 'center');
+      page.line(
+        t.exchangeRate && t.currency === 'IRR' ? `${faDecimal(t.exchangeRate, 0)} ریال` : dash,
+        xCredit,
+        xRate,
+        'center',
+      );
+      page.line(usd(t.amountUsd), MARGIN + 8, xCredit - 6, 'left', { base: 'ltr' });
+      page.y += 15;
+      page.rule(page.y - 3, MARGIN, RIGHT, BAND);
+    }
   }
 
   // ── Notes ──

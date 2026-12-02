@@ -1,6 +1,12 @@
 import { Module } from '@nestjs/common';
 
 import { OrgGuard } from '../rbac/org.guard.js';
+import {
+  DisplayCurrencyController,
+  FxAdminController,
+  PublicFxController,
+} from './fx/fx.controller.js';
+import { FxService } from './fx/fx.service.js';
 import { AutoRechargeController } from './payments/auto-recharge.controller.js';
 import { AutoRechargeService } from './payments/auto-recharge.service.js';
 import {
@@ -36,6 +42,9 @@ import { WalletsService } from './wallets.service.js';
     WalletController,
     WalletPaymentsController,
     AutoRechargeController,
+    DisplayCurrencyController,
+    PublicFxController,
+    FxAdminController,
     PaymentCallbacksController,
     BillingAdminController,
     BillingPaymentsAdminController,
@@ -58,6 +67,7 @@ import { WalletsService } from './wallets.service.js';
     WalletsService,
     PaymentsService,
     AutoRechargeService,
+    FxService,
     GiftCodesService,
     PricingService,
     InvoicesService,

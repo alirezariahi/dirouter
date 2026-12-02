@@ -11,6 +11,7 @@ import {
   fromUnits,
   invoiceParty,
   type InvoiceParty,
+  type InvoiceTopup,
   issueInvoice,
   organizationsToInvoice,
   periodRange,
@@ -38,6 +39,8 @@ export function invoiceView(i: InvoiceRow) {
     closingUsd: i.closingUsd.toFixed(8),
     totals: i.totals as Record<string, string>,
     lines: i.lines as { model: string; requests: number; amountUsd: string }[],
+    /** The period's online top-ups with the rate recorded on each (card 35.3); null before it. */
+    topups: (i.topups as InvoiceTopup[] | null) ?? null,
     /** null on invoices issued before the tax fields (card 26.1). */
     vatPercent: i.vatPercent?.toFixed(2) ?? null,
     grossUsd: i.grossUsd.toFixed(8),

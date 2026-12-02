@@ -36,6 +36,7 @@ import { PAYMENT_PROVIDERS } from './providers.js';
 export const PaymentBody = z
   .object({
     provider: z.enum(PAYMENT_PROVIDERS),
+    /** The credit to buy, in USD; or `amount` with `currency` instead. */
     amountUsd: z
       .string()
       .trim()
@@ -45,6 +46,13 @@ export const PaymentBody = z
     packageId: z.string().trim().min(1).max(100).optional(),
     /** Discount coupon (card 35.5) for a free amount; not combined with a package. */
     couponCode: z.string().trim().min(2).max(40).optional(),
+    /** What to pay, in whole tomans (IRT) or rials (IRR); credited at the rate of the moment. */
+    amount: z
+      .string()
+      .trim()
+      .regex(/^[1-9]\d{0,14}$/, 'a whole amount of tomans or rials')
+      .optional(),
+    currency: z.enum(['IRT', 'IRR']).optional(),
     /** Where to send the payer afterwards; its origin must be the dashboard or the portal. */
     returnUrl: z.url().max(2_000).optional(),
     /** Keep the payment method for auto-recharge, where the provider can (card 35.1). */
@@ -55,8 +63,13 @@ export const PaymentBody = z
   .refine((v) => !(v.couponCode && v.packageId), {
     message: 'a coupon cannot be combined with a package',
   })
-  .refine((v) => (v.amountUsd === undefined) !== (v.packageId === undefined), {
-    message: 'give either amountUsd or packageId',
+  .refine((v) => [v.amountUsd, v.amount, v.packageId].filter((x) => x !== undefined).length === 1, {
+    message: 'send one of amountUsd, amount with currency, or packageId',
+    path: ['amountUsd'],
+  })
+  .refine((b) => (b.amount === undefined) === (b.currency === undefined), {
+    message: 'amount and currency go together',
+    path: ['currency'],
   });
 /** Query values arrive as anything (repeated keys become arrays); only a plain string counts. */
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
@@ -84,7 +97,8 @@ export class WalletPaymentsController {
   @ApiZodOk(JsonObjectSchema)
   async options() {
     const s = await this.payments.publicSettings();
-    return { providers: s.available, topup: s.topup, exchangeRates: s.exchangeRates };
+    // The rates in force: with the automatic source, IRR is its newest rate plus the margin.
+    return { providers: s.available, topup: s.topup, exchangeRates: s.effectiveRates };
   }
 
   @Post('payments')

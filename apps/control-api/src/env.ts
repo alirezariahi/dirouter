@@ -126,6 +126,23 @@ const envObject = baseEnvSchema.extend({
     (value) => (value === '' ? undefined : value),
     z.url().default('https://api.stripe.com'),
   ),
+  /**
+   * Automatic exchange rate (card 35.3): a JSON endpoint, where the number is in its answer and
+   * whether it is rials (IRR) or tomans (IRT) per USD. Empty means only the manual rate exists.
+   */
+  FX_RATE_URL: z.preprocess((value) => (value === '' ? undefined : value), z.url().optional()),
+  FX_RATE_JSON_PATH: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.string().default('rate'),
+  ),
+  FX_RATE_UNIT: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.enum(['IRR', 'IRT']).default('IRR'),
+  ),
+  FX_RATE_REFRESH_MS: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.coerce.number().int().min(10_000).default(600_000),
+  ),
   SMTP_URL: z.string().optional(),
   /** Telegram bot of customer notifications (card 36.2); the worker sends, this only reports it. */
   NOTIFY_TELEGRAM_BOT_TOKEN: optionalString,

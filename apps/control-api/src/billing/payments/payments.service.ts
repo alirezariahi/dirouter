@@ -9,7 +9,7 @@
  * a webhook retry or a race between them credit exactly once. A failed payment only changes its own
  * status.
  */
-import { fromUnits, type PostResult, toUnits } from '@dirouter/db';
+import { effectiveIrrRate, fromUnits, type PostResult, rialsToUsd, toUnits } from '@dirouter/db';
 import { DiRouterError, type Logger, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';
 
@@ -51,6 +51,8 @@ export function paymentView(p: PaymentRow) {
     currency: p.currency,
     amountMinor: p.amountMinor.toString(),
     exchangeRate: p.exchangeRate.toFixed(8),
+    rateSource: p.rateSource,
+    rateStale: p.rateStale,
     providerTxId: p.providerTxId,
     failureReason: p.failureReason,
     transactionId: p.transactionId,
@@ -196,17 +198,48 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
   /** What a customer may use: providers that are both offered and configured, and the limits. */
   async publicSettings(settings?: BillingSettings) {
     const s = settings ?? (await this.settings());
+    // The rial rate in force: the operator's manual one, or the automatic one (card 35.3).
+    const irr = await effectiveIrrRate(this.db);
+    const effectiveRates: Record<string, string> = {
+      ...s.exchangeRates,
+      ...(irr ? { IRR: irr.rate } : {}),
+    };
     return {
       ...s,
+      /** The rates in force; `exchangeRates` stays what the operator typed. */
+      effectiveRates,
       available: s.providers.filter((p) => {
         const provider = this.#providers.get(p);
         // A gateway that charges another currency needs that currency's rate.
         return (
           provider !== undefined &&
-          (provider.currency === 'USD' || s.exchangeRates[provider.currency] !== undefined)
+          (provider.currency === 'USD' || effectiveRates[provider.currency] !== undefined)
         );
       }),
     };
+  }
+
+  /** The rate a payment through `provider` is made at, and where it came from. */
+  async #rate(provider: PaymentProvider) {
+    if (provider.currency === 'USD')
+      return { rate: '1', source: null, fetchedAt: null, stale: false };
+    if (provider.currency === 'IRR') {
+      const irr = await effectiveIrrRate(this.db);
+      if (irr) {
+        if (irr.stale)
+          this.logger.warn(
+            { provider: provider.name, rate: irr.rate, fetchedAt: irr.fetchedAt },
+            'exchange rate source is not answering; charging at the last valid rate',
+          );
+        return { rate: irr.rate, source: irr.source, fetchedAt: irr.fetchedAt, stale: irr.stale };
+      }
+    }
+    const rate = (await this.settings()).exchangeRates[provider.currency];
+    if (!rate)
+      throw new DiRouterError('validation_failed', {
+        message: `no ${provider.currency} exchange rate is set`,
+      });
+    return { rate, source: 'manual', fetchedAt: null, stale: false };
   }
 
   // ───────────── Customer ─────────────
@@ -251,6 +284,8 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
       packageId?: string | undefined;
       /** Discount coupon (card 35.5): `amountUsd` is credited, less is charged. */
       couponCode?: string | undefined;
+      amount?: string | undefined;
+      currency?: 'IRT' | 'IRR' | undefined;
       returnUrl?: string | undefined;
       saveMethod?: boolean | undefined;
       /** Try the other gateways of the same currency when the chosen one is down (default). */
@@ -305,7 +340,10 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
     email?: string | undefined;
     origin: 'customer' | 'auto_recharge_link';
     provider: PaymentProviderName;
+    /** The credit to buy in USD, or `amount` in tomans or rials (card 35.3); one of the two. */
     amountUsd?: string | undefined;
+    amount?: string | undefined;
+    currency?: 'IRT' | 'IRR' | undefined;
     packageId?: string | undefined;
     couponCode?: string | undefined;
     returnUrl?: string | undefined;
@@ -318,6 +356,25 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
       throw new DiRouterError('validation_failed', {
         message: `payment provider '${input.provider}' is not available`,
       });
+    const { rate, ...rateOrigin } = await this.#rate(provider);
+    // A toman or rial amount is what the payer will be charged; the USD credit follows from the
+    // rate of this moment, rounded down so the credit never exceeds what was paid.
+    let rials: bigint | undefined;
+    if (input.amount !== undefined) {
+      const irr = provider.currency === 'IRR' ? rate : (await effectiveIrrRate(this.db))?.rate;
+      if (!irr)
+        throw new DiRouterError('validation_failed', {
+          message: 'no IRR exchange rate is set, so a toman or rial amount cannot be converted',
+        });
+      const step = BigInt(provider.currency === 'IRR' ? (provider.minorStep ?? 1) : 1);
+      const typed = BigInt(input.amount) * (input.currency === 'IRR' ? 1n : 10n);
+      rials = ((typed + step - 1n) / step) * step;
+      const credit = rialsToUsd(rials, irr);
+      // Far beyond any top-up limit (and beyond what the ledger can hold).
+      if (!/^\d{1,10}\.\d{8}$/.test(credit))
+        throw new DiRouterError('validation_failed', { message: 'the amount is too large' });
+      input = { ...input, amountUsd: credit };
+    }
     const pkg = input.packageId ? await this.credits.packageForSale(input.packageId) : undefined;
     const amount = toUnits(pkg?.priceUsd ?? input.amountUsd ?? '');
     // The operator set a package's price; the top-up limits are for free amounts.
@@ -345,14 +402,11 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
     const charged = coupon ? toUnits(coupon.payUsd) : amount;
     const saveMethod = input.saveMethod === true && supportsStoredMethods(provider);
 
-    const rate =
-      provider.currency === 'USD' ? '1' : (settings.exchangeRates[provider.currency] ?? '');
-    const amountMinor = minorUnits(
-      fromUnits(charged),
-      rate,
-      provider.minorPerMajor,
-      provider.minorStep,
-    );
+    // A typed toman or rial amount is charged as typed; a coupon lowers what is charged.
+    const amountMinor =
+      rials !== undefined && provider.currency === 'IRR' && !coupon
+        ? rials
+        : minorUnits(fromUnits(charged), rate, provider.minorPerMajor, provider.minorStep);
     const id = prefixedId('pay');
     const returnUrl = this.#returnUrl(input.returnUrl, id);
     await this.db.payment.create({
@@ -365,6 +419,9 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
         currency: provider.currency,
         amountMinor,
         exchangeRate: rate,
+        rateSource: rateOrigin.source,
+        rateFetchedAt: rateOrigin.fetchedAt,
+        rateStale: rateOrigin.stale,
         returnUrl,
         ...(pkg ? { packageId: pkg.id } : {}),
         origin: input.origin,
@@ -421,11 +478,9 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
       throw new DiRouterError('validation_failed', {
         message: `payment provider '${input.provider}' cannot charge a stored method`,
       });
-    const settings = await this.settings();
     await this.wallets.ensure(input.organizationId);
     const amount = toUnits(input.amountUsd);
-    const rate =
-      provider.currency === 'USD' ? '1' : (settings.exchangeRates[provider.currency] ?? '');
+    const { rate, ...rateOrigin } = await this.#rate(provider);
     const amountMinor = minorUnits(fromUnits(amount), rate, provider.minorPerMajor);
     const id = prefixedId('pay');
     await this.db.payment.create({
@@ -437,6 +492,9 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
         currency: provider.currency,
         amountMinor,
         exchangeRate: rate,
+        rateSource: rateOrigin.source,
+        rateFetchedAt: rateOrigin.fetchedAt,
+        rateStale: rateOrigin.stale,
         origin: 'auto_recharge',
       },
     });

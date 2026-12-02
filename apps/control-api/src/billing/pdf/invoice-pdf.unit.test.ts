@@ -7,12 +7,12 @@
  */
 import { readFileSync } from 'node:fs';
 
-import { splitVat } from '@dirouter/db';
+import { type InvoiceTopup, splitVat } from '@dirouter/db';
 import * as fontkit from 'fontkit';
 import { describe, expect, it } from 'vitest';
 
 import { faDecimal, faDigits, faInteger, jalaliDate, jalaliPeriod, money } from './format.js';
-import { type InvoicePdfInput, renderInvoicePdf } from './invoice-pdf.js';
+import { type InvoicePdfInput, renderInvoicePdf, topupPaid } from './invoice-pdf.js';
 import { type DrawnRun, readPdf, rtlReading, visualText } from './pdf-reader.js';
 import { ltr, visualChunks } from './rtl.js';
 
@@ -201,5 +201,54 @@ describe('Persian formatting', () => {
     expect(jalaliDate(new Date('2026-11-23T22:00:00Z'))).toBe('۱۴۰۵/۰۹/۰۳');
     expect(money('17.62500000')).toBe('$17.625');
     expect(money('-2.00000000')).toBe('-$2.00');
+  });
+});
+
+describe('top-ups on the invoice (card 35.3)', () => {
+  const toman: InvoiceTopup = {
+    paymentId: 'pay_1',
+    at: '2026-10-12T08:00:00Z',
+    provider: 'zibal',
+    amountUsd: '4.76190476',
+    currency: 'IRR',
+    amountMinor: '5000000',
+    exchangeRate: '1050000.00000000',
+    rateSource: 'rates.example',
+  };
+  const card: InvoiceTopup = {
+    paymentId: 'pay_2',
+    at: '2026-10-20T08:00:00Z',
+    provider: 'stripe',
+    amountUsd: '12.50000000',
+    currency: 'USD',
+    amountMinor: '1250',
+    exchangeRate: '1.00000000',
+    rateSource: null,
+  };
+
+  it('shows a rial payment in tomans and a card payment in its own currency', () => {
+    expect(topupPaid(toman)).toBe(`${faDecimal('500000', 0)} تومان`);
+    expect(topupPaid(card)).toBe(`${faDecimal('12.50')} دلار`);
+  });
+
+  it('prints each top-up with the amount paid and the rate recorded when it was made', async () => {
+    const { lines } = readPdf(await renderInvoicePdf({ ...input, topups: [toman, card] }));
+    const noSpace = (text: string) => text.replace(/\s/g, '');
+    expect(lines.some((l) => rtlReading(l).includes(noSpace('نرخ هر دلار در لحظهٔ شارژ')))).toBe(
+      true,
+    );
+    const row = lines.find((l) => visualText(l).includes('zibal')) ?? [];
+    expect(rtlReading(row)).toContain('تومان');
+    expect(visualText(row)).toContain(faDecimal('500000', 0));
+    expect(visualText(row)).toContain(faDecimal('1050000', 0));
+    expect(visualText(row)).toContain(faDecimal('4.76190476'));
+    // A dollar payment has no rial rate to show.
+    const usdRow = lines.find((l) => visualText(l).includes('stripe')) ?? [];
+    expect(rtlReading(usdRow)).toContain('دلار');
+    expect(visualText(usdRow)).toContain(faDecimal('12.50'));
+    expect(rtlReading(usdRow)).not.toContain('ریال');
+    // Without top-ups the section is left out.
+    const none = readPdf(await renderInvoicePdf({ ...input, topups: [] })).lines;
+    expect(none.some((l) => rtlReading(l).includes(noSpace('شارژهای این دوره')))).toBe(false);
   });
 });

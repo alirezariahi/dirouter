@@ -64,6 +64,10 @@ interface PaidPayment {
   packageId: string | null;
   couponId: string | null;
   discountUsd: { toFixed(n: number): string };
+  exchangeRate: { toFixed(n: number): string };
+  rateSource: string | null;
+  rateFetchedAt: Date | null;
+  rateStale: boolean;
 }
 
 @Injectable()
@@ -376,6 +380,11 @@ export class CreditsService {
         providerTxId,
         currency: payment.currency,
         amountMinor: payment.amountMinor.toString(),
+        // The rate of the moment the top-up was made (card 35.3), for statements and invoices.
+        exchangeRate: payment.exchangeRate.toFixed(8),
+        rateSource: payment.rateSource,
+        ...(payment.rateFetchedAt ? { rateFetchedAt: payment.rateFetchedAt.toISOString() } : {}),
+        ...(payment.rateStale ? { rateStale: true } : {}),
       },
     };
     const funding: LedgerLeg[] = [{ walletId: SYSTEM_WALLETS.funding, amountUsd: `-${amount}` }];
