@@ -1,22 +1,30 @@
 /** Layout and routes. `/` and the auth pages are public; `/app/*` needs a session. */
 import { useEffect, useState } from 'react';
 
+import { useDisplayCurrency } from './lib/cost';
 import { useI18n } from './lib/i18n';
+import { usePublicText } from './lib/i18n-public';
 import { Link } from './lib/link';
+import { slugFromPath } from './lib/model-path';
 import { navigate, usePath } from './lib/router';
 import { me, restore, signOut } from './lib/session';
 import { AuthPage, OAuthCallbackPage } from './pages/auth';
 import { BillingPage } from './pages/billing';
+import { ComparePage } from './pages/compare';
 import { HomePage } from './pages/home';
 import { InvoicesPage } from './pages/invoices';
 import { KeysPage } from './pages/keys';
 import { MarketPage } from './pages/market';
 import { PhoneNotice } from './pages/phone';
+import { ModelPage } from './pages/model';
+import { ModelsPage } from './pages/models';
 import { VerifyEmailPage, VerifyNotice } from './pages/verify';
 import { UsagePage } from './pages/usage';
 
 export function App() {
   const { t, toggle } = useI18n();
+  const p = usePublicText();
+  const displayCurrency = useDisplayCurrency();
   const path = usePath();
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState(me());
@@ -43,8 +51,12 @@ export function App() {
         ['/app/billing', t.billing],
         ['/app/invoices', t.invoices],
         ['/', t.market],
+        ['/models', p.models],
       ]
-    : [['/', t.market]];
+    : [
+        ['/', t.market],
+        ['/models', p.models],
+      ];
 
   let page;
   if (path === '/signin') page = <AuthPage mode="signin" onSignedIn={signedIn} />;
@@ -52,6 +64,16 @@ export function App() {
   else if (path === '/oauth/callback') page = <OAuthCallbackPage onSignedIn={signedIn} />;
   else if (path === '/verify-email')
     page = !ready ? null : <VerifyEmailPage onVerified={signedIn} />;
+  else if (path === '/models') page = <ModelsPage displayCurrency={displayCurrency} />;
+  else if (path.startsWith('/models/'))
+    page = (
+      <ModelPage
+        slug={slugFromPath(path)}
+        signedIn={Boolean(user)}
+        displayCurrency={displayCurrency}
+      />
+    );
+  else if (path === '/compare') page = <ComparePage displayCurrency={displayCurrency} />;
   else if (path.startsWith('/app'))
     page =
       !ready || !user ? null : (
