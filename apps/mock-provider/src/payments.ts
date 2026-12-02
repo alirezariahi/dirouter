@@ -17,6 +17,9 @@
  * NextPay: POST /nextpay/nx/gateway/{token,verify} (form-encoded, tomans) and the payer's page
  *   GET /nextpay/nx/gateway/payment/:transId?result=OK|NOK.
  * Vandar: POST /vandar/api/v3/{send,verify} and the payer's page GET /vandar/v3/:token?result=OK|NOK.
+ * Exchange rate (card 35.3): GET /fx/latest answers `{ "usd": { "sell": <rials>, "unit": "IRR" } }`;
+ *   PUT /__fx `{ "rate": 1100000 }` sets it, `{ "down": true }` makes it answer 503 and
+ *   `{ "garbage": true }` makes it answer something that is not a rate.
  * Outage: POST /__payments/outage `{ "provider": "zibal", "down": true }` makes every endpoint of
  *   that gateway (zarinpal, zibal, nextpay, vandar or stripe) answer 503 until switched back.
  * Test hooks: POST /__payments/stripe/:id/expire, POST /__payments/stripe/customers/:id/decline
@@ -85,6 +88,21 @@ export function registerPayments(app: FastifyInstance, options: PaymentMockOptio
         done(null, Object.fromEntries(new URLSearchParams(String(body))));
       },
     );
+
+  // ───────────── Exchange rate source ─────────────
+
+  const fx = { rate: 1_050_000, down: false, garbage: false };
+  app.get('/fx/latest', (_req, reply) => {
+    if (fx.down) return reply.status(503).send({ error: 'rate service unavailable' });
+    if (fx.garbage) return { usd: { sell: 'n/a' } };
+    return { usd: { sell: fx.rate, unit: 'IRR' }, updatedAt: new Date().toISOString() };
+  });
+  app.put<{ Body: { rate?: number; down?: boolean; garbage?: boolean } }>('/__fx', (req) => {
+    if (typeof req.body.rate === 'number') fx.rate = req.body.rate;
+    if (typeof req.body.down === 'boolean') fx.down = req.body.down;
+    if (typeof req.body.garbage === 'boolean') fx.garbage = req.body.garbage;
+    return fx;
+  });
 
   // ───────────── Outage switch ─────────────
 
