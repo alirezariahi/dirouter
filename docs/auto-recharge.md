@@ -1,0 +1,51 @@
+# Auto-recharge and the low-balance alert (card 35.1)
+
+> Code: `apps/control-api/src/billing/payments/auto-recharge.service.ts` (settings and the run), `payments.service.ts` (`chargeStored`, `start`), `providers.ts` (`StoredMethodProvider`), `apps/worker/src/alerts.ts` (`wallet_balance_low`). Portal: **Billing → Auto-recharge and balance alert**.
+
+A prepaid organization stops being served when its wallet is empty. Auto-recharge tops the wallet up before that happens; the low-balance alert tells the customer early.
+
+## What the customer sets
+
+| Setting                 | Meaning                                                                          |
+| ----------------------- | -------------------------------------------------------------------------------- |
+| On / off                | Auto-recharge of this organization                                               |
+| Balance threshold (USD) | Recharge when the ledger balance is **at or below** this                         |
+| Amount (USD)            | Credit bought by each recharge; must be inside the operator's top-up limits      |
+| Gateway                 | One of the payment gateways the operator offers                                  |
+| Most recharges in 24 h  | 1 to 10, default 3; counts every attempt, successful or not, and every link sent |
+| Low-balance alert (USD) | Balance at which the alert fires; empty switches it off                          |
+
+`GET` and `PUT /api/v1/orgs/:orgId/wallet/auto-recharge` (`billing:read` / `billing:write`). The answer also carries the state: `mode` (`stored_method` or `payment_link`), `storedMethods`, `attemptsToday`, `consecutiveFailures`, `lastFailureReason`, `pausedAt` and `pendingPayment` (a prepared link that is still payable). Every change is in the audit log as `billing.auto_recharge_changed`.
+
+## How a recharge is paid
+
+- **Stored payment method** (Stripe). A top-up made with **Keep the card for auto-recharge** (`saveMethod: true` on `POST wallet/payments`) creates a Stripe customer and saves the card for off-session use. After the payment is credited DiRouter stores only Stripe's references (`cus_…`, `pm_…`) and a label such as `visa •••• 4242`; never card data. A recharge is then an off-session PaymentIntent with the payment id as idempotency key. `DELETE wallet/stored-methods/:provider` forgets the method.
+- **Payment link** (Zarinpal and every other gateway that keeps no payment method, or Stripe without a stored card). The checkout is created exactly like a manual top-up and its link is emailed to the organization's owners and admins; the portal shows it too. While that link is still payable nothing else is attempted.
+
+Either way the payment is an ordinary row in `payments` (`origin` = `auto_recharge` or `auto_recharge_link`) and is credited by the same `settle` as every top-up: one balanced `topup` transaction with idempotency key `payment:<id>`, so the ledger stays zero-sum and a repeated callback or reconcile never credits twice.
+
+## The run
+
+The control-api checks every organization with auto-recharge on once a minute (one replica at a time, Valkey lock `dirouter:billing:auto-recharge:run`). The trigger is the ledger balance in PostgreSQL, so a recharge follows the charge that crossed the threshold by at most about a minute. Choose a threshold that covers a minute of your heaviest traffic.
+
+## Failures never loop
+
+1. An attempt is claimed on the settings row before anything is charged, so two replicas cannot both charge.
+2. A failed charge (declined card, gateway outage, gateway no longer offered) is recorded on the row, written to the audit log (`billing.auto_recharge_failed`) and **emailed to the owners and admins** with the gateway's reason.
+3. The next attempt waits: 15 minutes after the first failure, 30 after the second.
+4. The **third failure in a row pauses** auto-recharge. Nothing is attempted again until the customer saves the settings, which is their "try again".
+5. All attempts together are capped by the 24-hour limit. Reaching it is emailed once.
+
+Emails go out through the deployment's SMTP server (`SMTP_URL`, see the [environment reference](env-reference.md)). Without SMTP the state is still visible in the portal and the API.
+
+## Low-balance alert
+
+The threshold typed in the portal is kept as an ordinary [alert rule](alerts.md) of type `wallet_balance_low` named _Low wallet balance_, with a one-day silence window and an email channel _Billing contact_ addressed to the person who first set it. The worker evaluates and delivers it like every other rule, so it can be pointed at Slack, Telegram or a webhook from the dashboard's **Alerts** page, and further `wallet_balance_low` rules can be added there.
+
+## Trying it on the dev stack
+
+The mock provider's Stripe keeps cards and accepts off-session charges (`POST /stripe/v1/payment_intents`). `POST /__payments/stripe/customers/:id/decline` with `{ "declined": true }` makes a customer's card refuse later charges, which is how the failure path is exercised; see [mock-provider.md](mock-provider.md).
+
+## Tests
+
+`apps/control-api/src/billing/payments/auto-recharge.integration.test.ts` (fake Stripe and Zarinpal, real PostgreSQL, Valkey and SMTP), `apps/worker/src/alerts.test.ts` (`wallet_balance_low`), `apps/portal/src/billing.test.tsx`.
