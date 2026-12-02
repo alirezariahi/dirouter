@@ -9,6 +9,11 @@
  *   POST /stripe/v1/refunds returns money for a paid session (card 35.7).
  * Test hooks: POST /__payments/stripe/:id/expire, POST /__payments/stripe/refunds/fail,
  *   GET /__payments.
+ *   Stored cards (card 35.1): a session created with `customer_creation=always` keeps a customer
+ *   and a payment method; POST /stripe/v1/payment_intents charges it off-session, GET
+ *   /stripe/v1/payment_intents/:id and /stripe/v1/payment_methods/:id read them back.
+ * Test hooks: POST /__payments/stripe/:id/expire, POST /__payments/stripe/customers/:id/decline
+ *   (`{ "declined": true }` makes the customer's card refuse every later charge), GET /__payments.
  */
 import { createHmac, randomBytes } from 'node:crypto';
 
@@ -38,6 +43,15 @@ interface StripeSession {
   status: 'open' | 'complete' | 'expired';
   paymentStatus: 'paid' | 'unpaid';
   paymentIntent: string | null;
+  saveMethod: boolean;
+  customer: string | null;
+}
+interface StripeIntent {
+  id: string;
+  amount: number;
+  status: 'succeeded' | 'requires_payment_method';
+  paymentMethod: string | null;
+  customer: string | null;
 }
 
 const token = (prefix: string) => `${prefix}${randomBytes(12).toString('hex')}`;
@@ -49,6 +63,11 @@ export function registerPayments(app: FastifyInstance, options: PaymentMockOptio
   const refunded = new Map<string, number>();
   const refunds = new Map<string, Record<string, unknown>>();
   let refundFailures = 0;
+  const intents = new Map<string, StripeIntent>();
+  /** Payment method id to its customer; a declined customer's card refuses off-session charges. */
+  const methods = new Map<string, string>();
+  const declined = new Set<string>();
+  const idempotent = new Map<string, StripeIntent>();
   let refId = 100_000;
 
   if (!app.hasContentTypeParser('application/x-www-form-urlencoded'))
@@ -119,6 +138,15 @@ export function registerPayments(app: FastifyInstance, options: PaymentMockOptio
     payment_intent: s.paymentIntent,
     amount_total: s.amount,
     client_reference_id: s.clientReferenceId,
+    customer: s.customer,
+  });
+  const intentView = (i: StripeIntent) => ({
+    id: i.id,
+    object: 'payment_intent',
+    amount: i.amount,
+    status: i.status,
+    payment_method: i.paymentMethod,
+    customer: i.customer,
   });
 
   async function deliver(session: StripeSession, type: string) {
@@ -158,6 +186,8 @@ export function registerPayments(app: FastifyInstance, options: PaymentMockOptio
       status: 'open',
       paymentStatus: 'unpaid',
       paymentIntent: null,
+      saveMethod: req.body.customer_creation === 'always',
+      customer: null,
     };
     stripe.set(session.id, session);
     return sessionView(session);
@@ -178,6 +208,19 @@ export function registerPayments(app: FastifyInstance, options: PaymentMockOptio
       session.status = 'complete';
       session.paymentStatus = 'paid';
       session.paymentIntent = token('pi_');
+      const intent: StripeIntent = {
+        id: session.paymentIntent,
+        amount: session.amount,
+        status: 'succeeded',
+        paymentMethod: token('pm_'),
+        customer: null,
+      };
+      if (session.saveMethod) {
+        session.customer = token('cus_');
+        intent.customer = session.customer;
+        methods.set(intent.paymentMethod ?? '', session.customer);
+      }
+      intents.set(intent.id, intent);
       // ?webhook=none simulates a lost webhook (the return page or reconcile must credit).
       if (req.query.webhook !== 'none') await deliver(session, 'checkout.session.completed');
       return reply.redirect(session.successUrl, 302);
@@ -222,6 +265,66 @@ export function registerPayments(app: FastifyInstance, options: PaymentMockOptio
     refundFailures = Number(req.query.count ?? 1);
     return { failing: refundFailures };
   });
+
+  // Off-session charge of a stored card.
+  app.post<{ Body: Record<string, string> }>('/stripe/v1/payment_intents', (req, reply) => {
+    if (!req.headers.authorization?.startsWith('Bearer sk_'))
+      return reply.status(401).send({ error: { message: 'Invalid API Key provided' } });
+    const key = req.headers['idempotency-key'];
+    const seen = typeof key === 'string' ? idempotent.get(key) : undefined;
+    if (seen) return intentView(seen);
+    const amount = Number(req.body.amount);
+    const customer = req.body.customer ?? '';
+    const method = req.body.payment_method ?? '';
+    if (!Number.isInteger(amount) || amount < 50)
+      return reply.status(400).send({ error: { message: 'Amount must be at least 50 cents' } });
+    if (methods.get(method) !== customer)
+      return reply.status(400).send({ error: { message: 'No such PaymentMethod' } });
+    const intent: StripeIntent = {
+      id: token('pi_'),
+      amount,
+      status: declined.has(customer) ? 'requires_payment_method' : 'succeeded',
+      paymentMethod: method,
+      customer,
+    };
+    intents.set(intent.id, intent);
+    if (typeof key === 'string') idempotent.set(key, intent);
+    if (intent.status !== 'succeeded')
+      return reply.status(402).send({
+        error: {
+          code: 'card_declined',
+          message: 'Your card was declined.',
+          payment_intent: intentView(intent),
+        },
+      });
+    return intentView(intent);
+  });
+
+  app.get<{ Params: { id: string } }>('/stripe/v1/payment_intents/:id', (req, reply) => {
+    const intent = intents.get(req.params.id);
+    if (!intent) return reply.status(404).send({ error: { message: 'No such payment_intent' } });
+    return intentView(intent);
+  });
+
+  app.get<{ Params: { id: string } }>('/stripe/v1/payment_methods/:id', (req, reply) => {
+    if (!methods.has(req.params.id))
+      return reply.status(404).send({ error: { message: 'No such PaymentMethod' } });
+    return {
+      id: req.params.id,
+      object: 'payment_method',
+      customer: methods.get(req.params.id),
+      card: { brand: 'visa', last4: '4242' },
+    };
+  });
+
+  app.post<{ Params: { id: string }; Body: { declined?: boolean } | undefined }>(
+    '/__payments/stripe/customers/:id/decline',
+    (req) => {
+      if (req.body?.declined === false) declined.delete(req.params.id);
+      else declined.add(req.params.id);
+      return { customer: req.params.id, declined: declined.has(req.params.id) };
+    },
+  );
 
   app.post<{ Params: { id: string } }>('/__payments/stripe/:id/expire', async (req, reply) => {
     const session = stripe.get(req.params.id);
