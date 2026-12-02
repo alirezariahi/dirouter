@@ -18,6 +18,7 @@ import { MarketPage } from './pages/market';
 import { PhoneNotice } from './pages/phone';
 import { ModelPage } from './pages/model';
 import { ModelsPage } from './pages/models';
+import { StatusPage } from './pages/status';
 import { VerifyEmailPage, VerifyNotice } from './pages/verify';
 import { UsagePage } from './pages/usage';
 
@@ -52,10 +53,12 @@ export function App() {
         ['/app/invoices', t.invoices],
         ['/', t.market],
         ['/models', p.models],
+        ['/status', p.statusNav],
       ]
     : [
         ['/', t.market],
         ['/models', p.models],
+        ['/status', p.statusNav],
       ];
 
   let page;
@@ -73,6 +76,7 @@ export function App() {
         displayCurrency={displayCurrency}
       />
     );
+  else if (path === '/status') page = <StatusPage />;
   else if (path === '/compare') page = <ComparePage displayCurrency={displayCurrency} />;
   else if (path.startsWith('/app'))
     page =
