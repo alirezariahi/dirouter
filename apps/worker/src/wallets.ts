@@ -29,6 +29,7 @@ import {
   previousPeriod,
   type PrismaClient,
   renewSubscriptions,
+  settleAllReferrals,
   toUnits,
 } from '@dirouter/db';
 import type { Logger } from '@dirouter/shared';
@@ -264,6 +265,37 @@ export async function expireCredit(
     );
   }
   return { expired: result.expired, expiredUsd: result.expiredUsd };
+}
+
+/**
+ * Brings referral rewards in line with what referred organizations really paid and spent
+ * (card 35.5), and mirrors the referrers' wallets. The API settles after each payment and
+ * refund; this run catches what that missed and is the usage basis' only trigger.
+ */
+export async function settleReferralRewards(db: PrismaClient, redis: Redis, now = new Date()) {
+  const r = withScripts(redis);
+  const result = await settleAllReferrals(db, undefined, now);
+  for (const w of result.wallets) {
+    const wallet = await db.wallet.findUnique({
+      where: { id: w.walletId },
+      select: { organizationId: true },
+    });
+    const quota = wallet?.organizationId ? await allowanceLeft(db, wallet.organizationId, now) : 0n;
+    await r.walletApply(
+      walletKey(w.walletId),
+      walletHoldsKey(w.walletId),
+      '',
+      usdToUnits(w.balanceUsd),
+      w.version,
+      Number(quota),
+      await mirroredGrants(db, w.walletId),
+    );
+  }
+  return {
+    referrals: result.referrals,
+    grantedUsd: result.grantedUsd,
+    takenBackUsd: result.takenBackUsd,
+  };
 }
 
 /** Issues last month's invoices (card 19.6); invoices already issued are left as they are. */

@@ -36,6 +36,7 @@ import {
   expireCredit,
   issueMonthlyInvoices,
   renewPlans,
+  settleReferralRewards,
   syncWallets,
 } from './wallets.js';
 
@@ -222,6 +223,7 @@ const jobs: Record<string, () => Promise<unknown>> = {
   'ledger-audit': () => auditLedger(db, logger),
   'plan-renewals': () => renewPlans(db, connection),
   'credit-expiry': () => expireCredit(db, connection),
+  'referral-rewards': () => settleReferralRewards(db, connection),
   'invoices-monthly': () => issueMonthlyInvoices(db),
   'mcp-retention': () => dropOldMcpCalls(db, env.MCP_CALL_RETENTION_DAYS),
   'body-partitions': () => ensureBodyPartitions(mdb, 3),
@@ -288,6 +290,8 @@ const schedule = {
   'plan-renewals': { every: 300_000 },
   // Expired credit grants leave their wallets (card 35.2).
   'credit-expiry': { every: 60_000 },
+  // Referral rewards follow real payments and usage (card 35.5).
+  'referral-rewards': { every: 300_000 },
   // Daily, so a missed run (worker down on the 1st) is caught up the next day; issuing is idempotent.
   'invoices-monthly': { pattern: '30 2 * * *', tz: 'UTC' },
   'mcp-retention': { pattern: '47 3 * * *', tz: 'UTC' },
