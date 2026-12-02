@@ -30,7 +30,8 @@ import { PortalPhoneService } from './portal-phone.service.js';
 import { OAUTH_PROVIDERS, PortalService } from './portal.service.js';
 import { PORTAL_STATE_COOKIE } from './portal.controller.js';
 
-const OAUTH_COOKIE_PATH = `/${API_PREFIX}/portal/oauth`;
+// Read when a request arrives: bootstrap.ts imports this module, so API_PREFIX is not set at load.
+const oauthCookiePath = () => `/${API_PREFIX}/portal/oauth`;
 
 export const OAuthStartBody = z.object({ provider: z.enum(OAUTH_PROVIDERS) });
 const CallbackQuery = z.object({
@@ -116,7 +117,7 @@ export class PortalSigninController {
       secure: this.#secure(reply),
       // Lax: the cookie must survive the top-level redirect back from the provider.
       sameSite: 'lax',
-      path: OAUTH_COOKIE_PATH,
+      path: oauthCookiePath(),
       maxAge: STATE_TTL_SECONDS,
     });
     return { authorizationUrl: started.authorizationUrl };
@@ -131,7 +132,7 @@ export class PortalSigninController {
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {
     const binding = req.cookies[PORTAL_STATE_COOKIE];
-    void reply.clearCookie(PORTAL_STATE_COOKIE, { path: OAUTH_COOKIE_PATH });
+    void reply.clearCookie(PORTAL_STATE_COOKIE, { path: oauthCookiePath() });
     return this.#session(
       reply,
       await this.portal.oauthCallback(q.code, q.state, binding, client(req)),
