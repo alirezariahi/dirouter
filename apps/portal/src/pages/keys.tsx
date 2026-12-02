@@ -8,6 +8,7 @@ import { useI18n } from '../lib/i18n';
 import { useSigninText } from '../lib/i18n-signin';
 import { me, orgId } from '../lib/session';
 import { Button, Card, CopyBlock, Field, Mono, Notice } from '../lib/ui';
+import { ManagementKeysCard } from './management-keys';
 
 interface Key {
   id: string;
@@ -109,6 +110,7 @@ export function KeysPage({ verified = true }: { verified?: boolean }) {
           ))}
         </ul>
       </Card>
+      <ManagementKeysCard verified={verified} />
     </div>
   );
 }

@@ -314,3 +314,69 @@ describe('captcha', () => {
     expect(logins.at(-1)).toMatchObject({ captchaToken: 'answer-2', password: 'right-password' });
   });
 });
+
+describe('management keys (card 36.3)', () => {
+  it('creates a management key, shows it once with a sample request, and revokes it', async () => {
+    let keys = [
+      {
+        id: 'mtk_old',
+        name: 'old-backend',
+        prefix: 'drm_oldoldol',
+        expiresAt: null,
+        lastUsedAt: null,
+        createdAt: '2026-11-01T10:00:00.000Z',
+      },
+    ];
+    const calls = mockApi({
+      'POST /auth/refresh': () => ({ status: 200, body: { accessToken: 'token' } }),
+      'GET /portal/config': () => ({ status: 200, body: config({ phone: { enabled: false } }) }),
+      'GET /auth/me': () => ({
+        status: 200,
+        body: account({ email: 'dev@example.com', hasEmail: true, emailVerified: true }),
+      }),
+      'GET /orgs/org1/keys': () => ({ status: 200, body: [] }),
+      'GET /orgs/org1/management-keys': () => ({ status: 200, body: keys }),
+      'POST /orgs/org1/management-keys': (body) => {
+        keys = [
+          ...keys,
+          {
+            id: 'mtk_new',
+            name: String(body.name),
+            prefix: 'drm_newnewne',
+            expiresAt: null,
+            lastUsedAt: null,
+            createdAt: '2026-12-02T10:00:00.000Z',
+          },
+        ];
+        return { status: 201, body: { id: 'mtk_new', key: 'drm_newnewnew-secret' } };
+      },
+      'DELETE /orgs/org1/management-keys/mtk_old': () => {
+        keys = keys.filter((k) => k.id !== 'mtk_old');
+        return { status: 204 };
+      },
+    });
+    navigate('/app/keys', true);
+    renderApp();
+    expect(await screen.findByText('old-backend')).toBeTruthy();
+    expect(screen.getByText(/It cannot send model requests/)).toBeTruthy();
+    type('Management key name', 'billing-service');
+    fireEvent.click(screen.getByRole('button', { name: 'Create management key' }));
+    // Shown once, together with a request that creates a key with a budget.
+    expect(await screen.findByText('drm_newnewnew-secret')).toBeTruthy();
+    expect(screen.getByText('This management key is shown only this once.')).toBeTruthy();
+    const sample = screen.getByText(/provisioning\/keys/).textContent;
+    expect(sample).toContain('Authorization: Bearer drm_newnewnew-secret');
+    expect(sample).toContain('"budgets":[{"period":"monthly","limitUsd":"25"}]');
+    expect(calls.find((c) => c.route === 'POST /orgs/org1/management-keys')?.body).toEqual({
+      name: 'billing-service',
+    });
+    expect(await screen.findByText('billing-service')).toBeTruthy();
+
+    const row = screen.getByText('old-backend').closest('li');
+    fireEvent.click(row?.querySelector('button') as HTMLButtonElement);
+    await waitFor(() => {
+      expect(screen.queryByText('old-backend')).toBeNull();
+    });
+    expect(calls.some((c) => c.route === 'DELETE /orgs/org1/management-keys/mtk_old')).toBe(true);
+  });
+});
