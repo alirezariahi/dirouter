@@ -12,6 +12,7 @@ import { useWallet } from '../lib/wallet';
 import { CreditsCards } from './credits';
 import { CouponField, ReferralCard } from './growth';
 import { PlanChangeQuote, RefundsCard } from './refunds';
+import { AutoRechargeCard } from './auto-recharge';
 
 interface Options {
   providers: ('zarinpal' | 'stripe')[];
@@ -77,6 +78,7 @@ export function BillingPage() {
   const [amount, setAmount] = useState('10');
   const [code, setCode] = useState('');
   const [coupon, setCoupon] = useState('');
+  const [saveCard, setSaveCard] = useState(false);
   const pay = useMutation({
     mutationFn: (provider: string) =>
       api<{ redirectUrl: string }>(`/orgs/${org}/wallet/payments`, {
@@ -86,6 +88,7 @@ export function BillingPage() {
           amountUsd: amount,
           ...(coupon.trim() ? { couponCode: coupon.trim() } : {}),
           returnUrl: `${window.location.origin}/app/billing`,
+          ...(saveCard && provider === 'stripe' ? { saveMethod: true } : {}),
         },
       }),
     onSuccess: (r) => {
@@ -161,6 +164,18 @@ export function BillingPage() {
                   </Button>
                 ))}
               </div>
+              {options.data?.providers.includes('stripe') && (
+                <label className="flex items-center gap-2 text-sm text-stone-600">
+                  <input
+                    type="checkbox"
+                    checked={saveCard}
+                    onChange={(e) => {
+                      setSaveCard(e.target.checked);
+                    }}
+                  />
+                  {t.saveCard}
+                </label>
+              )}
               {pay.error && <Notice tone="error">{pay.error.message}</Notice>}
             </form>
           )}
@@ -196,6 +211,9 @@ export function BillingPage() {
       </div>
 
       <CreditsCards providers={options.data?.providers ?? []} />
+      {(options.data?.providers.length ?? 0) > 0 && (
+        <AutoRechargeCard providers={options.data?.providers ?? []} />
+      )}
 
       {(plans.data?.length ?? 0) > 0 && (
         <Card title={t.plans}>

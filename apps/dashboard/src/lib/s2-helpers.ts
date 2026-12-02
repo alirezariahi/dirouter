@@ -117,6 +117,8 @@ export const RULE_TYPES = [
   'queue_length',
   // A provider account's balance at or below the threshold (card 32.9).
   'upstream_balance_low',
+  // The organization's prepaid wallet at or below the threshold (card 35.1).
+  'wallet_balance_low',
 ] as const;
 /** Rule types that cannot fire without a threshold (THRESHOLD_REQUIRED in the control-api). */
 export const THRESHOLD_RULE_TYPES: readonly string[] = [
@@ -125,6 +127,7 @@ export const THRESHOLD_RULE_TYPES: readonly string[] = [
   'budget',
   'queue_length',
   'upstream_balance_low',
+  'wallet_balance_low',
 ];
 
 /** Why a rule draft cannot be sent, or undefined when it is fine. */
