@@ -7,12 +7,13 @@ Authentication with a virtual key, using one of these two methods:
 - `Authorization: Bearer dr-…` (OpenAI style)
 - `x-api-key: dr-…` (Anthropic style)
 
-| endpoint                                              | Compatible with                                                                     |
-| ----------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `POST /v1/chat/completions` (and `/chat/completions`) | OpenAI Chat Completions, stream and non-stream                                      |
-| `POST /v1/messages`                                   | Anthropic Messages, stream and non-stream                                           |
-| `POST /v1/messages/count_tokens`                      | Anthropic count_tokens; local estimate with the tokenizer, without calling upstream |
-| `GET /v1/models`                                      | models, aliases and combos allowed for the key                                      |
+| endpoint                                              | Compatible with                                                                                                |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `POST /v1/chat/completions` (and `/chat/completions`) | OpenAI Chat Completions, stream and non-stream                                                                 |
+| `POST /v1/messages`                                   | Anthropic Messages, stream and non-stream                                                                      |
+| `POST /v1/messages/count_tokens`                      | Anthropic count_tokens; local estimate with the tokenizer, without calling upstream                            |
+| `GET /v1/models`                                      | models, aliases and combos allowed for the key                                                                 |
+| `GET /v1/requests/:id` (and `/v1/generation?id=`)     | cost, provider and tokens of one request by its `x-request-id` ([request-cost.md](../gateway/request-cost.md)) |
 
 In `model` you can pass the model slug, an alias or a combo. Any client can connect to any upstream: an OpenAI client can go to Claude and vice versa ([translation.md](../gateway/translation.md)).
 
@@ -23,6 +24,7 @@ Response headers:
 - `x-dirouter-model`
 - `x-dirouter-attempts`
 - `x-dirouter-instance`
+- `x-dirouter-cost`, only when the request asked for it with `x-dirouter-cost: true` on a path whose body cannot carry the cost ([request-cost.md](../gateway/request-cost.md))
 
 Errors are returned in the format of the API that was called.
 
