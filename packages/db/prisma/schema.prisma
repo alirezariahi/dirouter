@@ -40,6 +40,9 @@ model Organization {
   /// `drop_params` (card 31.4): drop a parameter the target model cannot take (true) or answer
   /// the request with a 400 that names it (false). A request can override it.
   dropParams Boolean @default(true) @map("drop_params")
+  /// Currency the portal shows amounts in (card 35.3): USD | IRT (toman) | IRR (rial). Display
+  /// only: the ledger is always in USD (ADR-0008).
+  displayCurrency String @default("USD") @map("display_currency")
 
   memberships  Membership[]
   invitations  Invitation[]
@@ -1606,6 +1609,12 @@ model Payment {
   amountMinor    BigInt        @map("amount_minor")
   /// Units of `currency` per USD used for this payment (frozen at creation).
   exchangeRate   Decimal       @map("exchange_rate") @db.Decimal(24, 8)
+  /// Where that rate came from (card 35.3): manual, or the name of the automatic source; and when
+  /// the source reported it. `rateStale` marks a rate used although the source had stopped
+  /// answering.
+  rateSource     String?       @map("rate_source")
+  rateFetchedAt  DateTime?     @map("rate_fetched_at") @db.Timestamptz(3)
+  rateStale      Boolean       @default(false) @map("rate_stale")
   /// Zarinpal authority or Stripe Checkout Session id.
   providerRef    String?       @map("provider_ref")
   /// Zarinpal ref_id or Stripe payment_intent, once paid.
@@ -1760,6 +1769,19 @@ model StoredPaymentMethod {
 
   @@unique([organizationId, provider])
   @@map("stored_payment_methods")
+}
+
+/// Exchange rates read from the automatic source (card 35.3), newest last. `rate` is what the
+/// source reported, in units of `currency` per USD, before the operator's margin.
+model FxRate {
+  id        String   @id
+  currency  String
+  rate      Decimal  @db.Decimal(24, 8)
+  source    String
+  fetchedAt DateTime @default(now()) @map("fetched_at") @db.Timestamptz(3)
+
+  @@index([currency, fetchedAt])
+  @@map("fx_rates")
 }
 
 /// Operator billing settings (single row, id = "global"): exchange rates, top-up limits and the
@@ -2026,6 +2048,9 @@ model Invoice {
   vatUsd         Decimal  @default(0) @map("vat_usd") @db.Decimal(18, 8)
   /// Rials per USD from the billing settings when the invoice was issued; null when none was set.
   exchangeRateIrr Decimal? @map("exchange_rate_irr") @db.Decimal(18, 8)
+  /// The period's online top-ups with the amount charged and the exchange rate recorded when each
+  /// was made (card 35.3); null on invoices issued before it.
+  topups         Json?
   /// Seller and buyer legal details as they were when the invoice was issued.
   seller         Json?
   buyer          Json?

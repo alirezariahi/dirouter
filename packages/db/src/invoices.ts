@@ -29,6 +29,7 @@ import {
   toUnits,
   type Tx,
 } from './ledger.js';
+import { effectiveIrrRate } from './fx.js';
 import { percentToBasisPoints, splitVat } from './tax.js';
 
 const PERIOD = /^(\d{4})-(0[1-9]|1[0-2])$/;
@@ -55,6 +56,24 @@ export type InvoiceLine = {
   amountUsd: string;
 };
 
+/**
+ * One online top-up of the period (card 35.3): what the gateway charged, in its own currency, and
+ * the exchange rate recorded when the top-up was made.
+ */
+export type InvoiceTopup = {
+  paymentId: string;
+  /** ISO time the credit was posted. */
+  at: string;
+  provider: string;
+  amountUsd: string;
+  currency: string;
+  /** Integer minor units of `currency` (rials, cents). */
+  amountMinor: string;
+  /** Units of `currency` per USD; null on top-ups made before the rate was recorded. */
+  exchangeRate: string | null;
+  rateSource: string | null;
+};
+
 export interface InvoiceData {
   basis: 'prepaid' | 'postpaid';
   openingUsd: string;
@@ -62,6 +81,7 @@ export interface InvoiceData {
   /** Signed sums per transaction kind (credits positive, debits negative). */
   totals: Record<string, string>;
   lines: InvoiceLine[];
+  topups: InvoiceTopup[];
 }
 
 /** Legal details of a party, as printed on the invoice. */
@@ -83,18 +103,14 @@ export interface InvoiceTerms {
   exchangeRateIrr: string | null;
 }
 
-const DECIMAL = /^\d{1,10}(\.\d{1,8})?$/;
-
 /**
- * The terms an invoice is issued under, from the operator's billing settings (`tax.vatPercent`,
- * `exchangeRates.IRR`). Read here so the worker's monthly run and the API issue alike.
+ * The terms an invoice is issued under: `tax.vatPercent` from the operator's billing settings and
+ * the rial rate in force (`effectiveIrrRate`, card 35.3). Read here so the worker's monthly run and
+ * the API issue alike.
  */
 export async function invoiceTerms(db: PrismaClient | Tx): Promise<InvoiceTerms> {
   const row = await db.billingSetting.findUnique({ where: { id: 'global' } });
-  const settings = (row?.settings ?? {}) as {
-    tax?: { vatPercent?: unknown };
-    exchangeRates?: Record<string, unknown>;
-  };
+  const settings = (row?.settings ?? {}) as { tax?: { vatPercent?: unknown } };
   let vatPercent = '0';
   const percent = settings.tax?.vatPercent;
   if (typeof percent === 'string') {
@@ -105,12 +121,8 @@ export async function invoiceTerms(db: PrismaClient | Tx): Promise<InvoiceTerms>
       // An invalid stored value never reaches an invoice; the settings API validates it anyway.
     }
   }
-  const rate = settings.exchangeRates?.IRR;
-  const exchangeRateIrr =
-    typeof rate === 'string' && DECIMAL.test(rate.trim()) && toUnits(rate) > 0n
-      ? rate.trim()
-      : null;
-  return { vatPercent, exchangeRateIrr };
+  const rate = await effectiveIrrRate(db);
+  return { vatPercent, exchangeRateIrr: rate?.rate ?? null };
 }
 
 /** An organization's legal details; falls back to its name when it has no billing profile. */
@@ -211,6 +223,16 @@ export async function computeInvoice(
        WHERE e."wallet_id" = ${wallet.id} AND t."kind" = 'usage'
          AND e."created_at" >= ${start} AND e."created_at" < ${end}
        GROUP BY 1 ORDER BY 3 DESC, 1`;
+    const topups = await db.$queryRaw<
+      { at: Date; amount: string; metadata: Record<string, unknown> | null }[]
+    >`
+      SELECT e."created_at" AS "at", e."amount_usd"::text AS "amount", t."metadata"
+        FROM "wallet_entries" e JOIN "wallet_transactions" t ON t."id" = e."transaction_id"
+       WHERE e."wallet_id" = ${wallet.id} AND t."kind" = 'topup' AND t."metadata" ? 'paymentId'
+         AND e."created_at" >= ${start} AND e."created_at" < ${end}
+       ORDER BY e."created_at", t."id"`;
+    const text = (value: unknown) =>
+      typeof value === 'string' || typeof value === 'number' ? String(value) : null;
     const openingUnits = toUnits(opening?.amount ?? '0');
     const movement = sum(byKind);
     return {
@@ -222,6 +244,16 @@ export async function computeInvoice(
         model: l.model,
         requests: Number(l.requests),
         amountUsd: fromUnits(toUnits(l.amount)),
+      })),
+      topups: topups.map((t) => ({
+        paymentId: text(t.metadata?.paymentId) ?? '',
+        at: t.at.toISOString(),
+        provider: text(t.metadata?.provider) ?? '',
+        amountUsd: fromUnits(toUnits(t.amount)),
+        currency: text(t.metadata?.currency) ?? 'USD',
+        amountMinor: text(t.metadata?.amountMinor) ?? '0',
+        exchangeRate: text(t.metadata?.exchangeRate),
+        rateSource: text(t.metadata?.rateSource),
       })),
     };
   }
@@ -242,6 +274,7 @@ export async function computeInvoice(
       requests: Number(l.requests),
       amountUsd: fromUnits(toUnits(l.amount)),
     })),
+    topups: [],
   };
 }
 
@@ -305,6 +338,7 @@ export async function issueInvoice(db: PrismaClient, organizationId: string, per
         closingUsd: data.closingUsd,
         totals: data.totals,
         lines: data.lines,
+        topups: data.topups,
         vatPercent: terms.vatPercent,
         grossUsd: split.grossUsd,
         netUsd: split.netUsd,
@@ -353,6 +387,19 @@ export async function verifyInvoice(db: PrismaClient, invoiceId: string) {
   const line = (l: InvoiceLine) => `${l.model}|${String(l.requests)}|${l.amountUsd}`;
   if (fresh.lines.map(line).join('\n') !== (invoice.lines as InvoiceLine[]).map(line).join('\n'))
     problems.push('lines');
+  // Top-ups (card 35.3); invoices issued before it did not list them.
+  if (invoice.topups !== null) {
+    const topup = (t: InvoiceTopup) =>
+      [t.paymentId, t.amountUsd, t.currency, t.amountMinor, t.exchangeRate ?? ''].join('|');
+    if (
+      fresh.topups.map(topup).join('\n') !==
+      (invoice.topups as InvoiceTopup[]).map(topup).join('\n')
+    )
+      problems.push('top-ups');
+    const topupSum = fresh.topups.reduce((s, t) => s + toUnits(t.amountUsd), 0n);
+    if (topupSum > toUnits(fresh.totals.topup ?? '0'))
+      problems.push('top-ups exceed the top-up total');
+  }
   const lineSum = fresh.lines.reduce((s, l) => s + toUnits(l.amountUsd), 0n);
   if (fresh.basis === 'prepaid' && -lineSum !== toUnits(fresh.totals.usage ?? '0'))
     problems.push('usage lines do not add up to the usage total');

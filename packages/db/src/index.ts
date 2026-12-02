@@ -30,5 +30,6 @@ export * from './subscriptions.js';
 export * from './invoices.js';
 export * from './refunds.js';
 export * from './tax.js';
+export * from './fx.js';
 export * from './catalog.js';
 export * from './notifications.js';
