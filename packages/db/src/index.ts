@@ -27,3 +27,4 @@ export * from './subscriptions.js';
 export * from './invoices.js';
 export * from './tax.js';
 export * from './catalog.js';
+export * from './notifications.js';

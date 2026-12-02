@@ -61,6 +61,8 @@ model Organization {
   alertRules   AlertRule[]
   alertEvents  AlertEvent[]
   slos         ProviderSlo[]
+  notificationPreference NotificationPreference?
+  customerNotifications  CustomerNotification[]
   wallet       Wallet?
   payments     Payment[]
   redemptions  GiftCodeRedemption[]
@@ -1201,6 +1203,84 @@ model AlertEvent {
   @@index([organizationId, createdAt])
   @@index([ruleId])
   @@map("alert_events")
+}
+
+/// How a customer organization wants to be notified (card 36.2). One row per organization; without
+/// a row every event goes to the portal inbox only.
+model NotificationPreference {
+  organizationId String    @id @map("organization_id")
+  /// Per event type: { low_balance: { enabled, channels: ["email","webhook","telegram"] }, … }.
+  events         Json      @default("{}")
+  webhookUrl     String?   @map("webhook_url")
+  /// Signs webhook deliveries (HMAC-SHA256, `x-dirouter-signature`).
+  webhookSecret  String?   @map("webhook_secret")
+  /// Chat the operator's Telegram bot writes to.
+  telegramChatId String?   @map("telegram_chat_id")
+  /// Wallet balance at or below which `low_balance` is sent; null turns it off.
+  lowBalanceUsd  Decimal?  @map("low_balance_usd") @db.Decimal(18, 8)
+  /// Set while the balance is at or under the threshold, so one dip sends one notice.
+  lowBalanceNotifiedAt DateTime? @map("low_balance_notified_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("notification_preferences")
+}
+
+/// One notification in a customer's portal inbox (card 36.2), written by the worker. The unique
+/// (organization, dedupKey) makes every event notify an organization once, whatever is retried.
+model CustomerNotification {
+  id             String    @id
+  organizationId String    @map("organization_id")
+  /// low_balance | price_change | deprecation | new_model | budget_threshold
+  type           String
+  title          String
+  body           String
+  data           Json?
+  dedupKey       String    @map("dedup_key")
+  readAt         DateTime? @map("read_at") @db.Timestamptz(3)
+  /// Channels (email, webhook, telegram) still to be delivered, and the result per channel.
+  pendingChannels String[] @default([]) @map("pending_channels")
+  deliveries     Json      @default("{}")
+  attempts       Int       @default(0)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, dedupKey])
+  @@index([organizationId, createdAt])
+  @@map("customer_notifications")
+}
+
+/// What customers were last told about a public model (card 36.2): the worker compares the model
+/// with this row to detect a new model, a price change or a new retirement date.
+model ModelNoticeState {
+  modelId         String    @id @map("model_id")
+  slug            String
+  /// Sale price as shown to customers: { inputPerMTok, outputPerMTok, cacheReadPerMTok?, perRequestUsd? }.
+  prices          Json
+  deprecationDate DateTime? @map("deprecation_date") @db.Date
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("model_notice_states")
+}
+
+/// Operator announcement shown as a banner in the portal (card 36.2) between its two dates.
+model Announcement {
+  id          String    @id
+  title       String
+  body        String
+  /// info | warning | critical
+  severity    String    @default("info")
+  startsAt    DateTime  @default(now()) @map("starts_at") @db.Timestamptz(3)
+  endsAt      DateTime? @map("ends_at") @db.Timestamptz(3)
+  createdById String?   @map("created_by_id")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([startsAt])
+  @@map("announcements")
 }
 
 
