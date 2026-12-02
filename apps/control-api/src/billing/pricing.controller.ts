@@ -1,3 +1,4 @@
+import { SaleVolumeTier } from '@dirouter/contracts';
 import {
   Body,
   Controller,
@@ -30,16 +31,20 @@ const Usd = z
   .trim()
   .regex(/^\d{1,10}(\.\d{1,8})?$/);
 
+/** Monthly volume tiers of a group (card 35.6); `[]` clears them. */
+const VolumeTiers = z.array(SaleVolumeTier).max(8);
 export const GroupBody = z.object({
   name: z.string().trim().min(1).max(100),
   multiplier: Multiplier,
   description: z.string().max(500).optional(),
+  volumeTiers: VolumeTiers.optional(),
 });
 const GroupPatch = z
   .object({
     name: z.string().trim().min(1).max(100),
     multiplier: Multiplier,
     description: z.string().max(500).nullable(),
+    volumeTiers: VolumeTiers,
   })
   .partial()
   .refine((v) => Object.keys(v).length > 0, 'empty patch');

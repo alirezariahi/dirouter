@@ -20,10 +20,13 @@ import {
   RequestPolicy,
   ProviderDataPolicy,
   RoutingPolicy,
+  SaleVolumeTier,
 } from '@dirouter/contracts';
 import type { Prisma } from '@dirouter/db';
+import { multiplyMultipliers, saleVolumeTier } from '@dirouter/routing';
 import type { Logger } from '@dirouter/shared';
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { z } from 'zod';
 
 import { PrismaService } from '../infra/prisma.service.js';
 import { ValkeyService } from '../infra/valkey.service.js';
@@ -31,6 +34,7 @@ import { LOGGER } from '../infra/tokens.js';
 
 import { keyModelScopeId, storedModelLimits } from '../keys/keys.service.js';
 import { fromDbPeriod } from '../limits/periods.js';
+import { storedSaleRules } from '../models/models.service.js';
 import { storedQuotaWindows } from '../providers/provider-spend.service.js';
 import { CONFIG_CHANNEL, REBUILD_CHANNEL } from './channels.js';
 
@@ -90,12 +94,29 @@ function saleOf(m: {
   saleMultiplier: Prisma.Decimal;
   salePerRequestUsd: Prisma.Decimal | null;
   saleCacheMultiplier: Prisma.Decimal;
+  saleRules: unknown;
 }) {
   const multiplier = usd(m.saleMultiplier) ?? '1';
   const cacheMultiplier = usd(m.saleCacheMultiplier) ?? '0';
   const perRequestUsd = usd(m.salePerRequestUsd);
-  if (multiplier === '1' && cacheMultiplier === '0' && perRequestUsd === undefined) return {};
-  return { sale: { multiplier, cacheMultiplier, ...(perRequestUsd ? { perRequestUsd } : {}) } };
+  // Context tiers and the price expression (card 35.6).
+  const rules = storedSaleRules(m.saleRules);
+  if (
+    multiplier === '1' &&
+    cacheMultiplier === '0' &&
+    perRequestUsd === undefined &&
+    Object.keys(rules).length === 0
+  )
+    return {};
+  return {
+    sale: { multiplier, cacheMultiplier, ...(perRequestUsd ? { perRequestUsd } : {}), ...rules },
+  };
+}
+
+/** A group's stored volume tiers (card 35.6); unreadable entries count as none. */
+export function storedVolumeTiers(value: unknown): SaleVolumeTier[] {
+  const parsed = z.array(SaleVolumeTier).safeParse(value ?? []);
+  return parsed.success ? parsed.data : [];
 }
 
 type Content = Omit<ConfigSnapshotInput, 'version' | 'generatedAt' | 'checksum'>;
@@ -228,7 +249,11 @@ export class SnapshotService implements OnModuleInit, OnModuleDestroy {
       // The platform and the customer groups (card 19.4).
       db.organization.findMany({
         where: { deletedAt: null, OR: [{ isPlatform: true }, { customerGroupId: { not: null } }] },
-        select: { id: true, isPlatform: true, customerGroup: { select: { multiplier: true } } },
+        select: {
+          id: true,
+          isPlatform: true,
+          customerGroup: { select: { multiplier: true, volumeTiers: true } },
+        },
       }),
       db.mcpServer.findMany({ where: { deletedAt: null }, orderBy: { id: 'asc' } }),
       // Request body capture levels (card 24.1).
@@ -271,10 +296,39 @@ export class SnapshotService implements OnModuleInit, OnModuleDestroy {
     );
     const walletOf = new Map(wallets.map((w) => [w.organizationId, w.id]));
     const platformId = organizations.find((o) => o.isPlatform)?.id;
+    // Monthly volume tiers (card 35.6): what each member of a tiered group was charged so far
+    // this UTC month decides the tier folded into its multiplier. The daily rollup is the source,
+    // so a customer moves to a tier with the next snapshot after the worker has rolled its usage
+    // up (the periodic rebuild is the upper bound), never in the middle of a request.
+    const tiered = organizations.filter(
+      (o) => o.customerGroup && storedVolumeTiers(o.customerGroup.volumeTiers).length > 0,
+    );
+    const now = new Date();
+    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const chargedThisMonth = new Map(
+      tiered.length > 0
+        ? (
+            await db.usageDaily.groupBy({
+              by: ['organizationId'],
+              where: {
+                organizationId: { in: tiered.map((o) => o.id) },
+                bucket: { gte: monthStart },
+              },
+              _sum: { chargeUsd: true },
+            })
+          ).map((r) => [r.organizationId, r._sum.chargeUsd?.toFixed(8) ?? '0'] as const)
+        : [],
+    );
     const multiplierOf = new Map(
-      organizations.flatMap((o) =>
-        o.customerGroup ? [[o.id, usd(o.customerGroup.multiplier) ?? '1'] as const] : [],
-      ),
+      organizations.flatMap((o) => {
+        if (!o.customerGroup) return [];
+        const group = usd(o.customerGroup.multiplier) ?? '1';
+        const tier = saleVolumeTier(
+          storedVolumeTiers(o.customerGroup.volumeTiers),
+          chargedThisMonth.get(o.id) ?? '0',
+        );
+        return [[o.id, tier ? multiplyMultipliers(group, tier.multiplier) : group] as const];
+      }),
     );
     const teamOf = new Map(projects.map((p) => [p.id, p.teamId]));
     const budgetsFor = (scope: string, id: string, organizationId?: string) =>

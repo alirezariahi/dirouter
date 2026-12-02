@@ -76,6 +76,8 @@ const READ_ONLY_POSTS = new Set([
   'StatsController.simulate',
   // Compiles a routing rule condition and returns the problem (card 32.2); stores nothing.
   'RoutingRulesController.validate',
+  // Prices a sample request with a draft of sale settings (card 35.6); stores nothing.
+  'ModelsController.previewSale',
 ]);
 
 describe('read-only scopes', () => {

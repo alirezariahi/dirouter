@@ -491,6 +491,8 @@ model Model {
   salePerRequestUsd Decimal? @map("sale_per_request_usd") @db.Decimal(18, 8)
   /// Share of the normal sale price charged for an answer served from DiRouter's cache.
   saleCacheMultiplier Decimal @default(0) @map("sale_cache_multiplier") @db.Decimal(14, 8)
+  /// Tiered and expression-based sale price (card 35.6): { contextTiers?: [{ aboveInputTokens, multiplier?, perRequestUsd? }], expression? }
+  saleRules        Json?     @map("sale_rules")
   /// Context-length price tiers, `[{ aboveInputTokens, inputPerMTok, outputPerMTok, … }]` (card 27.5).
   pricingTiers     Json?     @map("pricing_tiers")
   /// Service tier prices (card 31.5): { flex?: {inputPerMTok, outputPerMTok, cacheReadPerMTok?}, priority?: … }
@@ -1598,6 +1600,9 @@ model CustomerGroup {
   id          String   @id
   name        String   @unique
   multiplier  Decimal  @db.Decimal(14, 8)
+  /// Monthly volume tiers (card 35.6): [{ aboveMonthlyUsd, multiplier }]; a member whose charges of
+  /// the current UTC month exceed a threshold pays the group multiplier × the tier's.
+  volumeTiers Json     @default("[]") @map("volume_tiers")
   description String?
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)

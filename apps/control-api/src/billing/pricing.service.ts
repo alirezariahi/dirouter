@@ -5,15 +5,27 @@
  * successful change under /orgs/…). Model multipliers live on the platform's models themselves
  * (`PATCH /orgs/:orgId/models/:id` with `sale` and `isPublic`).
  */
+import type { SaleVolumeTier } from '@dirouter/contracts';
 import { fromUnits, leftOf, type Prisma, startSubscriptionPeriod } from '@dirouter/db';
-import { DiRouterError, prefixedId } from '@dirouter/shared';
+import { volumeTiersProblem } from '@dirouter/routing';
+import { DiRouterError, parseUsd, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
 import { PrismaService } from '../infra/prisma.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
+import { storedVolumeTiers } from '../snapshot/snapshot.service.js';
 import { WalletsService } from './wallets.service.js';
 
 const dec = (d: { toFixed(n: number): string }) => d.toFixed(8);
+
+/** Volume tiers (card 35.6) as stored: checked, and ascending by threshold. */
+function volumeTiersData(tiers: SaleVolumeTier[]): SaleVolumeTier[] {
+  const problem = volumeTiersProblem(tiers);
+  if (problem) throw new DiRouterError('validation_failed', { message: problem });
+  return [...tiers].sort((a, b) =>
+    parseUsd(a.aboveMonthlyUsd) < parseUsd(b.aboveMonthlyUsd) ? -1 : 1,
+  );
+}
 
 @Injectable()
 export class PricingService {
@@ -58,6 +70,7 @@ export class PricingService {
       id: g.id,
       name: g.name,
       multiplier: dec(g.multiplier),
+      volumeTiers: storedVolumeTiers(g.volumeTiers),
       description: g.description,
       organizations: g._count.organizations,
     }));
@@ -65,7 +78,12 @@ export class PricingService {
 
   async createGroup(
     ctx: OrgContext,
-    input: { name: string; multiplier: string; description?: string | undefined },
+    input: {
+      name: string;
+      multiplier: string;
+      description?: string | undefined;
+      volumeTiers?: SaleVolumeTier[] | undefined;
+    },
   ) {
     const id = prefixedId('cgr');
     await this.#unique(() =>
@@ -75,6 +93,7 @@ export class PricingService {
           name: input.name,
           multiplier: input.multiplier,
           description: input.description ?? null,
+          ...(input.volumeTiers ? { volumeTiers: volumeTiersData(input.volumeTiers) } : {}),
         },
       }),
     );
@@ -89,6 +108,7 @@ export class PricingService {
       name?: string | undefined;
       multiplier?: string | undefined;
       description?: string | null | undefined;
+      volumeTiers?: SaleVolumeTier[] | undefined;
     },
   ) {
     await this.#group(id);
@@ -99,6 +119,9 @@ export class PricingService {
           ...(input.name !== undefined ? { name: input.name } : {}),
           ...(input.multiplier !== undefined ? { multiplier: input.multiplier } : {}),
           ...(input.description !== undefined ? { description: input.description } : {}),
+          ...(input.volumeTiers !== undefined
+            ? { volumeTiers: volumeTiersData(input.volumeTiers) }
+            : {}),
         },
       }),
     );

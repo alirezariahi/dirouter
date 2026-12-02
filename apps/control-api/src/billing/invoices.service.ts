@@ -202,6 +202,11 @@ export class InvoicesService {
    * `organizationId` and `model` narrow the cost and revenue figures to one customer and/or one
    * model (card 25.2). The ledger totals are system accounts of the whole platform and are never
    * narrowed; `filters` echoes what was applied so a reader knows which figures it affects.
+   *
+   * Cost and revenue of a row are sums over the same requests: the gateway prices both sides of
+   * a request at once (provider tiers on the cost, sale tiers, fixed prices and expressions on
+   * the charge, card 35.6) and the rollup carries them together, so the two columns always
+   * describe the same traffic. `belowCost` marks a model whose sales did not cover its cost.
    */
   async profit(
     from: string,
@@ -248,6 +253,7 @@ export class InvoicesService {
         revenueUsd: fromUnits(v),
         profitUsd: fromUnits(v - c),
         marginPercent: v > 0n ? Number(((v - c) * 10_000n) / v) / 100 : null,
+        belowCost: v < c,
       };
     });
     return {
@@ -263,6 +269,8 @@ export class InvoicesService {
         revenueUsd: fromUnits(revenue),
         profitUsd: fromUnits(revenue - cost),
       },
+      /** Models whose sales did not cover their cost in the range (card 35.6). */
+      belowCostModels: models.filter((m) => m.belowCost).map((m) => m.model),
       // System accounts move opposite to customers: revenue is credited, funding and promo debited.
       ledger: {
         revenueBookedUsd: fromUnits(byCode.revenue ?? 0n),

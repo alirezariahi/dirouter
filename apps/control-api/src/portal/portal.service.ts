@@ -36,6 +36,7 @@ import { MailService } from '../infra/mail.service.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import { ValkeyService } from '../infra/valkey.service.js';
 import { PaymentsService } from '../billing/payments/payments.service.js';
+import { storedSaleRules } from '../models/models.service.js';
 import { WalletsService } from '../billing/wallets.service.js';
 import {
   buildAuthorizationUrl,
@@ -172,6 +173,12 @@ export class PortalService {
       models: models.map((m) => {
         const multiplier = m.saleMultiplier.toFixed(8);
         const caps = m.capabilities as Record<string, boolean>;
+        // Card 35.6: the listed price is the base; long prompts or a price expression change it.
+        const rules = storedSaleRules(m.saleRules);
+        const varies = {
+          ...(rules.contextTiers ? { tiered: true } : {}),
+          ...(rules.expression !== undefined ? { custom: true } : {}),
+        };
         return {
           slug: m.slug,
           name: m.displayName ?? m.slug,
@@ -179,8 +186,9 @@ export class PortalService {
           maxOutputTokens: m.maxOutputTokens,
           capabilities: Object.keys(caps).filter((k) => caps[k]),
           price: m.salePerRequestUsd
-            ? { perRequestUsd: m.salePerRequestUsd.toFixed(8) }
+            ? { perRequestUsd: m.salePerRequestUsd.toFixed(8), ...varies }
             : {
+                ...varies,
                 inputPerMTok: scaled(m.inputPrice.toFixed(8), multiplier),
                 outputPerMTok: scaled(m.outputPrice.toFixed(8), multiplier),
                 ...(m.cacheReadPrice

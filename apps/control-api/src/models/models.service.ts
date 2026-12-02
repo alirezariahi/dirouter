@@ -10,15 +10,37 @@ import {
   type ModelCapabilities,
   type ModelPricing,
   RequestPolicy,
+  SalePrice,
 } from '@dirouter/contracts';
 import { catalogPricingFor, modelPriceColumns, Prisma, type ProviderType } from '@dirouter/db';
 import { catalog } from '@dirouter/model-catalog/catalog';
-import { DiRouterError, prefixedId } from '@dirouter/shared';
+import { chargeUnits, listPriceUnits, salePriceProblem } from '@dirouter/routing';
+import { DiRouterError, formatUsd, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
 import { PrismaService } from '../infra/prisma.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
 import { CatalogService } from './catalog.service.js';
+
+/** The tiered and expression part of a sale price (card 35.6), as stored in `models.sale_rules`. */
+const SaleRules = SalePrice.pick({ contextTiers: true, expression: true });
+export type SaleRules = ReturnType<typeof SaleRules.parse>;
+
+/** Stored sale rules; anything unreadable counts as none, so a bad row never breaks a snapshot. */
+export function storedSaleRules(value: unknown): SaleRules {
+  const parsed = SaleRules.safeParse(value ?? {});
+  if (!parsed.success) return {};
+  return {
+    ...(parsed.data.contextTiers && parsed.data.contextTiers.length > 0
+      ? {
+          contextTiers: [...parsed.data.contextTiers].sort(
+            (a, b) => a.aboveInputTokens - b.aboveInputTokens,
+          ),
+        }
+      : {}),
+    ...(parsed.data.expression !== undefined ? { expression: parsed.data.expression } : {}),
+  };
+}
 
 /** A request policy for a Json column: `null` clears it, an empty policy is stored as none. */
 function policyData(policy: RequestPolicy | null | undefined) {
@@ -58,6 +80,9 @@ export interface ModelInput {
         multiplier?: string | undefined;
         perRequestUsd?: string | null | undefined;
         cacheMultiplier?: string | undefined;
+        /** Context tiers and price expression (card 35.6); `null` clears. */
+        contextTiers?: NonNullable<SaleRules['contextTiers']> | null | undefined;
+        expression?: string | null | undefined;
       }
     | undefined;
 }
@@ -81,13 +106,48 @@ export interface ComboInput {
   isPublic?: boolean | undefined;
 }
 
-/** Sale settings to columns; absent fields are left unchanged. */
-function saleData(sale: ModelInput['sale']) {
+/** The stored rules with a request's tiers and expression applied; `null` clears a part. */
+function mergedSaleRules(sale: NonNullable<ModelInput['sale']>, current: unknown): SaleRules {
+  const next = storedSaleRules(current);
+  if (sale.contextTiers !== undefined) {
+    delete next.contextTiers;
+    if (sale.contextTiers && sale.contextTiers.length > 0)
+      next.contextTiers = [...sale.contextTiers].sort(
+        (a, b) => a.aboveInputTokens - b.aboveInputTokens,
+      );
+  }
+  if (sale.expression !== undefined) {
+    delete next.expression;
+    if (sale.expression?.trim()) next.expression = sale.expression.trim();
+  }
+  return next;
+}
+
+/**
+ * Sale settings to columns; absent fields are left unchanged. Tiers and the price expression are
+ * checked here (card 35.6): an expression that does not compile or could give a negative price
+ * is refused with 400 and never stored.
+ */
+function saleData(sale: ModelInput['sale'], current?: unknown) {
   if (!sale) return {};
+  const rules =
+    sale.contextTiers !== undefined || sale.expression !== undefined
+      ? mergedSaleRules(sale, current)
+      : undefined;
+  if (rules) {
+    const problem = salePriceProblem(rules);
+    if (problem) throw new DiRouterError('validation_failed', { message: `sale: ${problem}` });
+  }
   return {
     ...(sale.multiplier !== undefined ? { saleMultiplier: sale.multiplier } : {}),
     ...(sale.perRequestUsd !== undefined ? { salePerRequestUsd: sale.perRequestUsd } : {}),
     ...(sale.cacheMultiplier !== undefined ? { saleCacheMultiplier: sale.cacheMultiplier } : {}),
+    ...(rules
+      ? {
+          saleRules:
+            Object.keys(rules).length > 0 ? (rules as Prisma.InputJsonValue) : Prisma.DbNull,
+        }
+      : {}),
   };
 }
 
@@ -174,7 +234,75 @@ export class ModelsService {
         multiplier: dec(m.saleMultiplier) ?? '1',
         perRequestUsd: dec(m.salePerRequestUsd) ?? null,
         cacheMultiplier: dec(m.saleCacheMultiplier) ?? '0',
+        contextTiers: storedSaleRules(m.saleRules).contextTiers ?? [],
+        expression: storedSaleRules(m.saleRules).expression ?? null,
       },
+    };
+  }
+
+  /**
+   * What a request with this usage would cost and be sold for (card 35.6), with the model's saved
+   * sale settings or a draft of them. It runs the gateway's own pricing function, so the preview
+   * and the ledger cannot disagree; a draft the API would refuse is refused here the same way.
+   */
+  async previewSale(
+    ctx: OrgContext,
+    id: string,
+    input: {
+      sale?: ModelInput['sale'];
+      usage: {
+        inputTokens: number;
+        outputTokens: number;
+        cacheReadTokens?: number | undefined;
+        cacheWriteTokens?: number | undefined;
+        reasoningTokens?: number | undefined;
+      };
+      groupMultiplier?: string | undefined;
+      cacheHit?: boolean | undefined;
+    },
+  ) {
+    const m = await this.loadModel(ctx, id);
+    const view = this.modelView(m);
+    const draft = input.sale ?? {};
+    const rules = mergedSaleRules(draft, m.saleRules);
+    const problem = salePriceProblem(rules);
+    if (problem) throw invalid(`sale: ${problem}`);
+    const perRequestUsd =
+      draft.perRequestUsd !== undefined ? draft.perRequestUsd : view.sale.perRequestUsd;
+    const model = {
+      pricing: view.pricing,
+      sale: {
+        multiplier: draft.multiplier ?? view.sale.multiplier,
+        cacheMultiplier: draft.cacheMultiplier ?? view.sale.cacheMultiplier,
+        ...(perRequestUsd ? { perRequestUsd } : {}),
+        ...rules,
+      },
+    };
+    const usage = {
+      inputTokens: input.usage.inputTokens,
+      outputTokens: input.usage.outputTokens,
+      cacheReadTokens: input.usage.cacheReadTokens ?? 0,
+      cacheWriteTokens: input.usage.cacheWriteTokens ?? 0,
+      reasoningTokens: input.usage.reasoningTokens ?? 0,
+    };
+    // The cost is always computed here, whatever the price kind, to show the margin.
+    const cost = listPriceUnits(usage, { pricing: view.pricing }).cost;
+    const list = listPriceUnits(usage, model);
+    const charge = chargeUnits(usage, model, {
+      groupMultiplier: input.groupMultiplier,
+      cacheHit: input.cacheHit,
+    });
+    const paid = input.cacheHit ? 0n : cost;
+    return {
+      costUsd: formatUsd(paid),
+      listUsd: formatUsd(list.list),
+      chargeUsd: formatUsd(charge),
+      profitUsd: formatUsd(charge - paid),
+      marginPercent: charge > 0n ? Number(((charge - paid) * 10_000n) / charge) / 100 : null,
+      contextTier: list.tier?.aboveInputTokens ?? null,
+      expressionApplied: list.expressionApplied,
+      /** The price is below what the provider is paid: the sale loses money on this request. */
+      belowCost: charge < paid,
     };
   }
 
@@ -369,7 +497,7 @@ export class ModelsService {
             }
           : {}),
         ...(input.isPublic !== undefined ? { isPublic: input.isPublic } : {}),
-        ...saleData(input.sale),
+        ...saleData(input.sale, m.saleRules),
         ...policyData(input.requestPolicy),
         ...(input.catalogKey !== undefined ? { catalogKey: input.catalogKey } : {}),
         // A manual price no longer follows the catalog (card 27.5): the model keeps its catalog key

@@ -3,6 +3,7 @@ import {
   PricedServiceTier,
   RequestPolicy,
   PricingTier,
+  SaleContextTier,
   ServiceTierPrice,
   UpstreamErrorClass,
 } from '@dirouter/contracts';
@@ -79,6 +80,38 @@ const Sale = z.object({
   multiplier: Multiplier.optional(),
   perRequestUsd: Usd.nullable().optional(),
   cacheMultiplier: Multiplier.optional(),
+  /** Sale price for long prompts (card 35.6); `null` or `[]` clears the tiers. */
+  contextTiers: z.array(SaleContextTier).max(8).nullable().optional(),
+  /**
+   * Price expression (card 35.6) over `usage.*`, `cost.usd`, `price.usd` and `media.*`; refused
+   * when it does not compile or could give a negative price. `null` clears it.
+   */
+  expression: z.string().max(2_000).nullable().optional(),
+});
+const TokenCount = z.int().min(0).max(100_000_000);
+export const SalePreviewBody = z.object({
+  /** A draft of the sale settings; absent fields use what the model has saved. */
+  sale: Sale.optional(),
+  usage: z.object({
+    inputTokens: TokenCount,
+    outputTokens: TokenCount,
+    cacheReadTokens: TokenCount.optional(),
+    cacheWriteTokens: TokenCount.optional(),
+    reasoningTokens: TokenCount.optional(),
+  }),
+  /** A customer group's multiplier to preview what its members pay. */
+  groupMultiplier: Multiplier.optional(),
+  cacheHit: z.boolean().optional(),
+});
+const SalePreview = z.object({
+  costUsd: z.string(),
+  listUsd: z.string(),
+  chargeUsd: z.string(),
+  profitUsd: z.string(),
+  marginPercent: z.number().nullable(),
+  contextTier: z.int().nullable(),
+  expressionApplied: z.boolean(),
+  belowCost: z.boolean(),
 });
 export const ModelBody = z.object({
   providerId: z.string(),
@@ -171,6 +204,8 @@ const ModelView = z.object({
     multiplier: z.string(),
     perRequestUsd: z.string().nullable(),
     cacheMultiplier: z.string(),
+    contextTiers: z.array(SaleContextTier),
+    expression: z.string().nullable(),
   }),
 });
 const AliasView = z.object({
@@ -263,6 +298,20 @@ export class ModelsController {
     @Body(new ZodPipe(ModelPatch)) body: z.infer<typeof ModelPatch>,
   ) {
     return this.models.updateModel(org, id, body);
+  }
+
+  /** Price preview (card 35.6): cost, sale price and margin of a sample request. */
+  @Post('models/:id/sale-preview')
+  @HttpCode(200)
+  @RequirePermission('models:read')
+  @ApiZodBody(SalePreviewBody)
+  @ApiZodOk(SalePreview, 'Priced by the same function the gateway bills with')
+  previewSale(
+    @Org() org: OrgContext,
+    @Param('id') id: string,
+    @Body(new ZodPipe(SalePreviewBody)) body: z.infer<typeof SalePreviewBody>,
+  ) {
+    return this.models.previewSale(org, id, body);
   }
 
   @Delete('models/:id')
