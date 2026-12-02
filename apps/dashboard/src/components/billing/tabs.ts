@@ -6,6 +6,7 @@ export const BILLING_TABS = [
   { to: '/billing/pricing', key: 'pricing' },
   { to: '/billing/plans', key: 'plans' },
   { to: '/billing/promotions', key: 'promotions' },
+  { to: '/billing/refunds', key: 'refunds' },
   { to: '/billing/invoices', key: 'invoices' },
   { to: '/billing/profit', key: 'profit' },
   { to: '/billing/settings', key: 'settings' },

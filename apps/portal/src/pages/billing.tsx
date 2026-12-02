@@ -10,6 +10,7 @@ import { orgId } from '../lib/session';
 import { Button, Card, Field, Mono, Notice } from '../lib/ui';
 import { useWallet } from '../lib/wallet';
 import { CreditsCards } from './credits';
+import { PlanChangeQuote, RefundsCard } from './refunds';
 
 interface Options {
   providers: ('zarinpal' | 'stripe')[];
@@ -225,6 +226,7 @@ export function BillingPage() {
                 >
                   {t.subscribe}
                 </Button>
+                <PlanChangeQuote planId={p.id} />
               </li>
             ))}
           </ul>
@@ -278,6 +280,8 @@ export function BillingPage() {
           ))}
         </ul>
       </Card>
+
+      <RefundsCard payments={payments.data ?? []} />
     </div>
   );
 }
