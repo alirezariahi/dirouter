@@ -40,6 +40,8 @@ interface RotationCounts {
   credentials: number;
   ssoConnections: number;
   mfaSecrets: number;
+  /** Customers' own provider keys (BYOK, card 35.8). */
+  customerKeys: number;
 }
 
 /** A ciphertext changed (or its row disappeared) between the read and the conditional write. */
@@ -331,7 +333,8 @@ export class SecurityService {
       throw new DiRouterError('conflict', {
         message: 'Secrets kept changing during the rotation; nothing was rotated, try again',
       });
-    const rotated = counts.credentials + counts.ssoConnections + counts.mfaSecrets;
+    const rotated =
+      counts.credentials + counts.ssoConnections + counts.mfaSecrets + counts.customerKeys;
     if (rotated > 0)
       await this.#audit(org, 'security.master_key_rotated', 'organization', org.organizationId, {
         keyVersion: target,
@@ -375,12 +378,22 @@ export class SecurityService {
       next: reencrypt(row.secretEnc, row.userId),
     }));
 
+    // Customers' own provider keys (BYOK, card 35.8) are encrypted like credentials.
+    const customerKeys = (
+      await db.customerProviderKey.findMany({
+        where: { keyVersion: { not: target } },
+        select: { id: true, secretEnc: true },
+      })
+    ).map((row) => ({ id: row.id, old: row.secretEnc, next: reencrypt(row.secretEnc, row.id) }));
+
     const counts: RotationCounts = {
       credentials: credentials.length,
       ssoConnections: connections.length,
       mfaSecrets: mfa.length,
+      customerKeys: customerKeys.length,
     };
-    if (credentials.length + connections.length + mfa.length === 0) return counts;
+    if (credentials.length + connections.length + mfa.length + customerKeys.length === 0)
+      return counts;
 
     try {
       await db.$transaction(async (tx) => {
@@ -404,6 +417,13 @@ export class SecurityService {
         for (const row of mfa)
           expectOne(
             await tx.userMfa.updateMany({
+              where: { id: row.id, secretEnc: row.old },
+              data: { secretEnc: row.next, keyVersion: target },
+            }),
+          );
+        for (const row of customerKeys)
+          expectOne(
+            await tx.customerProviderKey.updateMany({
               where: { id: row.id, secretEnc: row.old },
               data: { secretEnc: row.next, keyVersion: target },
             }),

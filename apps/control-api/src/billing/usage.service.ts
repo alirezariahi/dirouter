@@ -126,6 +126,31 @@ export class UsageService {
       add(byKey, row.apiKeyId ?? '', row, cost);
     }
 
+    // Requests the customer's own provider keys served (BYOK, card 35.8), apart from the rest:
+    // they were charged the fee only. Counted from the request log, where the worker marks them.
+    const [byok] = await this.db.$queryRaw<
+      { requests: bigint; input: bigint; output: bigint; fee: string }[]
+    >`
+      SELECT COUNT(*)::bigint AS "requests", COALESCE(SUM(r."input_tokens"), 0)::bigint AS "input",
+             COALESCE(SUM(r."output_tokens"), 0)::bigint AS "output",
+             COALESCE(SUM(r."charge_usd"), 0)::text AS "fee"
+        FROM "request_log" r
+       WHERE r."organization_id" = ${organizationId} AND r."byok_key_id" IS NOT NULL
+         AND r."created_at" >= ${start} AND r."created_at" < ${end}`;
+    const byokIds = new Set(
+      (
+        await this.db.requestLog.findMany({
+          where: {
+            organizationId,
+            byokKeyId: { not: null },
+            id: { in: rows.slice(0, RECENT).map((r) => r.requestId) },
+            createdAt: { gte: logFrom, lt: logTo },
+          },
+          select: { id: true },
+        })
+      ).map((r) => r.id),
+    );
+
     const keyIds = [...byKey.keys()].filter((k) => k !== '');
     const keys = await this.db.apiKey.findMany({
       where: { organizationId, id: { in: keyIds } },
@@ -162,6 +187,16 @@ export class UsageService {
           ...view(b),
         }))
         .sort(byCost),
+      /**
+       * The part of the usage above that the organization's own provider keys served (card 35.8):
+       * `feeUsd` is all it was charged for those requests.
+       */
+      byok: {
+        requests: Number(byok?.requests ?? 0n),
+        inputTokens: Number(byok?.input ?? 0n),
+        outputTokens: Number(byok?.output ?? 0n),
+        feeUsd: fromUnits(toUnits(byok?.fee ?? '0')),
+      },
       recent: rows.slice(0, RECENT).map((r) => ({
         requestId: r.requestId,
         createdAt: r.at.toISOString(),
@@ -171,6 +206,8 @@ export class UsageService {
         inputTokens: r.input,
         outputTokens: r.output,
         costUsd: fromUnits(toUnits(r.cost)),
+        // Served by the organization's own provider key: the cost is the BYOK fee.
+        ...(byokIds.has(r.requestId) ? { byok: true } : {}),
       })),
     };
   }

@@ -33,6 +33,7 @@ import { ValkeyService } from '../infra/valkey.service.js';
 import { LOGGER } from '../infra/tokens.js';
 
 import { keyModelScopeId, storedModelLimits } from '../keys/keys.service.js';
+import { ByokSettings } from '../byok/byok.service.js';
 import { fromDbPeriod } from '../limits/periods.js';
 import { storedSaleRules } from '../models/models.service.js';
 import { storedQuotaWindows } from '../providers/provider-spend.service.js';
@@ -279,6 +280,16 @@ export class SnapshotService implements OnModuleInit, OnModuleDestroy {
         orderBy: [{ organizationId: 'asc' }, { scope: 'asc' }, { scopeId: 'asc' }],
       }),
     ]);
+    // Customer BYOK (card 35.8): the operator's switch and fee, and the customers' enabled keys.
+    const byokSettings = ByokSettings.safeParse(
+      (await db.byokSetting.findUnique({ where: { id: 'global' } }))?.settings ?? {},
+    );
+    const customerKeys = byokSettings.data?.enabled
+      ? await db.customerProviderKey.findMany({
+          where: { enabled: true, organization: { deletedAt: null, isPlatform: false } },
+          orderBy: { id: 'asc' },
+        })
+      : [];
     // Organizations that refuse unsupported parameters instead of dropping them (card 31.4).
     const strictParams = new Set(
       (
@@ -670,6 +681,27 @@ export class SnapshotService implements OnModuleInit, OnModuleDestroy {
                 },
               ];
             }),
+          }
+        : {}),
+      // Customer keys travel encrypted, like credentials, and only for providers of the platform
+      // that are in this snapshot: a key can never attach to another customer's provider.
+      ...(byokSettings.data?.enabled
+        ? {
+            byok: {
+              feePercent: byokSettings.data.feePercent,
+              keys: customerKeys
+                .filter((k) =>
+                  providers.some((p) => p.id === k.providerId && p.organizationId === platformId),
+                )
+                .map((k) => ({
+                  id: k.id,
+                  organizationId: k.organizationId,
+                  providerId: k.providerId,
+                  secret: k.secretEnc,
+                  ...(k.baseUrl ? { baseUrl: k.baseUrl } : {}),
+                  fallback: k.fallback,
+                })),
+            },
           }
         : {}),
     };

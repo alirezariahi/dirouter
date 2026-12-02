@@ -6,6 +6,7 @@ import { BodiesModule } from './bodies/bodies.module.js';
 import { RoutingPoliciesModule } from './routing-policies/routing-policies.module.js';
 import { AlertsModule } from './alerts/alerts.module.js';
 import { BillingModule } from './billing/billing.module.js';
+import { ByokModule } from './byok/byok.module.js';
 import { PortalModule } from './portal/portal.module.js';
 import { McpModule } from './mcp/mcp.module.js';
 import { AdminMcpModule } from './admin-mcp/admin-mcp.module.js';
@@ -70,6 +71,7 @@ export class AppModule {
         EndUsersModule,
         RoutingPoliciesModule,
         ProvisioningModule,
+        ByokModule,
       ],
       controllers: [HealthController],
       providers: [

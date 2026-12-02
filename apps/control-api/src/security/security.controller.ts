@@ -157,6 +157,7 @@ export class SecurityController {
       credentials: z.int(),
       ssoConnections: z.int(),
       mfaSecrets: z.int(),
+      customerKeys: z.int(),
     }),
   )
   rotate(@Org() org: OrgContext) {
