@@ -64,6 +64,20 @@ export const statusPageFa = {
     disabled: 'غیرفعال',
     remove: 'حذف',
   },
+  announcements: {
+    title: 'اطلاعیه‌های پرتال',
+    help: 'اطلاعیه بین تاریخ شروع و پایان، به‌صورت بنر بالای همهٔ صفحه‌های پرتال مشتری دیده می‌شود.',
+    empty: 'اطلاعیه‌ای ثبت نشده است.',
+    newTitle: 'عنوان اطلاعیه',
+    body: 'متن',
+    severity: 'اهمیت',
+    endsAt: 'پایان نمایش (اختیاری)',
+    create: 'انتشار اطلاعیه',
+    remove: 'حذف',
+    until: 'تا',
+    noEnd: 'بدون پایان',
+    severities: { info: 'اطلاع', warning: 'هشدار', critical: 'بحرانی' },
+  },
 } as const;
 
 export const statusPageEn: Widen<typeof statusPageFa> = {
@@ -128,5 +142,19 @@ export const statusPageEn: Widen<typeof statusPageFa> = {
     enabled: 'Enabled',
     disabled: 'Disabled',
     remove: 'Remove',
+  },
+  announcements: {
+    title: 'Portal announcements',
+    help: 'Between its start and end, an announcement is shown as a banner at the top of every page of the customer portal.',
+    empty: 'No announcements.',
+    newTitle: 'Announcement title',
+    body: 'Text',
+    severity: 'Severity',
+    endsAt: 'Show until (optional)',
+    create: 'Publish announcement',
+    remove: 'Delete',
+    until: 'until',
+    noEnd: 'no end',
+    severities: { info: 'Info', warning: 'Warning', critical: 'Critical' },
   },
 };

@@ -107,6 +107,20 @@ function mockApi(isPlatform: boolean) {
           { id: 'sub_1', url: 'https://hooks.example.test/s', enabled: true, failures: 0 },
         ];
       else if (path.endsWith('/updates')) response = INCIDENT;
+      else if (path === '/orgs/org_1/announcements')
+        response =
+          method === 'GET'
+            ? [
+                {
+                  id: 'ann_1',
+                  title: 'Maintenance on Friday',
+                  body: 'Slower for an hour.',
+                  severity: 'warning',
+                  startsAt: '2026-12-02T09:00:00.000Z',
+                  endsAt: null,
+                },
+              ]
+            : {};
       return Promise.resolve(
         new Response(JSON.stringify(response), {
           status: 200,
@@ -143,6 +157,39 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe('portal announcements (card 36.2)', () => {
+  it('the operator sees the announcements and publishes a new one', async () => {
+    const calls = mockApi(true);
+    await show();
+    const list = await screen.findByTestId('announcements');
+    expect(list.textContent).toContain('Maintenance on Friday');
+    expect(list.textContent).toContain('Warning');
+    expect(list.textContent).toContain('no end');
+    fireEvent.change(screen.getByLabelText('Announcement title'), {
+      target: { value: 'New prices in January' },
+    });
+    fireEvent.change(screen.getByLabelText('Severity'), { target: { value: 'critical' } });
+    fireEvent.change(screen.getByLabelText('Text'), { target: { value: 'See the models page.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Publish announcement' }));
+    await waitFor(() => {
+      expect(
+        calls.find((c) => c.method === 'POST' && c.path === '/orgs/org_1/announcements')?.body,
+      ).toEqual({
+        title: 'New prices in January',
+        body: 'See the models page.',
+        severity: 'critical',
+      });
+    });
+  });
+
+  it('a customer organization has no announcements section', async () => {
+    mockApi(false);
+    await show();
+    await screen.findByTestId('slo-slo_1');
+    expect(screen.queryByText('Portal announcements')).toBeNull();
+  });
 });
 
 describe('status & SLOs page (card 36.6)', () => {

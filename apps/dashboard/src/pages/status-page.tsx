@@ -595,6 +595,161 @@ function IncidentsSection({ orgId, canWrite }: { orgId: string; canWrite: boolea
   );
 }
 
+const SEVERITIES = ['info', 'warning', 'critical'] as const;
+interface Announcement {
+  id: string;
+  title: string;
+  body: string;
+  severity: (typeof SEVERITIES)[number];
+  startsAt: string;
+  endsAt: string | null;
+}
+
+/** The portal's banner (card 36.2): written here, shown to every customer. */
+function AnnouncementsSection({ orgId, canWrite }: { orgId: string; canWrite: boolean }) {
+  const { t } = useTranslation();
+  const { settings } = useFormat();
+  const qc = useQueryClient();
+  const empty = { title: '', body: '', severity: 'info', endsAt: '' };
+  const [form, setForm] = useState(empty);
+  const base = `/orgs/${orgId}/announcements`;
+  const list = useQuery({
+    queryKey: ['announcements', orgId],
+    queryFn: () => api<Announcement[]>(base),
+  });
+  const refresh = () => void qc.invalidateQueries({ queryKey: ['announcements', orgId] });
+  const create = useMutation({
+    mutationFn: () =>
+      api<Announcement>(base, {
+        method: 'POST',
+        body: {
+          title: form.title.trim(),
+          body: form.body.trim(),
+          severity: form.severity,
+          ...(form.endsAt ? { endsAt: new Date(form.endsAt).toISOString() } : {}),
+        },
+      }),
+    onSuccess: () => {
+      setForm(empty);
+      refresh();
+    },
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) => api<undefined>(`${base}/${id}`, { method: 'DELETE' }),
+    onSuccess: refresh,
+  });
+  const when = (value: string) =>
+    formatDate(value, { calendar: settings.calendar, lang: settings.lang, time: true });
+
+  return (
+    <Section title={t('statusPage.announcements.title')} help={t('statusPage.announcements.help')}>
+      {canWrite ? (
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            create.mutate();
+          }}
+        >
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="min-w-64 flex-1">
+              <Field
+                label={t('statusPage.announcements.newTitle')}
+                name="announcement-title"
+                required
+                maxLength={200}
+                value={form.title}
+                onChange={(event) => {
+                  setForm({ ...form, title: event.target.value });
+                }}
+              />
+            </div>
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="text-[13px] font-medium text-fg-2">
+                {t('statusPage.announcements.severity')}
+              </span>
+              <select
+                className={selectClass}
+                value={form.severity}
+                onChange={(event) => {
+                  setForm({ ...form, severity: event.target.value });
+                }}
+              >
+                {SEVERITIES.map((value) => (
+                  <option key={value} value={value}>
+                    {t(`statusPage.announcements.severities.${value}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Field
+              label={t('statusPage.announcements.endsAt')}
+              name="announcement-ends"
+              type="datetime-local"
+              dir="ltr"
+              value={form.endsAt}
+              onChange={(event) => {
+                setForm({ ...form, endsAt: event.target.value });
+              }}
+            />
+          </div>
+          <label className="flex flex-col gap-1.5 text-sm">
+            <span className="text-[13px] font-medium text-fg-2">
+              {t('statusPage.announcements.body')}
+            </span>
+            <textarea
+              className={textareaClass}
+              maxLength={2000}
+              rows={2}
+              value={form.body}
+              onChange={(event) => {
+                setForm({ ...form, body: event.target.value });
+              }}
+            />
+          </label>
+          <div>
+            <Button type="submit" disabled={create.isPending}>
+              {t('statusPage.announcements.create')}
+            </Button>
+          </div>
+          <FormError message={create.isError ? errorMessage(create.error, t) : undefined} />
+        </form>
+      ) : null}
+      {(list.data ?? []).length === 0 ? (
+        <p className="text-sm text-muted">{t('statusPage.announcements.empty')}</p>
+      ) : (
+        <ul className="flex flex-col divide-y divide-border text-sm" data-testid="announcements">
+          {(list.data ?? []).map((a) => (
+            <li key={a.id} className="flex flex-wrap items-start justify-between gap-3 py-2.5">
+              <div className="min-w-0">
+                <p className="font-medium">{a.title}</p>
+                {a.body ? <p className="whitespace-pre-wrap text-fg-2">{a.body}</p> : null}
+                <p className="mt-1 text-xs text-muted">
+                  {t(`statusPage.announcements.severities.${a.severity}`)} ·{' '}
+                  <bdi>{when(a.startsAt)}</bdi> {t('statusPage.announcements.until')}{' '}
+                  <bdi>{a.endsAt ? when(a.endsAt) : t('statusPage.announcements.noEnd')}</bdi>
+                </p>
+              </div>
+              {canWrite ? (
+                <Button
+                  variant="ghost"
+                  className="h-7 px-2 text-xs"
+                  disabled={remove.isPending}
+                  onClick={() => {
+                    remove.mutate(a.id);
+                  }}
+                >
+                  {t('statusPage.announcements.remove')}
+                </Button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
 export default function StatusPage() {
   const { t } = useTranslation();
   const org = currentOrg();
@@ -605,6 +760,7 @@ export default function StatusPage() {
       <PageHeader title={t('statusPage.title')} subtitle={t('statusPage.subtitle')} />
       <SloSection orgId={org.id} canWrite={canWrite} />
       {org.isPlatform ? <IncidentsSection orgId={org.id} canWrite={canWrite} /> : null}
+      {org.isPlatform ? <AnnouncementsSection orgId={org.id} canWrite={canWrite} /> : null}
     </section>
   );
 }
