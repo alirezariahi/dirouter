@@ -12,6 +12,7 @@ import { useUnreadCount } from './lib/unread';
 import { AuthPage, OAuthCallbackPage } from './pages/auth';
 import { BillingPage } from './pages/billing';
 import { ComparePage } from './pages/compare';
+import { ByokPage } from './pages/byok';
 import { HomePage } from './pages/home';
 import { InvoicesPage } from './pages/invoices';
 import { KeysPage } from './pages/keys';
@@ -53,6 +54,7 @@ export function App() {
         ['/app', t.home],
         ['/app/keys', t.keys],
         ['/app/usage', t.usage],
+        ['/app/byok', t.byok],
         ['/app/billing', t.billing],
         ['/app/invoices', t.invoices],
         [
@@ -98,6 +100,8 @@ export function App() {
             <BillingPage />
           ) : path === '/app/usage' ? (
             <UsagePage />
+          ) : path === '/app/byok' ? (
+            <ByokPage />
           ) : path === '/app/invoices' ? (
             <InvoicesPage />
           ) : path === '/app/notifications' ? (

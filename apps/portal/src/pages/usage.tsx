@@ -35,7 +35,11 @@ export interface Usage {
     inputTokens: number | null;
     outputTokens: number | null;
     costUsd: string;
+    /** Served by the organization's own provider key: the cost is the BYOK fee (card 35.8). */
+    byok?: boolean;
   }[];
+  /** The part of the usage the organization's own provider keys served. */
+  byok?: { requests: number; inputTokens: number; outputTokens: number; feeUsd: string };
 }
 
 const RANGES = [7, 30, 90] as const;
@@ -206,6 +210,34 @@ export function UsagePage() {
                   }))}
                 />
               </Card>
+              {u.byok && u.byok.requests > 0 ? (
+                <Card title={t.byokUsage}>
+                  <p className="mb-3 text-xs text-stone-500">{t.byokUsageHelp}</p>
+                  <dl
+                    className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-4"
+                    data-testid="byok-usage"
+                  >
+                    <div>
+                      <dt className="text-stone-500">{t.requests}</dt>
+                      <dd>{count(u.byok.requests, lang)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-stone-500">{t.inputTokens}</dt>
+                      <dd>{count(u.byok.inputTokens, lang)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-stone-500">{t.outputTokens}</dt>
+                      <dd>{count(u.byok.outputTokens, lang)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-stone-500">{t.byokFee}</dt>
+                      <dd>
+                        <Mono>{usd(u.byok.feeUsd)}</Mono>
+                      </dd>
+                    </div>
+                  </dl>
+                </Card>
+              ) : null}
               <Card title={t.recentRequests}>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
@@ -225,6 +257,11 @@ export function UsagePage() {
                           <td className="py-2 text-stone-600">{date(r.createdAt, lang)}</td>
                           <td className="py-2">
                             <Mono>{r.model}</Mono>
+                            {r.byok ? (
+                              <span className="ms-2 rounded bg-teal-50 px-1.5 py-0.5 text-xs text-teal-800">
+                                {t.byokTag}
+                              </span>
+                            ) : null}
                           </td>
                           <td className="py-2">{r.keyName ?? '—'}</td>
                           <td className="py-2">

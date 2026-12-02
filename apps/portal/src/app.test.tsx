@@ -188,6 +188,106 @@ describe('portal', () => {
     expect(await screen.findByText('This verification link has already been used')).toBeTruthy();
   });
 
+  it('registers an own provider key, shows it masked and switches fallback (35.8)', async () => {
+    const keys: Record<string, unknown>[] = [];
+    const sent: Record<string, unknown>[] = [];
+    const calls = mockApi({
+      'POST /auth/refresh': () => ({ status: 200, body: { accessToken: 'token' } }),
+      'GET /auth/me': () => ({
+        status: 200,
+        body: {
+          id: 'u',
+          email: 'dev@example.com',
+          name: 'Dev',
+          emailVerified: true,
+          organizations: [{ id: 'org1', name: 'W', role: 'OWNER' }],
+        },
+      }),
+      'GET /orgs/org1/byok': () => ({
+        status: 200,
+        body: {
+          enabled: true,
+          feePercent: '5.0',
+          providers: [
+            { id: 'prv_1', slug: 'openai', name: 'OpenAI', type: 'openai', models: ['shop/fast'] },
+          ],
+          keys,
+        },
+      }),
+      'POST /orgs/org1/byok/keys': (init) => {
+        const body = JSON.parse(init?.body as string) as Record<string, unknown>;
+        sent.push(body);
+        keys.push({
+          id: 'cpk_1',
+          providerId: 'prv_1',
+          provider: { slug: 'openai', name: 'OpenAI' },
+          name: 'OpenAI',
+          secret: '••••1234',
+          baseUrl: null,
+          enabled: true,
+          fallback: body.fallback,
+        });
+        return { status: 201, body: keys[0] };
+      },
+      'PATCH /orgs/org1/byok/keys/cpk_1': (init) => {
+        const body = JSON.parse(init?.body as string) as Record<string, unknown>;
+        sent.push(body);
+        Object.assign(keys[0] ?? {}, body);
+        return { status: 200, body: keys[0] };
+      },
+    });
+    navigate('/app/byok', true);
+    renderApp();
+    expect(await screen.findByText(/only 5% of the normal price/)).toBeTruthy();
+    expect(screen.getByText('You have not registered a key yet.')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('API key'), {
+      target: { value: 'sk-my-own-secret-1234' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Register key' }));
+    // Stored: shown masked, the field is cleared and the plaintext is nowhere on the page.
+    expect(await screen.findByText('••••1234')).toBeTruthy();
+    expect(sent[0]).toEqual({
+      providerId: 'prv_1',
+      secret: 'sk-my-own-secret-1234',
+      fallback: false,
+    });
+    expect(document.body.innerHTML).not.toContain('sk-my-own-secret-1234');
+    expect(await screen.findByText('You have a key for every provider on offer.')).toBeTruthy();
+    // Fallback to the platform is off until the customer switches it on.
+    const fallback = screen.getByRole<HTMLInputElement>('checkbox', { name: /OpenAI/ });
+    expect(fallback.checked).toBe(false);
+    fireEvent.click(fallback);
+    await waitFor(() => {
+      expect(sent[1]).toEqual({ fallback: true });
+    });
+    expect(calls).toContain('PATCH /orgs/org1/byok/keys/cpk_1');
+  });
+
+  it('says so when the operator has not enabled own keys (35.8)', async () => {
+    mockApi({
+      'POST /auth/refresh': () => ({ status: 200, body: { accessToken: 'token' } }),
+      'GET /auth/me': () => ({
+        status: 200,
+        body: {
+          id: 'u',
+          email: 'dev@example.com',
+          name: 'Dev',
+          emailVerified: true,
+          organizations: [{ id: 'org1', name: 'W', role: 'OWNER' }],
+        },
+      }),
+      'GET /orgs/org1/byok': () => ({
+        status: 200,
+        body: { enabled: false, feePercent: '5', providers: [], keys: [] },
+      }),
+    });
+    navigate('/app/byok', true);
+    renderApp();
+    expect(
+      await screen.findByText('Bringing your own provider key is not enabled on this platform.'),
+    ).toBeTruthy();
+  });
+
   it('sends visitors of private pages to sign in', async () => {
     mockApi({ 'POST /auth/refresh': () => ({ status: 401 }) });
     navigate('/app/keys', true);
