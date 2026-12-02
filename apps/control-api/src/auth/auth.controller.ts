@@ -20,6 +20,7 @@ import { API_PREFIX } from '../bootstrap.js';
 import { ENV, type Env } from '../env.js';
 import { ApiZodBody, ApiZodOk, ZodPipe } from '../common/zod.js';
 import { AccessGuard, CurrentUser } from './auth.guard.js';
+import { CaptchaService } from './captcha.js';
 import { type ClientInfo, AuthService, type Session } from './auth.service.js';
 import { type AccessClaims, REFRESH_TTL_SECONDS } from './crypto.js';
 import { SessionsService } from './sessions.service.js';
@@ -41,6 +42,8 @@ export const LoginBody = z.object({
   password: z.string().min(1).max(256),
   /** TOTP or backup code when MFA is enabled (card 14.1). */
   mfaCode: z.string().min(6).max(16).optional(),
+  /** The captcha answer; required while a captcha provider is configured (card 36.4). */
+  captchaToken: z.string().min(1).max(4096).optional(),
 });
 export const AcceptInviteBody = z.object({
   token: z.string().min(16).max(128),
@@ -64,6 +67,13 @@ const MeResponse = z.object({
   email: z.string(),
   name: z.string(),
   emailVerified: z.boolean(),
+  /** False for an account without an email address (mobile number or Telegram, card 36.4). */
+  hasEmail: z.boolean(),
+  /** The mobile number, partly masked, and whether it is verified. */
+  phone: z.string().nullable(),
+  phoneVerified: z.boolean(),
+  /** A verified address, number or social account: the account may create API keys. */
+  verified: z.boolean(),
   organizations: z.array(
     z.object({
       id: z.string(),
@@ -105,6 +115,7 @@ export class AuthController {
     @Inject(AuthService) private readonly auth: AuthService,
     @Inject(ENV) private readonly env: Env,
     @Inject(SessionsService) private readonly sessions: SessionsService,
+    @Inject(CaptchaService) private readonly captcha: CaptchaService,
   ) {}
 
   /** Refresh token only in an httpOnly cookie, only for /auth paths, and same-site only. */
@@ -142,6 +153,19 @@ export class AuthController {
     return this.#setRefresh(reply, await this.auth.setup(body, client(req)));
   }
 
+  /** Which captcha the sign-in form must show, if any (card 36.4); the secret is never sent. */
+  @Get('captcha')
+  @ApiZodOk(
+    z.object({
+      enabled: z.boolean(),
+      provider: z.string().optional(),
+      siteKey: z.string().optional(),
+    }),
+  )
+  captchaConfig() {
+    return this.captcha.publicConfig();
+  }
+
   @Post('login')
   @HttpCode(200)
   @ApiZodBody(LoginBody)
@@ -151,6 +175,8 @@ export class AuthController {
     @Req() req: FastifyRequest,
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {
+    // Before the password is looked at, so the captcha also slows down password guessing.
+    await this.captcha.assert(body.captchaToken, req.ip);
     return this.#setRefresh(
       reply,
       await this.auth.login(body.email, body.password, client(req), body.mfaCode),

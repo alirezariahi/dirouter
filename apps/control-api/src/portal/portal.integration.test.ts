@@ -113,7 +113,9 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('portal over HTTP', () => {
         .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
         .setIssuer(idpUrl)
         .setAudience('portal-client')
-        .setSubject('subject-1')
+        // One subject per person, as a real provider issues them: the portal remembers the
+        // subject of an account (card 36.4), so two people must not share one.
+        .setSubject(`subject-${typeof nextIdentity.email === 'string' ? nextIdentity.email : ''}`)
         .setIssuedAt()
         .setExpirationTime('5m')
         .sign(privateKey);

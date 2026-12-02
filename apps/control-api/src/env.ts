@@ -1,6 +1,7 @@
 import { baseEnvSchema, envKeyring, envPort } from '@dirouter/shared';
 import { z } from 'zod';
 
+import { smsConfigIssues } from './portal/sms.js';
 import { parseTrustProxy } from './trust-proxy.js';
 
 // Compose passes unset variables as empty strings; empty means "not configured".
@@ -18,7 +19,7 @@ function trustProxySetting(value: string | undefined, ctx: z.RefinementCtx<strin
   }
 }
 
-export const envSchema = baseEnvSchema.extend({
+const envObject = baseEnvSchema.extend({
   PORT: envPort(3000),
   DATABASE_URL: z.string().min(1),
   VALKEY_URL: z.string().min(1),
@@ -53,6 +54,51 @@ export const envSchema = baseEnvSchema.extend({
     (value) => (value === '' ? undefined : value),
     z.string().default('SSO'),
   ),
+  /**
+   * Ready-made social sign-in of the portal (card 36.4). Each one is offered when its client id
+   * and secret (Telegram: bot token and name) are set. The address variables exist for tests and
+   * for GitHub Enterprise; their defaults are the public services.
+   */
+  PORTAL_GOOGLE_CLIENT_ID: optionalString,
+  PORTAL_GOOGLE_CLIENT_SECRET: optionalString,
+  PORTAL_GOOGLE_ISSUER: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.url().default('https://accounts.google.com'),
+  ),
+  PORTAL_GITHUB_CLIENT_ID: optionalString,
+  PORTAL_GITHUB_CLIENT_SECRET: optionalString,
+  PORTAL_GITHUB_URL: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.url().default('https://github.com'),
+  ),
+  PORTAL_GITHUB_API_URL: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.url().default('https://api.github.com'),
+  ),
+  PORTAL_TELEGRAM_BOT_TOKEN: optionalString,
+  PORTAL_TELEGRAM_BOT_NAME: optionalString,
+  /**
+   * SMS one-time codes (card 36.4): `kavenegar`, `smsir` or `webhook` (see portal/sms.ts). While a
+   * provider is set, the welcome credit needs a verified mobile number.
+   */
+  SMS_PROVIDER: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.enum(['kavenegar', 'smsir', 'webhook']).optional(),
+  ),
+  SMS_API_KEY: optionalString,
+  SMS_TEMPLATE: optionalString,
+  SMS_BASE_URL: z.preprocess((value) => (value === '' ? undefined : value), z.url().optional()),
+  /** Captcha on sign-up and sign-in (card 36.4): `turnstile`, `hcaptcha` or `recaptcha`. */
+  CAPTCHA_PROVIDER: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.enum(['turnstile', 'hcaptcha', 'recaptcha']).optional(),
+  ),
+  CAPTCHA_SITE_KEY: optionalString,
+  CAPTCHA_SECRET: optionalString,
+  CAPTCHA_VERIFY_URL: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.url().optional(),
+  ),
   ZARINPAL_MERCHANT_ID: optionalString,
   ZARINPAL_BASE_URL: z.preprocess(
     (value) => (value === '' ? undefined : value),
@@ -77,6 +123,31 @@ export const envSchema = baseEnvSchema.extend({
     (value) => (value === '' ? undefined : value),
     z.string().default('text-embedding-3-small'),
   ),
+});
+
+/**
+ * Half-configured sign-in services (card 36.4) stop the start instead of failing at the first
+ * customer: an SMS provider without what it needs, or a captcha without its keys.
+ */
+export const envSchema = envObject.superRefine((env, ctx) => {
+  if (env.SMS_PROVIDER)
+    for (const name of smsConfigIssues({
+      provider: env.SMS_PROVIDER,
+      apiKey: env.SMS_API_KEY,
+      template: env.SMS_TEMPLATE,
+      baseUrl: env.SMS_BASE_URL,
+    }))
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SMS_PROVIDER'],
+        message: `SMS_PROVIDER=${env.SMS_PROVIDER} also needs ${name}`,
+      });
+  if (env.CAPTCHA_PROVIDER && !(env.CAPTCHA_SITE_KEY && env.CAPTCHA_SECRET))
+    ctx.addIssue({
+      code: 'custom',
+      path: ['CAPTCHA_PROVIDER'],
+      message: 'CAPTCHA_PROVIDER also needs CAPTCHA_SITE_KEY and CAPTCHA_SECRET',
+    });
 });
 
 export type Env = z.infer<typeof envSchema>;

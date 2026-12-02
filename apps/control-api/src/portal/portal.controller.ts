@@ -31,6 +31,8 @@ export const SignupBody = z.object({
   email: Email,
   password: Password,
   organizationName: z.string().trim().min(1).max(100).optional(),
+  /** The captcha answer; required while a captcha provider is configured (card 36.4). */
+  captchaToken: z.string().min(1).max(4096).optional(),
 });
 const CallbackQuery = z.object({
   code: z.string().min(1).max(4096),

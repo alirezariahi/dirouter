@@ -35,9 +35,21 @@ export async function requireVerifiedEmail(
 ): Promise<void> {
   const humanId = await actingHumanId(db, ctx);
   const user = humanId
-    ? await db.user.findUnique({ where: { id: humanId }, select: { emailVerifiedAt: true } })
+    ? await db.user.findUnique({
+        where: { id: humanId },
+        select: {
+          emailVerifiedAt: true,
+          phoneVerifiedAt: true,
+          identities: { select: { id: true }, take: 1 },
+        },
+      })
     : null;
+  // A verified mobile number or a social account stands in for the email address (card 36.4):
+  // accounts created with a number or with Telegram have no address to verify.
+  const verified =
+    user !== null &&
+    (user.emailVerifiedAt !== null || user.phoneVerifiedAt !== null || user.identities.length > 0);
   // A session user that no longer exists is stopped by the guards; only the token path can miss.
-  if (ctx.tokenId ? !user?.emailVerifiedAt : user && !user.emailVerifiedAt)
+  if (ctx.tokenId ? !verified : user && !verified)
     throw new DiRouterError('email_not_verified', { message });
 }

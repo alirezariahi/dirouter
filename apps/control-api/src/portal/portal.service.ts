@@ -13,6 +13,12 @@
  * (24 hours) by email. Until it is opened the account cannot create API keys and gets no welcome
  * credit; the link can be sent again, rate limited per user. An OIDC sign-in whose provider vouches
  * for the address (`email_verified: true`) counts as verified and needs no link.
+ *
+ * Social sign-in and mobile numbers (card 36.4): Google and GitHub are ready-made next to the
+ * generic OIDC provider (state, PKCE and a browser-bound cookie for each), and Telegram signs in
+ * with its Login Widget. Accounts without an email address (Telegram, mobile number) carry a
+ * placeholder in the reserved `.invalid` domain. While SMS codes are configured, the welcome
+ * credit needs a verified mobile number and each number receives it once (portal-phone.service.ts).
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
@@ -20,8 +26,10 @@ import { ensureWallet, fromUnits, postTransaction, SYSTEM_WALLETS, toUnits } fro
 import { DiRouterError, prefixedId, RateLimitError } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { CaptchaService } from '../auth/captcha.js';
 import { hashPassword } from '../auth/crypto.js';
 import { AuthService, type ClientInfo, type Session } from '../auth/auth.service.js';
+import { MfaService } from '../auth/mfa.service.js';
 import { slugify } from '../common/ids.js';
 import { ENV, type Env } from '../env.js';
 import { MailService } from '../infra/mail.service.js';
@@ -36,6 +44,25 @@ import {
   SsoService,
   STATE_TTL_SECONDS,
 } from '../security/sso.service.js';
+import { phoneHash } from './phone.js';
+import {
+  githubAuthorizationUrl,
+  githubProfile,
+  type SocialProfile,
+  TELEGRAM_MAX_AGE_SECONDS,
+  type TelegramLogin,
+  verifyTelegramLogin,
+} from './social.js';
+
+/** Sign-in providers that redirect the browser: the generic OIDC one and the ready-made two. */
+export const OAUTH_PROVIDERS = ['oidc', 'google', 'github'] as const;
+export type OAuthProvider = (typeof OAUTH_PROVIDERS)[number];
+
+/** Accounts without an email address get one nobody can receive mail at (RFC 2606). */
+const PLACEHOLDER_DOMAIN = 'users.invalid';
+export const placeholderEmail = (kind: 'phone' | 'telegram', id: string) =>
+  `${id}@${kind}.${PLACEHOLDER_DOMAIN}`;
+export const isPlaceholderEmail = (email: string) => email.endsWith(`.${PLACEHOLDER_DOMAIN}`);
 
 /** Sign-ups allowed per client address per hour. */
 export const SIGNUPS_PER_HOUR = 5;
@@ -63,6 +90,8 @@ export class PortalService {
     @Inject(WalletsService) private readonly wallets: WalletsService,
     @Inject(PaymentsService) private readonly payments: PaymentsService,
     @Inject(MailService) private readonly mail: MailService,
+    @Inject(CaptchaService) private readonly captcha: CaptchaService,
+    @Inject(MfaService) private readonly mfa: MfaService,
   ) {}
 
   get db() {
@@ -75,14 +104,53 @@ export class PortalService {
     return issuer && clientId && secret ? { issuer, clientId, secret } : undefined;
   }
 
+  get #google() {
+    const { PORTAL_GOOGLE_CLIENT_ID: clientId, PORTAL_GOOGLE_CLIENT_SECRET: secret } = this.env;
+    return clientId && secret
+      ? { issuer: this.env.PORTAL_GOOGLE_ISSUER, clientId, secret }
+      : undefined;
+  }
+
+  get #github() {
+    const { PORTAL_GITHUB_CLIENT_ID: clientId, PORTAL_GITHUB_CLIENT_SECRET: clientSecret } =
+      this.env;
+    return clientId && clientSecret
+      ? {
+          clientId,
+          clientSecret,
+          url: this.env.PORTAL_GITHUB_URL,
+          apiUrl: this.env.PORTAL_GITHUB_API_URL,
+        }
+      : undefined;
+  }
+
+  get #telegram() {
+    const { PORTAL_TELEGRAM_BOT_TOKEN: token, PORTAL_TELEGRAM_BOT_NAME: botName } = this.env;
+    return token && botName ? { token, botName } : undefined;
+  }
+
+  /** SMS codes are configured, so numbers can be verified and the welcome credit asks for one. */
+  get smsEnabled(): boolean {
+    return this.env.SMS_PROVIDER !== undefined;
+  }
+
   async config() {
     const settings = await this.payments.settings();
+    const telegram = this.#telegram;
     return {
       signupEnabled: settings.portal.signupEnabled,
       // A password sign-up must be verified by email, so it needs a working SMTP setup.
       passwordSignup: this.mail.enabled,
       oidc: this.#oidc ? { enabled: true, name: this.env.PORTAL_OIDC_NAME } : { enabled: false },
+      google: { enabled: this.#google !== undefined },
+      github: { enabled: this.#github !== undefined },
+      telegram: telegram ? { enabled: true, botName: telegram.botName } : { enabled: false },
+      /** Sign-in and sign-up with a mobile number and an SMS code. */
+      phone: { enabled: this.smsEnabled },
+      captcha: this.captcha.publicConfig(),
       welcomeCreditUsd: settings.portal.welcomeCreditUsd,
+      /** The welcome credit is added once the mobile number is verified (once per number). */
+      welcomeRequiresPhone: this.smsEnabled,
     };
   }
 
@@ -130,7 +198,7 @@ export class PortalService {
     };
   }
 
-  async #limit(client: ClientInfo) {
+  async limit(client: ClientInfo) {
     const key = `portal:signups:${client.ip}`;
     const count = await this.valkey.client.incr(key).catch(() => 0);
     if (count === 1) await this.valkey.client.expire(key, 3_600).catch(() => undefined);
@@ -141,7 +209,7 @@ export class PortalService {
       });
   }
 
-  async #requireSignup() {
+  async requireSignup() {
     if (!(await this.payments.settings()).portal.signupEnabled)
       throw new DiRouterError('forbidden', { message: 'Sign-up is closed' });
   }
@@ -149,28 +217,43 @@ export class PortalService {
   /**
    * Creates the user's own organization: prepaid wallet and default project, in one transaction
    * with the user so a failure leaves nothing behind. The welcome credit is only granted to a
-   * verified address: here for OIDC, after the link for a password sign-up.
+   * verified address: here for OIDC, after the link for a password sign-up. `phone` is a number
+   * the caller has just verified with an SMS code; `identity` the social account that signed up.
    */
-  async #provision(input: {
+  async provision(input: {
     email: string;
     name: string;
     passwordHash: string;
     organizationName?: string | undefined;
     verified: boolean;
+    phone?: string | undefined;
+    identity?: { provider: string; subject: string } | undefined;
   }) {
-    const slugBase = slugify(input.organizationName ?? input.name).slice(0, 40);
+    const slugBase = (slugify(input.organizationName ?? input.name) || 'workspace').slice(0, 40);
     const result = await this.db.$transaction(async (tx) => {
       if (await tx.user.findUnique({ where: { email: input.email }, select: { id: true } }))
         throw new DiRouterError('conflict', {
           message: 'An account with this email already exists; sign in instead',
         });
+      if (
+        input.phone &&
+        (await tx.user.findUnique({ where: { phone: input.phone }, select: { id: true } }))
+      )
+        throw new DiRouterError('conflict', {
+          message: 'An account with this mobile number already exists; sign in instead',
+        });
+      const now = new Date();
       const user = await tx.user.create({
         data: {
           id: prefixedId('usr'),
           email: input.email,
           name: input.name,
           passwordHash: input.passwordHash,
-          emailVerifiedAt: input.verified ? new Date() : null,
+          emailVerifiedAt: input.verified ? now : null,
+          ...(input.phone ? { phone: input.phone, phoneVerifiedAt: now } : {}),
+          ...(input.identity
+            ? { identities: { create: { id: prefixedId('uid'), ...input.identity } } }
+            : {}),
         },
       });
       const org = await tx.organization.create({
@@ -197,17 +280,48 @@ export class PortalService {
     });
     const wallet = await ensureWallet(this.db, result.org.id);
     await this.wallets.mirror([{ walletId: wallet.id, balanceUsd: '0.00000000', version: 0 }]);
-    if (input.verified) await this.#grantWelcome(result.org.id);
+    if (input.verified || input.phone) await this.grantWelcome(result.org.id);
     return result;
+  }
+
+  /**
+   * Whether the workspace may receive the welcome credit under the mobile-number rule (card 36.4).
+   * Without SMS codes there is no such rule. With them, the owner must have a verified number, and
+   * the number is claimed in a registry keyed by its hash: the first workspace to claim it gets
+   * the credit, every later one (another account, or the same person registering again after the
+   * account was deleted) does not. The registry row is never deleted with the account.
+   */
+  async #welcomeAllowed(organizationId: string): Promise<boolean> {
+    if (!this.smsEnabled) return true;
+    const owner = await this.db.membership.findFirst({
+      where: {
+        organizationId,
+        role: 'OWNER',
+        user: { phone: { not: null }, phoneVerifiedAt: { not: null }, deletedAt: null },
+      },
+      orderBy: { createdAt: 'asc' },
+      select: { user: { select: { phone: true } } },
+    });
+    const phone = owner?.user.phone;
+    if (!phone) return false;
+    const hash = phoneHash(phone, this.env.KEY_PEPPER);
+    // The primary key decides a race between two workspaces: only one insert lands.
+    await this.db.phoneWelcomeGrant.createMany({
+      data: [{ phoneHash: hash, organizationId }],
+      skipDuplicates: true,
+    });
+    const claim = await this.db.phoneWelcomeGrant.findUnique({ where: { phoneHash: hash } });
+    return claim?.organizationId === organizationId;
   }
 
   /**
    * The welcome credit of a portal workspace. The idempotency key makes it once per organization,
    * however many times verification or an OIDC sign-in reaches this point.
    */
-  async #grantWelcome(organizationId: string) {
+  async grantWelcome(organizationId: string) {
     const welcome = (await this.payments.settings()).portal.welcomeCreditUsd;
     if (toUnits(welcome) <= 0n) return;
+    if (!(await this.#welcomeAllowed(organizationId))) return;
     const wallet = await ensureWallet(this.db, organizationId);
     const posted = await postTransaction(this.db, {
       kind: 'gift',
@@ -222,7 +336,7 @@ export class PortalService {
   }
 
   /** The prepaid workspace the portal created for this user (they own it). */
-  async #portalOrganization(userId: string) {
+  async portalOrganization(userId: string) {
     const membership = await this.db.membership.findFirst({
       where: {
         userId,
@@ -236,12 +350,12 @@ export class PortalService {
   }
 
   /** Marks the address verified and grants the welcome credit the account was waiting for. */
-  async #markVerified(userId: string) {
+  async markVerified(userId: string) {
     const changed = await this.db.user.updateMany({
       where: { id: userId, emailVerifiedAt: null },
       data: { emailVerifiedAt: new Date() },
     });
-    const organizationId = await this.#portalOrganization(userId);
+    const organizationId = await this.portalOrganization(userId);
     if (organizationId) {
       if (changed.count === 1)
         await this.db.auditLog.create({
@@ -254,7 +368,7 @@ export class PortalService {
             targetId: userId,
           },
         });
-      await this.#grantWelcome(organizationId);
+      await this.grantWelcome(organizationId);
     }
   }
 
@@ -299,17 +413,24 @@ export class PortalService {
   }
 
   async signup(
-    input: { email: string; name: string; password: string; organizationName?: string | undefined },
+    input: {
+      email: string;
+      name: string;
+      password: string;
+      organizationName?: string | undefined;
+      captchaToken?: string | undefined;
+    },
     client: ClientInfo,
   ): Promise<Session & { emailVerified: boolean; verificationEmailSent: boolean }> {
-    await this.#requireSignup();
+    await this.requireSignup();
+    await this.captcha.assert(input.captchaToken, client.ip);
     // Without SMTP the verification link could never arrive and the account would be stuck.
     if (!this.mail.enabled)
       throw new DiRouterError('forbidden', {
         message: 'Email sign-up is unavailable because the server cannot send email',
       });
-    await this.#limit(client);
-    const { user } = await this.#provision({
+    await this.limit(client);
+    const { user } = await this.provision({
       email: input.email.toLowerCase(),
       name: input.name,
       passwordHash: await hashPassword(input.password),
@@ -346,7 +467,7 @@ export class PortalService {
       data: { usedAt: now },
     });
     if (claimed.count !== 1) throw refuse('This verification link has already been used');
-    await this.#markVerified(row.userId);
+    await this.markVerified(row.userId);
     return { verified: true, email: row.user.email };
   }
 
@@ -359,6 +480,8 @@ export class PortalService {
     if (!user) throw new DiRouterError('not_found');
     if (user.emailVerifiedAt)
       throw new DiRouterError('conflict', { message: 'This email address is already verified' });
+    if (isPlaceholderEmail(user.email))
+      throw new DiRouterError('conflict', { message: 'This account has no email address' });
     if (!this.mail.enabled)
       throw new DiRouterError('forbidden', {
         message: 'The server cannot send email; contact the operator',
@@ -383,61 +506,100 @@ export class PortalService {
     return { sent: await this.#sendVerification(user) };
   }
 
-  // ───────────── OIDC sign-in ─────────────
+  // ───────────── Sign-in through a provider (OIDC, Google, GitHub) ─────────────
 
   #redirectUri() {
     return `${this.env.PUBLIC_PORTAL_URL.replace(/\/+$/, '')}/oauth/callback`;
   }
 
-  /** `binding` goes into an HttpOnly cookie; the callback needs it (login CSRF protection). */
-  async oidcStart() {
-    const oidc = this.#oidc;
-    if (!oidc) throw new DiRouterError('not_found');
-    const discovery = await this.sso.discover(oidc.issuer);
+  /** Google is plain OIDC with a fixed issuer; like the generic provider it is found by discovery. */
+  #oidcFor(provider: OAuthProvider) {
+    return provider === 'google' ? this.#google : provider === 'oidc' ? this.#oidc : undefined;
+  }
+
+  /**
+   * Starts a sign-in: a single-use `state` kept in Valkey with the PKCE verifier and the nonce.
+   * `binding` goes into an HttpOnly cookie; the callback needs it (login CSRF protection).
+   */
+  async oauthStart(provider: OAuthProvider) {
+    const oidc = this.#oidcFor(provider);
+    const github = provider === 'github' ? this.#github : undefined;
     const state = randomBytes(24).toString('base64url');
     const nonce = randomBytes(24).toString('base64url');
     const verifier = randomBytes(32).toString('base64url');
     const binding = randomBytes(32).toString('base64url');
+    const challenge = pkceChallenge(verifier);
+    let authorizationUrl: string;
+    if (github) {
+      authorizationUrl = githubAuthorizationUrl(github, {
+        redirectUri: this.#redirectUri(),
+        state,
+        challenge,
+      });
+    } else if (oidc) {
+      const url = new URL(
+        buildAuthorizationUrl(await this.sso.discover(oidc.issuer), {
+          clientId: oidc.clientId,
+          redirectUri: this.#redirectUri(),
+          state,
+          nonce,
+          challenge,
+        }),
+      );
+      // Google refuses scopes it does not know (`groups`).
+      if (provider === 'google') url.searchParams.set('scope', 'openid email profile');
+      authorizationUrl = url.toString();
+    } else throw new DiRouterError('not_found');
     await this.valkey.client.set(
       `${OIDC_STATE_PREFIX}${state}`,
-      JSON.stringify({ verifier, nonce, bindingHash: sha256(binding) }),
+      JSON.stringify({ provider, verifier, nonce, bindingHash: sha256(binding) }),
       'EX',
       STATE_TTL_SECONDS,
       'NX',
     );
-    return {
-      binding,
-      authorizationUrl: buildAuthorizationUrl(discovery, {
-        clientId: oidc.clientId,
-        redirectUri: this.#redirectUri(),
-        state,
-        nonce,
-        challenge: pkceChallenge(verifier),
-      }),
-    };
+    return { binding, authorizationUrl };
   }
 
-  /** Signs in (or signs up) the user the provider vouches for, with a verified email only. */
-  async oidcCallback(
+  /**
+   * Finishes a sign-in: the state is claimed once, must have been started in this browser, and the
+   * code is exchanged with the PKCE verifier. Signs in (or signs up) the user the provider vouches
+   * for, with a verified email only.
+   */
+  async oauthCallback(
     code: string,
     state: string,
     binding: string | undefined,
     client: ClientInfo,
   ): Promise<Session> {
-    const oidc = this.#oidc;
-    if (!oidc) throw new DiRouterError('not_found');
     const key = `${OIDC_STATE_PREFIX}${state}`;
     const raw = await this.valkey.client.get(key);
     const claimed = await this.valkey.client.del(key);
     if (!raw || claimed !== 1)
       throw new DiRouterError('invalid_request', { message: 'invalid sign-in state' });
-    const record = JSON.parse(raw) as { verifier: string; nonce: string; bindingHash: string };
+    const record = JSON.parse(raw) as {
+      provider?: OAuthProvider;
+      verifier: string;
+      nonce: string;
+      bindingHash: string;
+    };
     const presented = Buffer.from(sha256(binding ?? ''));
     const expected = Buffer.from(record.bindingHash);
     if (!binding || presented.length !== expected.length || !timingSafeEqual(presented, expected))
       throw new DiRouterError('invalid_request', {
         message: 'Sign-in was not started in this browser',
       });
+    const provider = record.provider ?? 'oidc';
+    const github = provider === 'github' ? this.#github : undefined;
+    if (github) {
+      const profile = await githubProfile(github, {
+        code,
+        redirectUri: this.#redirectUri(),
+        verifier: record.verifier,
+      });
+      return this.#signInSocial('github', profile, client);
+    }
+    const oidc = this.#oidcFor(provider);
+    if (!oidc) throw new DiRouterError('not_found');
     const payload = await exchangeCode(await this.sso.discover(oidc.issuer), {
       code,
       redirectUri: this.#redirectUri(),
@@ -451,38 +613,128 @@ export class PortalService {
         message: 'The provider did not return a verified email address',
       });
     const email = payload.email.toLowerCase();
-    const existing = await this.db.user.findUnique({ where: { email } });
-    if (existing) {
-      if (!existing.isActive || existing.deletedAt)
-        throw new DiRouterError('unauthenticated', { message: 'This account is disabled' });
-      // A verified email from the portal's own provider identifies the person; but an operator
-      // account must never be reachable through the public portal.
-      const operator = await this.db.membership.findFirst({
-        where: { userId: existing.id, organization: { isPlatform: true } },
-        select: { id: true },
-      });
-      if (operator)
-        throw new DiRouterError('forbidden', {
-          message: 'Operator accounts sign in through the dashboard',
-        });
-      await this.db.user.update({ where: { id: existing.id }, data: { lastLoginAt: new Date() } });
-      // The provider vouches for the address: a password sign-up that never opened its link is
-      // verified now, without another email (card 23.4).
-      if (!existing.emailVerifiedAt) await this.#markVerified(existing.id);
-      return this.auth.issueSession(existing, client);
-    }
-    await this.#requireSignup();
-    await this.#limit(client);
     const name =
       typeof payload.name === 'string' && payload.name.trim()
         ? payload.name.trim().slice(0, 100)
         : (email.split('@')[0] ?? email);
+    return this.#signInSocial(provider, { subject: payload.sub ?? email, email, name }, client);
+  }
+
+  /** The generic OIDC provider under its original routes (card 19.5). */
+  oidcStart() {
+    return this.oauthStart('oidc');
+  }
+
+  oidcCallback(code: string, state: string, binding: string | undefined, client: ClientInfo) {
+    return this.oauthCallback(code, state, binding, client);
+  }
+
+  // ───────────── Telegram ─────────────
+
+  /**
+   * Signs in with the data of Telegram's Login Widget. The signature proves it comes from this
+   * bot; each signed set is accepted once, so a captured one cannot be replayed while still fresh.
+   */
+  async telegramLogin(data: TelegramLogin, client: ClientInfo): Promise<Session> {
+    const telegram = this.#telegram;
+    if (!telegram) throw new DiRouterError('not_found');
+    const profile = verifyTelegramLogin(data, telegram.token);
+    const first = await this.valkey.client.set(
+      `portal:telegram:${sha256(data.hash)}`,
+      '1',
+      'EX',
+      TELEGRAM_MAX_AGE_SECONDS + 60,
+      'NX',
+    );
+    if (first !== 'OK')
+      throw new DiRouterError('unauthenticated', {
+        message: 'This Telegram sign-in was already used; try again',
+      });
+    return this.#signInSocial('telegram', profile, client);
+  }
+
+  // ───────────── Accounts behind a sign-in ─────────────
+
+  /**
+   * An account that may sign in through the public portal without its password: active, and not
+   * an operator, who must never be reachable from here. With `strict` (a mobile number or
+   * Telegram, which prove possession of a device, not who the person is) an account that requires
+   * a second factor or single sign-on is refused as well, so neither can be walked around.
+   */
+  async assertPortalAccount(
+    user: { id: string; isActive: boolean; deletedAt: Date | null; isServiceAccount: boolean },
+    strict: boolean,
+  ) {
+    if (!user.isActive || user.deletedAt || user.isServiceAccount)
+      throw new DiRouterError('unauthenticated', { message: 'This account is disabled' });
+    const operator = await this.db.membership.findFirst({
+      where: { userId: user.id, organization: { isPlatform: true } },
+      select: { id: true },
+    });
+    if (operator)
+      throw new DiRouterError('forbidden', {
+        message: 'Operator accounts sign in through the dashboard',
+      });
+    if (!strict) return;
+    const ssoOnly = await this.db.membership.findFirst({
+      where: {
+        userId: user.id,
+        organization: {
+          deletedAt: null,
+          passwordLoginDisabled: true,
+          ssoConnections: { some: { enabled: true } },
+        },
+      },
+      select: { id: true },
+    });
+    if (ssoOnly || (await this.mfa.required(user.id)))
+      throw new DiRouterError('forbidden', {
+        message: 'This account signs in with its password and second factor, or single sign-on',
+      });
+  }
+
+  /**
+   * Signs in the account of a social identity, or signs it up. An identity that was used before
+   * finds its account directly; otherwise a verified address finds the account with that address
+   * and the identity is attached to it. Telegram has no address, so it only ever matches itself.
+   */
+  async #signInSocial(
+    provider: OAuthProvider | 'telegram',
+    profile: SocialProfile,
+    client: ClientInfo,
+  ): Promise<Session> {
+    const identity = { provider, subject: profile.subject };
+    const linked = await this.db.userIdentity.findUnique({
+      where: { provider_subject: identity },
+      include: { user: true },
+    });
+    const existing =
+      linked?.user ??
+      (profile.email ? await this.db.user.findUnique({ where: { email: profile.email } }) : null);
+    if (existing) {
+      // A verified email from a provider identifies the person; Telegram proves a device only.
+      await this.assertPortalAccount(existing, provider === 'telegram');
+      await this.db.user.update({ where: { id: existing.id }, data: { lastLoginAt: new Date() } });
+      if (!linked)
+        await this.db.userIdentity.createMany({
+          data: [{ id: prefixedId('uid'), userId: existing.id, ...identity }],
+          skipDuplicates: true,
+        });
+      // The provider vouches for the address: a password sign-up that never opened its link is
+      // verified now, without another email (card 23.4).
+      if (profile.email && profile.email === existing.email && !existing.emailVerifiedAt)
+        await this.markVerified(existing.id);
+      return this.auth.issueSession(existing, client);
+    }
+    await this.requireSignup();
+    await this.limit(client);
     // No password: a random hash keeps the column non-null and unusable.
-    const { user } = await this.#provision({
-      email,
-      name,
+    const { user } = await this.provision({
+      email: profile.email ?? placeholderEmail('telegram', `tg${profile.subject}`),
+      name: profile.name,
       passwordHash: await hashPassword(randomBytes(32).toString('hex')),
-      verified: true,
+      verified: profile.email !== undefined,
+      identity,
     });
     return this.auth.issueSession(user, client);
   }

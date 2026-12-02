@@ -327,7 +327,10 @@ export class AuthService {
   async me(userId: string, onlyOrganizationId?: string) {
     const user = await this.prisma.client.user.findUnique({
       where: { id: userId },
-      include: { memberships: { include: { organization: true, customRole: true } } },
+      include: {
+        memberships: { include: { organization: true, customRole: true } },
+        identities: { select: { id: true }, take: 1 },
+      },
     });
     if (!user || user.deletedAt) throw new AuthenticationError('unauthenticated');
     return {
@@ -336,6 +339,14 @@ export class AuthService {
       name: user.name,
       // False only for a portal password sign-up that has not opened its link (card 23.4).
       emailVerified: user.emailVerifiedAt !== null,
+      // Accounts created with a mobile number or Telegram have a placeholder address (card 36.4).
+      hasEmail: !user.email.endsWith('.users.invalid'),
+      phone: user.phone ? `${user.phone.slice(0, 6)}***${user.phone.slice(-4)}` : null,
+      phoneVerified: user.phoneVerifiedAt !== null,
+      verified:
+        user.emailVerifiedAt !== null ||
+        user.phoneVerifiedAt !== null ||
+        user.identities.length > 0,
       organizations: user.memberships
         .filter((m) => onlyOrganizationId === undefined || m.organizationId === onlyOrganizationId)
         .map((m) => ({

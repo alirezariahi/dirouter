@@ -4,11 +4,13 @@ import { AuthModule } from '../auth/auth.module.js';
 import { BillingModule } from '../billing/billing.module.js';
 import { SecurityModule } from '../security/security.module.js';
 import { PortalController } from './portal.controller.js';
+import { PortalPhoneService } from './portal-phone.service.js';
+import { PortalSigninController } from './portal-signin.controller.js';
 import { PortalService } from './portal.service.js';
 
 @Module({
   imports: [AuthModule, BillingModule, SecurityModule],
-  controllers: [PortalController],
-  providers: [PortalService],
+  controllers: [PortalController, PortalSigninController],
+  providers: [PortalService, PortalPhoneService],
 })
 export class PortalModule {}
