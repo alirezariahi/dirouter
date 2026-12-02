@@ -26,7 +26,9 @@ import {
   type PaymentProviderName,
   PaymentProviderError,
   type PaymentState,
+  type StoredMethod,
   StripeProvider,
+  supportsStoredMethods,
   ZarinpalProvider,
 } from './providers.js';
 
@@ -55,6 +57,9 @@ export function paymentView(p: PaymentRow) {
     packageId: p.packageId,
     /** Extra credit a coupon adds to what was paid (card 35.5). */
     discountUsd: p.discountUsd.toFixed(8),
+    origin: p.origin,
+    /** The provider's payment page while the payment can still be made. */
+    checkoutUrl: p.status === 'PENDING' ? p.checkoutUrl : null,
     createdAt: p.createdAt.toISOString(),
     completedAt: p.completedAt?.toISOString() ?? null,
   };
@@ -200,6 +205,11 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
     return target.toString();
   }
 
+  /** Whether the provider can charge a kept payment method (card 35.1). */
+  supportsStored(name: string): boolean {
+    return supportsStoredMethods(this.#providers.get(name as PaymentProviderName));
+  }
+
   async create(
     ctx: OrgContext,
     input: {
@@ -211,8 +221,39 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
       /** Discount coupon (card 35.5): `amountUsd` is credited, less is charged. */
       couponCode?: string | undefined;
       returnUrl?: string | undefined;
+      saveMethod?: boolean | undefined;
     },
   ) {
+    const user = await this.db.user.findUnique({
+      where: { id: ctx.userId },
+      select: { email: true },
+    });
+    return this.start({
+      organizationId: ctx.organizationId,
+      userId: ctx.userId,
+      email: user?.email,
+      origin: 'customer',
+      ...input,
+    });
+  }
+
+  /**
+   * Starts a hosted checkout for an organization: the customer's own top-up, or a payment link
+   * prepared by auto-recharge (card 35.1).
+   */
+  async start(input: {
+    organizationId: string;
+    userId?: string | undefined;
+    email?: string | undefined;
+    origin: 'customer' | 'auto_recharge_link';
+    provider: PaymentProviderName;
+    amountUsd?: string | undefined;
+    packageId?: string | undefined;
+    couponCode?: string | undefined;
+    returnUrl?: string | undefined;
+    saveMethod?: boolean | undefined;
+  }) {
+    const ctx = { organizationId: input.organizationId, userId: input.userId };
     const settings = await this.publicSettings();
     const provider = this.#providers.get(input.provider);
     if (!provider || !settings.available.includes(input.provider))
@@ -244,10 +285,7 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
         ? await this.credits.couponQuote(org.id, input.couponCode, fromUnits(amount))
         : undefined;
     const charged = coupon ? toUnits(coupon.payUsd) : amount;
-    const user = await this.db.user.findUnique({
-      where: { id: ctx.userId },
-      select: { email: true },
-    });
+    const saveMethod = input.saveMethod === true && supportsStoredMethods(provider);
 
     const rate =
       provider.currency === 'USD' ? '1' : (settings.exchangeRates[provider.currency] ?? '');
@@ -266,7 +304,9 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
         exchangeRate: rate,
         returnUrl,
         ...(pkg ? { packageId: pkg.id } : {}),
-        createdById: ctx.userId,
+        origin: input.origin,
+        saveMethod,
+        ...(ctx.userId ? { createdById: ctx.userId } : {}),
       },
     });
     const base = `${this.env.PUBLIC_API_URL}/api/v1/payments/${provider.name}`;
@@ -280,11 +320,12 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
         callbackUrl:
           provider.name === 'stripe' ? `${base}/return?payment=${id}` : `${base}/callback`,
         cancelUrl: `${base}/return?payment=${id}`,
-        email: user?.email,
+        email: input.email,
+        saveMethod,
       });
       await this.db.payment.update({
         where: { id },
-        data: { providerRef: checkout.providerRef },
+        data: { providerRef: checkout.providerRef, checkoutUrl: checkout.redirectUrl },
       });
       return { paymentId: id, redirectUrl: checkout.redirectUrl };
     } catch (error) {
@@ -297,6 +338,102 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
       throw new DiRouterError('service_unavailable', {
         message: 'The payment provider could not start the checkout; try again later',
       });
+    }
+  }
+
+  /**
+   * Charges an organization's kept payment method (auto-recharge, card 35.1). The payment row is
+   * created first and settled like any other, so the credit is posted once and a failed charge
+   * only marks its own row. Never throws for a refused or unreachable provider.
+   */
+  async chargeStored(input: {
+    organizationId: string;
+    provider: string;
+    amountUsd: string;
+    method: StoredMethod;
+  }): Promise<{ paymentId: string; status: string; reason?: string | undefined }> {
+    const provider = this.#providers.get(input.provider as PaymentProviderName);
+    if (!supportsStoredMethods(provider))
+      throw new DiRouterError('validation_failed', {
+        message: `payment provider '${input.provider}' cannot charge a stored method`,
+      });
+    const settings = await this.settings();
+    await this.wallets.ensure(input.organizationId);
+    const amount = toUnits(input.amountUsd);
+    const rate =
+      provider.currency === 'USD' ? '1' : (settings.exchangeRates[provider.currency] ?? '');
+    const amountMinor = minorUnits(fromUnits(amount), rate, provider.minorPerMajor);
+    const id = prefixedId('pay');
+    await this.db.payment.create({
+      data: {
+        id,
+        organizationId: input.organizationId,
+        provider: provider.name,
+        amountUsd: fromUnits(amount),
+        currency: provider.currency,
+        amountMinor,
+        exchangeRate: rate,
+        origin: 'auto_recharge',
+      },
+    });
+    let state: PaymentState;
+    try {
+      const charged = await provider.chargeStored({
+        paymentId: id,
+        amountMinor,
+        description: `DiRouter auto-recharge USD ${fromUnits(amount)}`,
+        method: input.method,
+      });
+      if (charged.providerRef)
+        await this.db.payment.update({
+          where: { id },
+          data: { providerRef: charged.providerRef },
+        });
+      state = charged.state;
+    } catch (error) {
+      if (!(error instanceof PaymentProviderError)) throw error;
+      this.logger.warn({ paymentId: id, err: error }, 'stored payment method charge failed');
+      state = { state: 'failed', reason: error.message };
+    }
+    const status = await this.settle(id, state);
+    return {
+      paymentId: id,
+      status,
+      reason: state.state === 'failed' || state.state === 'expired' ? state.reason : undefined,
+    };
+  }
+
+  /** Keeps the payment method of a paid checkout that asked for it; best effort. */
+  async #rememberMethod(paymentId: string): Promise<void> {
+    const payment = await this.db.payment.findUnique({ where: { id: paymentId } });
+    if (!payment?.saveMethod || !payment.providerRef) return;
+    const provider = this.#providers.get(payment.provider as PaymentProviderName);
+    if (!supportsStoredMethods(provider)) return;
+    try {
+      const method = await provider.storedMethod(payment.providerRef);
+      if (!method) return;
+      const data = {
+        customerRef: method.customerRef,
+        methodRef: method.methodRef,
+        label: method.label ?? null,
+      };
+      await this.db.storedPaymentMethod.upsert({
+        where: {
+          organizationId_provider: {
+            organizationId: payment.organizationId,
+            provider: payment.provider,
+          },
+        },
+        create: {
+          id: prefixedId('spm'),
+          organizationId: payment.organizationId,
+          provider: payment.provider,
+          ...data,
+        },
+        update: data,
+      });
+    } catch (error) {
+      this.logger.warn({ paymentId, err: error }, 'payment method could not be kept');
     }
   }
 
@@ -457,7 +594,10 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
       throw ledgerProblem(error);
     }
     await this.wallets.mirror(mirrored);
-    if (mirrored.length > 0) this.logger.info({ paymentId }, 'payment credited');
+    if (mirrored.length > 0) {
+      this.logger.info({ paymentId }, 'payment credited');
+      await this.#rememberMethod(paymentId);
+    }
     // A real top-up may earn the organization's referrer its reward (card 35.5).
     if (organizationId) await this.credits.referralChanged(organizationId);
     return 'succeeded';

@@ -10,7 +10,9 @@
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
-export type PaymentProviderName = 'zarinpal' | 'stripe';
+/** Every payment provider there is an adapter for. */
+export const PAYMENT_PROVIDERS = ['zarinpal', 'stripe'] as const;
+export type PaymentProviderName = (typeof PAYMENT_PROVIDERS)[number];
 
 export interface CheckoutRequest {
   paymentId: string;
@@ -21,6 +23,8 @@ export interface CheckoutRequest {
   callbackUrl: string;
   cancelUrl: string;
   email?: string | undefined;
+  /** Ask the provider to keep the payment method for later charges (card 35.1). */
+  saveMethod?: boolean | undefined;
 }
 
 export interface Checkout {
@@ -62,6 +66,31 @@ export interface PaymentProvider {
    * the operator pays the customer back and records the payout reference.
    */
   refund?(request: RefundRequest): Promise<RefundState>;
+}
+
+/** The provider's own references to a kept payment method; never card data. */
+export interface StoredMethod {
+  customerRef: string;
+  methodRef: string;
+  label?: string | undefined;
+}
+
+/** Providers that can charge a kept payment method without the payer present (card 35.1). */
+export interface StoredMethodProvider {
+  /** The method kept by a paid checkout that asked for it, if the provider kept one. */
+  storedMethod(providerRef: string): Promise<StoredMethod | undefined>;
+  chargeStored(request: {
+    paymentId: string;
+    amountMinor: bigint;
+    description: string;
+    method: StoredMethod;
+  }): Promise<{ providerRef: string | undefined; state: PaymentState }>;
+}
+
+export function supportsStoredMethods(
+  provider: PaymentProvider | undefined,
+): provider is PaymentProvider & StoredMethodProvider {
+  return provider !== undefined && 'chargeStored' in provider && 'storedMethod' in provider;
 }
 
 export class PaymentProviderError extends Error {
@@ -176,6 +205,21 @@ interface StripeSession {
   payment_intent?: string | null;
   amount_total?: number;
   client_reference_id?: string | null;
+  customer?: string | null;
+  error?: { message?: string };
+}
+
+export interface StripeIntent {
+  id?: string;
+  status?: string;
+  amount?: number;
+  payment_method?: string | null;
+  last_payment_error?: { message?: string } | null;
+  error?: { message?: string; code?: string; payment_intent?: { id?: string } };
+}
+
+interface StripeMethod {
+  card?: { brand?: string; last4?: string };
   error?: { message?: string };
 }
 
@@ -185,7 +229,12 @@ export interface StripeEvent {
   data: { object: StripeSession };
 }
 
-export class StripeProvider implements PaymentProvider {
+interface StripeReply<T> {
+  status: number;
+  body: T;
+}
+
+export class StripeProvider implements PaymentProvider, StoredMethodProvider {
   readonly name = 'stripe' as const;
   readonly currency = 'USD';
   readonly minorPerMajor = 100;
@@ -215,7 +264,7 @@ export class StripeProvider implements PaymentProvider {
         ...headers,
       },
       ...(form ? { body: form.toString() } : {}),
-    }) as Promise<{ status: number; body: StripeSession }>;
+    });
   }
 
   async createCheckout(request: CheckoutRequest): Promise<Checkout> {
@@ -230,19 +279,43 @@ export class StripeProvider implements PaymentProvider {
       'line_items[0][price_data][unit_amount]': request.amountMinor.toString(),
       'line_items[0][price_data][product_data][name]': request.description,
       ...(request.email ? { customer_email: request.email } : {}),
+      // Keeping the card needs a Stripe customer and the payer's consent for off-session use.
+      ...(request.saveMethod
+        ? {
+            customer_creation: 'always',
+            'payment_intent_data[setup_future_usage]': 'off_session',
+          }
+        : {}),
     });
     // Stripe's own idempotency: a retried create returns the same session.
-    const { status, body } = await this.#request('POST', 'checkout/sessions', form);
+    const { status, body } = (await this.#request(
+      'POST',
+      'checkout/sessions',
+      form,
+    )) as StripeReply<StripeSession>;
     if (status >= 400 || !body.id || !body.url)
       throw new PaymentProviderError(this.name, body.error?.message ?? `HTTP ${String(status)}`);
     return { providerRef: body.id, redirectUrl: body.url };
   }
 
   async confirm(payment: { providerRef: string; amountMinor: bigint }): Promise<PaymentState> {
-    const { status, body } = await this.#request(
+    // A charge to a stored method is a PaymentIntent, not a Checkout Session.
+    if (payment.providerRef.startsWith('pi_')) {
+      const intent = (await this.#request(
+        'GET',
+        `payment_intents/${encodeURIComponent(payment.providerRef)}`,
+      )) as StripeReply<StripeIntent>;
+      if (intent.status >= 400)
+        throw new PaymentProviderError(
+          this.name,
+          intent.body.error?.message ?? `HTTP ${String(intent.status)}`,
+        );
+      return intentState(intent.body, payment.amountMinor);
+    }
+    const { status, body } = (await this.#request(
       'GET',
       `checkout/sessions/${encodeURIComponent(payment.providerRef)}`,
-    );
+    )) as StripeReply<StripeSession>;
     if (status >= 400)
       throw new PaymentProviderError(this.name, body.error?.message ?? `HTTP ${String(status)}`);
     return stripeState(body, payment.amountMinor);
@@ -270,6 +343,71 @@ export class StripeProvider implements PaymentProvider {
         reason: body.error?.message ?? `refund ${body.status ?? 'refused'}`,
       };
     return { state: 'refunded', providerRefundId: body.id };
+  }
+
+  async storedMethod(providerRef: string): Promise<StoredMethod | undefined> {
+    const session = (await this.#request(
+      'GET',
+      `checkout/sessions/${encodeURIComponent(providerRef)}`,
+    )) as StripeReply<StripeSession>;
+    const { customer, payment_intent: intentId } = session.body;
+    if (session.status >= 400 || !customer || !intentId) return undefined;
+    const intent = (await this.#request(
+      'GET',
+      `payment_intents/${encodeURIComponent(intentId)}`,
+    )) as StripeReply<StripeIntent>;
+    const methodRef = intent.body.payment_method;
+    if (intent.status >= 400 || !methodRef) return undefined;
+    const method = (await this.#request(
+      'GET',
+      `payment_methods/${encodeURIComponent(methodRef)}`,
+    )) as StripeReply<StripeMethod>;
+    const card = method.status < 400 ? method.body.card : undefined;
+    return {
+      customerRef: customer,
+      methodRef,
+      label: card?.last4 ? `${card.brand ?? 'card'} •••• ${card.last4}` : undefined,
+    };
+  }
+
+  async chargeStored(request: {
+    paymentId: string;
+    amountMinor: bigint;
+    description: string;
+    method: StoredMethod;
+  }): Promise<{ providerRef: string | undefined; state: PaymentState }> {
+    const form = new URLSearchParams({
+      amount: request.amountMinor.toString(),
+      currency: 'usd',
+      customer: request.method.customerRef,
+      payment_method: request.method.methodRef,
+      off_session: 'true',
+      confirm: 'true',
+      description: request.description,
+      'metadata[paymentId]': request.paymentId,
+    });
+    // The payment id is the idempotency key: a retried request never charges the card twice.
+    const { status, body } = (await this.#request('POST', 'payment_intents', form, {
+      'idempotency-key': request.paymentId,
+    })) as StripeReply<StripeIntent>;
+    if (status >= 400)
+      // A declined card is a 402 whose error carries the intent that failed.
+      return {
+        providerRef: body.error?.payment_intent?.id,
+        state: {
+          state: 'failed',
+          reason: body.error?.message ?? `HTTP ${String(status)}`,
+        },
+      };
+    const state = intentState(body, request.amountMinor);
+    return {
+      providerRef: body.id,
+      // Nobody is there to complete an extra step (3-D Secure), so "pending" is a failure here.
+      state:
+        state.state === 'pending'
+          ? { state: 'failed', reason: `the card needs the payer (${body.status ?? 'unknown'})` }
+          : state,
+    };
   }
 
   /** Verifies `Stripe-Signature` (HMAC-SHA256 of `t.payload`) and parses the event. */
@@ -305,6 +443,21 @@ export function stripeState(session: StripeSession, amountMinor: bigint): Paymen
       return { state: 'failed', reason: `amount mismatch (${String(session.amount_total)})` };
     return { state: 'paid', providerTxId: session.payment_intent ?? session.id ?? '' };
   }
+  return { state: 'pending' };
+}
+
+/** PaymentIntent to payment state (charges to a stored method). */
+export function intentState(intent: StripeIntent, amountMinor: bigint): PaymentState {
+  if (intent.status === 'succeeded') {
+    if (intent.amount !== undefined && BigInt(intent.amount) !== amountMinor)
+      return { state: 'failed', reason: `amount mismatch (${String(intent.amount)})` };
+    return { state: 'paid', providerTxId: intent.id ?? '' };
+  }
+  if (intent.status === 'canceled' || intent.status === 'requires_payment_method')
+    return {
+      state: 'failed',
+      reason: intent.last_payment_error?.message ?? `payment intent ${intent.status}`,
+    };
   return { state: 'pending' };
 }
 

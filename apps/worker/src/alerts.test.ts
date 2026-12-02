@@ -65,6 +65,7 @@ function fakeDb(options: {
     failures?: number;
     is_platform?: boolean;
     amount?: number;
+    balance?: number;
     provider?: string;
     currency?: string;
   }>;
@@ -187,6 +188,47 @@ describe('alert evaluation (16.2)', () => {
       (await evaluateAlerts({ db: none.db, logger, clock: { now: () => 1 } })).skipped,
     ).toEqual([{ ruleId: 'rb', type: 'upstream_balance_low', reason: 'no_balance' }]);
     expect(thresholdOf({ type: 'upstream_balance_low', threshold: null })).toBeUndefined();
+  });
+
+  it('fires wallet_balance_low at or below the customer threshold and skips an organization without a wallet (35.1)', async () => {
+    const low = fakeDb({
+      rules: [
+        rule({ id: 'rw', name: 'Low wallet balance', type: 'wallet_balance_low', threshold: 5 }),
+      ],
+      measure: [{ balance: 5 }],
+      channels: [channel()],
+    });
+    const calls: string[] = [];
+    const result = await evaluateAlerts({
+      db: low.db,
+      logger,
+      clock: { now: () => 1_000_000 },
+      fetchImpl: (async (_url: string, init: RequestInit) => {
+        calls.push(bodyText(init));
+        return new Response('ok');
+      }) as unknown as typeof fetch,
+    });
+    expect(result.fired).toHaveLength(1);
+    expect(low.created[0]?.title).toBe('Low wallet balance: $5.00 (threshold $5.00)');
+    expect(low.created[0]?.details).toMatchObject({ type: 'wallet_balance_low', balanceUsd: 5 });
+    expect(calls).toHaveLength(1);
+
+    const fine = fakeDb({
+      rules: [rule({ id: 'rw', type: 'wallet_balance_low', threshold: 5 })],
+      measure: [{ balance: 5.01 }],
+    });
+    expect((await evaluateAlerts({ db: fine.db, logger, clock: { now: () => 1 } })).fired).toEqual(
+      [],
+    );
+    const none = fakeDb({
+      rules: [rule({ id: 'rw', type: 'wallet_balance_low', threshold: 5 })],
+      measure: [],
+    });
+    none.db.$queryRawUnsafe = (async () => []) as typeof none.db.$queryRawUnsafe;
+    expect(
+      (await evaluateAlerts({ db: none.db, logger, clock: { now: () => 1 } })).skipped,
+    ).toEqual([{ ruleId: 'rw', type: 'wallet_balance_low', reason: 'no_wallet' }]);
+    expect(thresholdOf({ type: 'wallet_balance_low', threshold: null })).toBeUndefined();
   });
 
   it('does not notify again inside the silence window', async () => {

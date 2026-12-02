@@ -46,6 +46,8 @@ export const PaymentBody = z
     couponCode: z.string().trim().min(2).max(40).optional(),
     /** Where to send the payer afterwards; its origin must be the dashboard or the portal. */
     returnUrl: z.url().max(2_000).optional(),
+    /** Keep the payment method for auto-recharge, where the provider can (card 35.1). */
+    saveMethod: z.boolean().optional(),
   })
   .refine((v) => !(v.couponCode && v.packageId), {
     message: 'a coupon cannot be combined with a package',

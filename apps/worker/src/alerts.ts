@@ -35,10 +35,11 @@ export type AlertRuleType =
   | 'invalid_credential'
   | 'breaker_open'
   | 'queue_length'
-  | 'upstream_balance_low';
+  | 'upstream_balance_low'
+  | 'wallet_balance_low';
 
 /** Rules that fire when the value falls to or below the threshold instead of reaching it. */
-const LOW_IS_BAD = new Set(['upstream_balance_low']);
+const LOW_IS_BAD = new Set(['upstream_balance_low', 'wallet_balance_low']);
 
 export interface AlertRuleRow {
   id: string;
@@ -323,6 +324,18 @@ async function measure(
       },
     };
   }
+  if (type === 'wallet_balance_low') {
+    // The organization's prepaid wallet (card 35.1); an organization without one has nothing to
+    // run low on.
+    const rows = await db.$queryRawUnsafe<{ balance: number }[]>(
+      `SELECT balance_usd::float8 AS balance FROM wallets
+        WHERE organization_id = $1 AND kind = 'customer'`,
+      rule.organizationId,
+    );
+    const wallet = rows[0];
+    if (!wallet) return { skip: 'no_wallet' };
+    return { value: wallet.balance, extra: { balanceUsd: wallet.balance } };
+  }
   return { skip: 'unknown_rule_type' };
 }
 
@@ -333,6 +346,7 @@ function formatValue(type: string, value: number): string {
   if (type === 'queue_length') return `${String(value)} jobs`;
   if (type === 'breaker_open') return `${String(value)} open`;
   if (type === 'upstream_balance_low') return `balance ${String(value)}`;
+  if (type === 'wallet_balance_low') return `$${value.toFixed(2)}`;
   return String(value);
 }
 

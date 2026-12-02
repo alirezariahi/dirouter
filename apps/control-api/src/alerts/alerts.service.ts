@@ -30,7 +30,8 @@ export type RuleInput = {
     | 'invalid_credential'
     | 'breaker_open'
     | 'queue_length'
-    | 'upstream_balance_low';
+    | 'upstream_balance_low'
+    | 'wallet_balance_low';
   threshold?: number;
   windowMinutes?: number;
   silenceMinutes?: number;
@@ -62,6 +63,8 @@ export const THRESHOLD_REQUIRED = new Set<string>([
   'queue_length',
   // Fires when a provider account's balance falls to the threshold (card 32.9).
   'upstream_balance_low',
+  // Fires when the organization's prepaid wallet falls to the threshold (card 35.1).
+  'wallet_balance_low',
 ]);
 
 const SECRET_KEYS = ['secret', 'botToken', 'webhookUrl', 'token', 'password', 'apiKey'];

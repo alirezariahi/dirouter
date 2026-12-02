@@ -43,6 +43,7 @@ const RuleType = z.enum([
   'breaker_open',
   'queue_length',
   'upstream_balance_low',
+  'wallet_balance_low',
 ]);
 export const RuleBody = z.object({
   name: z.string().trim().min(1).max(100),

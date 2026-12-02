@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 
 import { OrgGuard } from '../rbac/org.guard.js';
+import { AutoRechargeController } from './payments/auto-recharge.controller.js';
+import { AutoRechargeService } from './payments/auto-recharge.service.js';
 import {
   BillingPaymentsAdminController,
   PaymentCallbacksController,
@@ -33,6 +35,7 @@ import { WalletsService } from './wallets.service.js';
   controllers: [
     WalletController,
     WalletPaymentsController,
+    AutoRechargeController,
     PaymentCallbacksController,
     BillingAdminController,
     BillingPaymentsAdminController,
@@ -54,6 +57,7 @@ import { WalletsService } from './wallets.service.js';
   providers: [
     WalletsService,
     PaymentsService,
+    AutoRechargeService,
     GiftCodesService,
     PricingService,
     InvoicesService,
