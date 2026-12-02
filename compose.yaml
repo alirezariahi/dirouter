@@ -118,6 +118,8 @@ services:
       SEMANTIC_CACHE_EMBEDDING_MODEL: ${SEMANTIC_CACHE_EMBEDDING_MODEL:-text-embedding-3-small}
       SMTP_URL: ${SMTP_URL:-}
       SMTP_FROM: ${SMTP_FROM:-DiRouter <noreply@${DOMAIN:-localhost}>}
+      # Telegram bot of customer notifications (card 36.2); the worker sends with it.
+      NOTIFY_TELEGRAM_BOT_TOKEN: ${NOTIFY_TELEGRAM_BOT_TOKEN:-}
       # Online top-ups (card 19.2): a provider is offered only when its credentials are set.
       PUBLIC_API_URL: ${PUBLIC_API_URL:-https://admin.${DOMAIN:-localhost}}
       PUBLIC_GATEWAY_URL: ${PUBLIC_GATEWAY_URL:-https://api.${DOMAIN:-localhost}}
@@ -264,6 +266,9 @@ services:
       # Alert email channels (card 24.2) use the same SMTP settings as the control-api.
       SMTP_URL: ${SMTP_URL:-}
       SMTP_FROM: ${SMTP_FROM:-DiRouter <noreply@${DOMAIN:-localhost}>}
+      # Customer notifications (card 36.2): Telegram bot and the portal link in messages.
+      NOTIFY_TELEGRAM_BOT_TOKEN: ${NOTIFY_TELEGRAM_BOT_TOKEN:-}
+      PUBLIC_PORTAL_URL: ${PUBLIC_PORTAL_URL:-https://portal.${DOMAIN:-localhost}}
       REQUEST_BODY_RETENTION_DAYS: ${REQUEST_BODY_RETENTION_DAYS:-7}
       # Catalog and price sync (card 27.5); the defaults are the worker's own. Air-gapped installs
       # set CATALOG_SYNC_ENABLED=false or point CATALOG_SYNC_SOURCES at an internal mirror.
