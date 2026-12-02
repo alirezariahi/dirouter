@@ -3,8 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 
 import { GATEWAY_URL } from '../config';
 import { api } from '../lib/api';
-import { usd } from '../lib/format';
 import { useI18n } from '../lib/i18n';
+import { useMoney } from '../lib/money';
 import { Link } from '../lib/link';
 import { Card, CopyBlock } from '../lib/ui';
 import { useWallet } from '../lib/wallet';
@@ -12,6 +12,7 @@ import type { Market } from './market';
 
 export function HomePage() {
   const { t } = useI18n();
+  const { money } = useMoney();
   const wallet = useWallet();
   const market = useQuery({ queryKey: ['market'], queryFn: () => api<Market>('/portal/market') });
   const model = market.data?.models[0]?.slug ?? 'MODEL';
@@ -25,10 +26,10 @@ export function HomePage() {
       <div className="grid gap-4 sm:grid-cols-2">
         <Card title={t.balance}>
           <p className="text-3xl font-semibold text-stone-900" dir="ltr">
-            {w ? usd(w.balanceUsd) : '—'}
+            {w ? money(w.balanceUsd) : '—'}
           </p>
           <p className="mt-1 text-sm text-stone-500">
-            {t.available}: <bdi dir="ltr">{w ? usd(w.availableUsd) : '—'}</bdi>
+            {t.available}: <bdi dir="ltr">{w ? money(w.availableUsd) : '—'}</bdi>
           </p>
           <Link
             href="/app/billing"

@@ -77,11 +77,21 @@ export type Provider = (typeof PROVIDERS)[number];
 const DECIMAL = /^\d{1,10}(\.\d{1,8})?$/;
 const CURRENCY = /^[A-Z]{3}$/;
 
+/** Which rial rate is in force (card 35.3); the numbers are text while they are being edited. */
+export interface FxDraft {
+  source: 'manual' | 'auto';
+  marginPercent: string;
+  staleAfterMinutes: string;
+}
 export interface BillingSettings {
   exchangeRates: Record<string, string>;
   topup: { minUsd: string; maxUsd: string };
   providers: Provider[];
   portal: { signupEnabled: boolean; welcomeCreditUsd: string };
+  /** Absent on an API older than card 35.3. */
+  fx?: { source: 'manual' | 'auto'; marginPercent: string; staleAfterMinutes: number };
+  /** Invoice tax (card 26.1); not edited on this page, sent back as it came. */
+  tax?: { vatPercent: string };
   available: Provider[];
 }
 export interface SettingsDraft {
@@ -91,6 +101,8 @@ export interface SettingsDraft {
   maxUsd: string;
   signupEnabled: boolean;
   welcomeCreditUsd: string;
+  fx?: FxDraft | undefined;
+  tax?: BillingSettings['tax'];
 }
 
 export const draftOf = (s: BillingSettings): SettingsDraft => ({
@@ -100,9 +112,15 @@ export const draftOf = (s: BillingSettings): SettingsDraft => ({
   maxUsd: s.topup.maxUsd,
   signupEnabled: s.portal.signupEnabled,
   welcomeCreditUsd: s.portal.welcomeCreditUsd,
+  ...(s.fx
+    ? { fx: { ...s.fx, staleAfterMinutes: String(s.fx.staleAfterMinutes) } satisfies FxDraft }
+    : {}),
+  // The settings are one record: what this page does not edit must go back unchanged.
+  ...(s.tax ? { tax: s.tax } : {}),
 });
 
-export type SettingsProblem = 'currency' | 'rate' | 'amount' | 'limits' | 'irr';
+export type SettingsProblem =
+  'currency' | 'rate' | 'amount' | 'limits' | 'irr' | 'margin' | 'stale';
 
 /** The PUT body, or the first thing the API (or Zarinpal) would refuse it for. */
 export function settingsBody(
@@ -125,12 +143,23 @@ export function settingsBody(
   if (Number(minUsd) > Number(maxUsd)) return { problem: 'limits' };
   if (draft.providers.some((p) => RIAL_PROVIDERS.includes(p)) && !rates.IRR)
     return { problem: 'irr' };
+  let fx: BillingSettings['fx'];
+  if (draft.fx) {
+    const marginPercent = draft.fx.marginPercent.trim();
+    const staleAfterMinutes = Number(draft.fx.staleAfterMinutes.trim());
+    if (!/^\d{1,2}(\.\d{1,2})?$/.test(marginPercent)) return { problem: 'margin' };
+    if (!Number.isInteger(staleAfterMinutes) || staleAfterMinutes < 1 || staleAfterMinutes > 10_080)
+      return { problem: 'stale' };
+    fx = { source: draft.fx.source, marginPercent, staleAfterMinutes };
+  }
   return {
     body: {
       exchangeRates: rates,
       topup: { minUsd, maxUsd },
       providers: draft.providers,
       portal: { signupEnabled: draft.signupEnabled, welcomeCreditUsd },
+      ...(fx ? { fx } : {}),
+      ...(draft.tax ? { tax: draft.tax } : {}),
     },
   };
 }

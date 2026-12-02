@@ -8,8 +8,9 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { api } from '../lib/api';
-import { count, date, day, usd } from '../lib/format';
+import { count, date, day } from '../lib/format';
 import { useI18n } from '../lib/i18n';
+import { useMoney } from '../lib/money';
 import { orgId } from '../lib/session';
 import { Button, Card, Mono, Notice } from '../lib/ui';
 
@@ -92,6 +93,7 @@ function Bars({
 
 function Breakdown({ rows }: { rows: { label: string; mono?: boolean; bucket: Bucket }[] }) {
   const { t, lang } = useI18n();
+  const { money } = useMoney();
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
@@ -112,7 +114,7 @@ function Breakdown({ rows }: { rows: { label: string; mono?: boolean; bucket: Bu
               <td className="py-2">{count(r.bucket.inputTokens, lang)}</td>
               <td className="py-2">{count(r.bucket.outputTokens, lang)}</td>
               <td className="py-2">
-                <Mono>{usd(r.bucket.costUsd)}</Mono>
+                <Mono>{money(r.bucket.costUsd)}</Mono>
               </td>
             </tr>
           ))}
@@ -124,6 +126,7 @@ function Breakdown({ rows }: { rows: { label: string; mono?: boolean; bucket: Bu
 
 export function UsagePage() {
   const { t, lang } = useI18n();
+  const { money } = useMoney();
   const org = orgId();
   const [days, setDays] = useState<(typeof RANGES)[number]>(30);
   const { from, to } = range(days);
@@ -157,7 +160,7 @@ export function UsagePage() {
           <div className="grid gap-4 sm:grid-cols-4">
             {(
               [
-                [t.cost, <Mono key="c">{usd(u.totals.costUsd)}</Mono>],
+                [t.cost, <Mono key="c">{money(u.totals.costUsd)}</Mono>],
                 [t.requests, count(u.totals.requests, lang)],
                 [t.inputTokens, count(u.totals.inputTokens, lang)],
                 [t.outputTokens, count(u.totals.outputTokens, lang)],
@@ -185,7 +188,7 @@ export function UsagePage() {
                     label={t.costPerDay}
                     days={u.byDay}
                     value={(d) => magnitude(d.costUsd)}
-                    show={(d) => usd(d.costUsd)}
+                    show={(d) => money(d.costUsd)}
                   />
                 </Card>
                 <Card title={t.tokensPerDay}>
@@ -232,7 +235,7 @@ export function UsagePage() {
                     <div>
                       <dt className="text-stone-500">{t.byokFee}</dt>
                       <dd>
-                        <Mono>{usd(u.byok.feeUsd)}</Mono>
+                        <Mono>{money(u.byok.feeUsd)}</Mono>
                       </dd>
                     </div>
                   </dl>
@@ -271,7 +274,7 @@ export function UsagePage() {
                             {r.outputTokens === null ? '—' : count(r.outputTokens, lang)}
                           </td>
                           <td className="py-2">
-                            <Mono>{usd(r.costUsd)}</Mono>
+                            <Mono>{money(r.costUsd)}</Mono>
                           </td>
                         </tr>
                       ))}

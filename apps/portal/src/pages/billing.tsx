@@ -5,6 +5,7 @@ import { type SyntheticEvent, useState } from 'react';
 import { api } from '../lib/api';
 import { date, usd } from '../lib/format';
 import { useI18n } from '../lib/i18n';
+import { unitsPerUsd, useMoney } from '../lib/money';
 import { query } from '../lib/router';
 import { orgId } from '../lib/session';
 import { Button, Card, Field, Mono, Notice } from '../lib/ui';
@@ -13,6 +14,10 @@ import { CreditsCards } from './credits';
 import { CouponField, ReferralCard } from './growth';
 import { PlanChangeQuote, RefundsCard } from './refunds';
 import { AutoRechargeCard } from './auto-recharge';
+
+/** The USD credit a toman or rial amount buys, for the hint under the field (display only). */
+const usdFor = (amount: string, perUsd: number | undefined) =>
+  perUsd && Number(amount) > 0 ? (Number(amount) / perUsd).toFixed(4) : null;
 
 interface Options {
   providers: string[];
@@ -50,6 +55,7 @@ interface Subscription {
 
 export function BillingPage() {
   const { t, lang } = useI18n();
+  const { money, currency, rate } = useMoney();
   const org = orgId();
   const client = useQueryClient();
   const refresh = () => void client.invalidateQueries();
@@ -85,7 +91,8 @@ export function BillingPage() {
         method: 'POST',
         body: {
           provider,
-          amountUsd: amount,
+          // In tomans or rials the amount is what will be charged; the credit follows the rate.
+          ...(currency === 'USD' ? { amountUsd: amount } : { amount, currency }),
           ...(coupon.trim() ? { couponCode: coupon.trim() } : {}),
           returnUrl: `${window.location.origin}/app/billing`,
           ...(saveCard && provider === 'stripe' ? { saveMethod: true } : {}),
@@ -127,7 +134,7 @@ export function BillingPage() {
       <div className="grid gap-6 lg:grid-cols-2">
         <Card title={t.topUp}>
           <p className="mb-3 text-sm text-stone-600">
-            {t.balance}: <Mono>{usd(wallet.data?.wallet?.balanceUsd)}</Mono>
+            {t.balance}: <Mono>{money(wallet.data?.wallet?.balanceUsd)}</Mono>
           </p>
           {options.data && options.data.providers.length === 0 ? (
             <Notice>{t.noProviders}</Notice>
@@ -138,19 +145,47 @@ export function BillingPage() {
                 e.preventDefault();
               }}
             >
-              <Field
-                label={t.amountUsd}
-                type="number"
-                min={options.data?.topup.minUsd}
-                max={options.data?.topup.maxUsd}
-                step="0.01"
-                value={amount}
-                onChange={(e) => {
-                  setAmount(e.target.value);
-                }}
-                dir="ltr"
+              {currency === 'USD' ? (
+                <Field
+                  label={t.amountUsd}
+                  type="number"
+                  min={options.data?.topup.minUsd}
+                  max={options.data?.topup.maxUsd}
+                  step="0.01"
+                  value={amount}
+                  onChange={(e) => {
+                    setAmount(e.target.value);
+                  }}
+                  dir="ltr"
+                />
+              ) : (
+                <>
+                  <Field
+                    label={`${t.amountIn} (${t.currencies[currency]})`}
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={amount}
+                    onChange={(e) => {
+                      setAmount(e.target.value);
+                    }}
+                    dir="ltr"
+                  />
+                  <p className="text-sm text-stone-600">
+                    {t.creditAtRate}:{' '}
+                    <Mono>{usd(usdFor(amount, unitsPerUsd(currency, rate)))}</Mono> · {t.rateNow}{' '}
+                    <Mono>{money('1')}</Mono>
+                    {rate?.stale ? ` · ${t.rateStale}` : ''}
+                  </p>
+                </>
+              )}
+              <CouponField
+                amount={
+                  currency === 'USD' ? amount : (usdFor(amount, unitsPerUsd(currency, rate)) ?? '0')
+                }
+                value={coupon}
+                onChange={setCoupon}
               />
-              <CouponField amount={amount} value={coupon} onChange={setCoupon} />
               {(options.data?.providers.length ?? 0) > 1 && (
                 <p className="text-sm text-stone-600">{t.chooseGateway}</p>
               )}
@@ -205,7 +240,7 @@ export function BillingPage() {
             </Button>
             {redeem.isSuccess && (
               <Notice tone="success">
-                {t.redeemed}: <Mono>{usd(redeem.data.amountUsd)}</Mono>
+                {t.redeemed}: <Mono>{money(redeem.data.amountUsd)}</Mono>
               </Notice>
             )}
             {redeem.error && <Notice tone="error">{redeem.error.message}</Notice>}
@@ -224,7 +259,7 @@ export function BillingPage() {
             <div className="mb-4 flex items-center justify-between gap-4 rounded-md bg-stone-50 p-3 text-sm">
               <span>
                 {t.subscription}: <strong>{sub.plan.name}</strong> · {t.remaining}{' '}
-                <Mono>{usd(sub.remainingUsd)}</Mono> · {t.renews} {date(sub.periodEnd, lang)}
+                <Mono>{money(sub.remainingUsd)}</Mono> · {t.renews} {date(sub.periodEnd, lang)}
               </span>
               {!sub.cancelAtPeriodEnd && (
                 <Button
@@ -243,8 +278,8 @@ export function BillingPage() {
               <li key={p.id} className="rounded-md border border-stone-200 p-4">
                 <p className="font-medium">{p.name}</p>
                 <p className="text-sm text-stone-600">
-                  <Mono>{usd(p.priceUsd)}</Mono> {t.perMonth} · <Mono>{usd(p.includedUsd)}</Mono>{' '}
-                  {t.included}
+                  <Mono>{money(p.priceUsd)}</Mono> {t.perMonth} ·{' '}
+                  <Mono>{money(p.includedUsd)}</Mono> {t.included}
                 </p>
                 <Button
                   className="mt-3"
@@ -282,10 +317,10 @@ export function BillingPage() {
                   <td
                     className={`py-2 ${e.amountUsd.startsWith('-') ? 'text-stone-900' : 'text-teal-700'}`}
                   >
-                    <Mono>{usd(e.amountUsd, 2)}</Mono>
+                    <Mono>{money(e.amountUsd, 2)}</Mono>
                   </td>
                   <td className="py-2">
-                    <Mono>{usd(e.balanceAfterUsd)}</Mono>
+                    <Mono>{money(e.balanceAfterUsd)}</Mono>
                   </td>
                 </tr>
               ))}
@@ -303,7 +338,7 @@ export function BillingPage() {
                 {p.provider} · {date(p.createdAt, lang)}
               </span>
               <span>
-                <Mono>{usd(p.amountUsd)}</Mono> · {p.status}
+                <Mono>{money(p.amountUsd)}</Mono> · {p.status}
               </span>
             </li>
           ))}

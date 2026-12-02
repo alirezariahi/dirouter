@@ -2,8 +2,8 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { api } from '../lib/api';
-import { usd } from '../lib/format';
 import { useI18n } from '../lib/i18n';
+import { useMoney } from '../lib/money';
 import { Link } from '../lib/link';
 import { Card, Mono, Notice } from '../lib/ui';
 
@@ -27,6 +27,7 @@ export interface Market {
 
 export function MarketPage({ signedIn }: { signedIn: boolean }) {
   const { t, lang } = useI18n();
+  const { money } = useMoney();
   const market = useQuery({ queryKey: ['market'], queryFn: () => api<Market>('/portal/market') });
   const models = market.data?.models ?? [];
   return (
@@ -68,15 +69,15 @@ export function MarketPage({ signedIn }: { signedIn: boolean }) {
                     </td>
                     {m.price.perRequestUsd !== undefined ? (
                       <td colSpan={2} className="py-2.5">
-                        <Mono>{usd(m.price.perRequestUsd)}</Mono> {t.perRequest}
+                        <Mono>{money(m.price.perRequestUsd)}</Mono> {t.perRequest}
                       </td>
                     ) : (
                       <>
                         <td className="py-2.5">
-                          <Mono>{usd(m.price.inputPerMTok)}</Mono>
+                          <Mono>{money(m.price.inputPerMTok)}</Mono>
                         </td>
                         <td className="py-2.5">
-                          <Mono>{usd(m.price.outputPerMTok)}</Mono>
+                          <Mono>{money(m.price.outputPerMTok)}</Mono>
                         </td>
                       </>
                     )}
@@ -100,11 +101,11 @@ export function MarketPage({ signedIn }: { signedIn: boolean }) {
               <li key={p.id} className="rounded-md border border-stone-200 p-4">
                 <p className="font-medium text-stone-900">{p.name}</p>
                 <p className="mt-1 text-lg font-semibold">
-                  <Mono>{usd(p.priceUsd)}</Mono>{' '}
+                  <Mono>{money(p.priceUsd)}</Mono>{' '}
                   <span className="text-sm font-normal text-stone-500">{t.perMonth}</span>
                 </p>
                 <p className="text-sm text-stone-600">
-                  <Mono>{usd(p.includedUsd)}</Mono> {t.included}
+                  <Mono>{money(p.includedUsd)}</Mono> {t.included}
                 </p>
               </li>
             ))}

@@ -26,6 +26,7 @@ import { api } from '../../lib/api';
 import { useBillingAccess } from '../../lib/billing';
 import { errorMessage, fieldError } from '../../lib/errors';
 import type { SubmitEvent } from '../../lib/form';
+import { FxSection } from './fx-section';
 
 export default function BillingSettingsPage() {
   const { orgId } = useBillingAccess();
@@ -189,6 +190,17 @@ function SettingsForm({ settings }: { settings: BillingSettings }) {
             </Button>
           </div>
         </Section>
+
+        {draft.fx ? (
+          <FxSection
+            orgId={orgId}
+            write={write}
+            fx={draft.fx}
+            onChange={(fx) => {
+              set('fx', fx);
+            }}
+          />
+        ) : null}
 
         <Section title={t('billing.settings.limits')} help={t('billing.settings.limitsHelp')}>
           <div className="flex flex-wrap gap-3">

@@ -7,6 +7,7 @@ import { usePublicText } from './lib/i18n-public';
 import { Link } from './lib/link';
 import { slugFromPath } from './lib/model-path';
 import { useReferralClaim } from './lib/referral';
+import { CurrencySwitch } from './lib/currency-switch';
 import { navigate, usePath } from './lib/router';
 import { me, restore, signOut } from './lib/session';
 import { useUnreadCount } from './lib/unread';
@@ -141,6 +142,7 @@ export function App() {
             </nav>
           </div>
           <div className="flex items-center gap-3 text-sm">
+            <CurrencySwitch />
             <button type="button" className="text-stone-500 hover:text-stone-900" onClick={toggle}>
               {t.language}
             </button>
