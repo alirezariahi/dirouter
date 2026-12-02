@@ -111,6 +111,8 @@ const envObject = baseEnvSchema.extend({
     z.url().default('https://api.stripe.com'),
   ),
   SMTP_URL: z.string().optional(),
+  /** Telegram bot of customer notifications (card 36.2); the worker sends, this only reports it. */
+  NOTIFY_TELEGRAM_BOT_TOKEN: optionalString,
   SMTP_FROM: z.string().default('DiRouter <noreply@localhost>'),
   /** OpenAI-compatible embeddings endpoint used by the pgvector semantic cache (card 13.2). */
   // Compose passes unset variables as empty strings; empty means "not configured".

@@ -20,6 +20,7 @@ import { LOGGER } from './infra/tokens.js';
 import { SnapshotModule } from './snapshot/snapshot.module.js';
 import { StatsModule } from './stats/stats.module.js';
 import { StatusPageModule } from './status-page/status-page.module.js';
+import { NotificationsModule } from './notifications/notifications.module.js';
 import { HealthController } from './health/health.controller.js';
 import { InfraModule } from './infra/infra.module.js';
 import { KeysModule } from './keys/keys.module.js';
@@ -49,6 +50,7 @@ export class AppModule {
         SnapshotModule,
         StatsModule,
         StatusPageModule,
+        NotificationsModule,
         GuardrailsModule,
         AlertsModule,
         BillingModule,
