@@ -24,6 +24,8 @@ export function createPrismaClient(options: CreatePrismaOptions): PrismaClient {
 }
 export * from './ledger.js';
 export * from './grants.js';
+export * from './coupons.js';
+export * from './referrals.js';
 export * from './subscriptions.js';
 export * from './invoices.js';
 export * from './refunds.js';

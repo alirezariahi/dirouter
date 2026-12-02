@@ -1613,6 +1613,10 @@ model Payment {
   transactionId  String?       @unique @map("transaction_id")
   /// Set when the payment buys a credit package (card 35.2) instead of plain credit.
   packageId      String?       @map("package_id")
+  /// Coupon applied to this top-up (card 35.5) and the extra credit it gives on success;
+  /// `amountUsd` is what the customer pays.
+  couponId       String?       @map("coupon_id")
+  discountUsd    Decimal       @default(0) @map("discount_usd") @db.Decimal(18, 8)
   createdById    String?       @map("created_by_id")
   createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -1769,6 +1773,101 @@ model GiftCodeRedemption {
   @@unique([codeId, organizationId])
   @@index([organizationId])
   @@map("gift_code_redemptions")
+}
+
+/// Discount coupon for wallet top-ups (card 35.5): a percentage or a fixed amount of the top-up
+/// is paid by the `promo` account instead of the customer, as credit that cannot be refunded.
+model Coupon {
+  id              String    @id
+  /// Upper-case, shared in public; unique.
+  code            String    @unique
+  /// percent | amount
+  kind            String
+  percent         Decimal?  @db.Decimal(6, 2)
+  amountUsd       Decimal?  @map("amount_usd") @db.Decimal(18, 8)
+  /// Cap of a percentage discount; null means no cap.
+  maxDiscountUsd  Decimal?  @map("max_discount_usd") @db.Decimal(18, 8)
+  /// Smallest top-up the coupon applies to.
+  minTopupUsd     Decimal   @default(0) @map("min_topup_usd") @db.Decimal(18, 8)
+  /// Uses over all customers; null means unlimited.
+  maxRedemptions  Int?      @map("max_redemptions")
+  /// Uses per organization.
+  perOrganization Int       @default(1) @map("per_organization")
+  redemptions     Int       @default(0)
+  expiresAt       DateTime? @map("expires_at") @db.Timestamptz(3)
+  active          Boolean   @default(true)
+  createdById     String?   @map("created_by_id")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  redeems CouponRedemption[]
+
+  @@map("coupons")
+}
+
+/// One paid top-up that used a coupon; counted when the payment succeeds, never before.
+model CouponRedemption {
+  id             String   @id
+  couponId       String   @map("coupon_id")
+  organizationId String   @map("organization_id")
+  paymentId      String   @unique @map("payment_id")
+  discountUsd    Decimal  @map("discount_usd") @db.Decimal(18, 8)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  coupon Coupon @relation(fields: [couponId], references: [id], onDelete: Restrict)
+
+  @@index([couponId, organizationId])
+  @@map("coupon_redemptions")
+}
+
+/// An organization's referral code (card 35.5), created the first time it is asked for.
+model ReferralCode {
+  organizationId String   @id @map("organization_id")
+  code           String   @unique
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("referral_codes")
+}
+
+/// One organization brought in by another (card 35.5). The reward is derived from what the
+/// referred organization really paid (and, on the usage basis, spent): `rewardBaseUsd` is the
+/// base already rewarded and `rewardedUsd` what the referrer holds for it.
+model Referral {
+  id                     String    @id
+  referrerOrganizationId String    @map("referrer_organization_id")
+  referredOrganizationId String    @unique @map("referred_organization_id")
+  code                   String
+  /// pending (no reward yet) | qualified | blocked (self-referral found later)
+  status                 String    @default("pending")
+  blockedReason          String?   @map("blocked_reason")
+  rewardBaseUsd          Decimal   @default(0) @map("reward_base_usd") @db.Decimal(18, 8)
+  rewardedUsd            Decimal   @default(0) @map("rewarded_usd") @db.Decimal(18, 8)
+  qualifiedAt            DateTime? @map("qualified_at") @db.Timestamptz(3)
+  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt              DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  rewards ReferralReward[]
+
+  @@index([referrerOrganizationId])
+  @@map("referrals")
+}
+
+/// A reward posting of a referral: positive when credit was granted, negative when part of it
+/// was taken back after the referred organization's payment was refunded.
+model ReferralReward {
+  id            String   @id
+  referralId    String   @map("referral_id")
+  amountUsd     Decimal  @map("amount_usd") @db.Decimal(18, 8)
+  /// The reward base (real money paid or spent) after this posting.
+  baseUsd       Decimal  @map("base_usd") @db.Decimal(18, 8)
+  transactionId String   @unique @map("transaction_id")
+  grantId       String?  @map("grant_id")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  referral Referral @relation(fields: [referralId], references: [id], onDelete: Restrict)
+
+  @@index([referralId])
+  @@map("referral_rewards")
 }
 
 /// Customer group (card 19.4): its multiplier scales every sale price for member organizations.

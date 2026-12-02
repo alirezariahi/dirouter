@@ -41,6 +41,11 @@ export interface GrantInput {
    * a package bought for 10 with a 20% bonus is `funding -10` and `promo -2`.
    */
   funding: LedgerLeg[];
+  /**
+   * The part of the credit that carries no condition and stays plain balance: what the customer
+   * paid in a discounted top-up (card 35.5). The grant is the rest.
+   */
+  plainUsd?: string | undefined;
   kind: TransactionKind;
   idempotencyKey: string;
   description?: string | undefined;
@@ -50,17 +55,18 @@ export interface GrantInput {
 
 export interface GrantResult extends PostResult {
   grantId: string | null;
+  /** The granted (earmarked) amount, without any plain part. */
   amountUsd: string;
 }
 
 /** Credits the wallet and earmarks the credit as a grant, in the caller's transaction. */
 export async function grantCreditInTransaction(tx: Tx, input: GrantInput): Promise<GrantResult> {
   const total = -input.funding.reduce((sum, leg) => sum + toUnits(leg.amountUsd), 0n);
-  const amountUsd = fromUnits(total);
+  const amountUsd = fromUnits(total - toUnits(input.plainUsd ?? '0'));
   const posted = await postInTransaction(tx, {
     kind: input.kind,
     idempotencyKey: input.idempotencyKey,
-    legs: [{ walletId: input.walletId, amountUsd }, ...input.funding],
+    legs: [{ walletId: input.walletId, amountUsd: fromUnits(total) }, ...input.funding],
     ...(input.description ? { description: input.description } : {}),
     ...(input.createdById ? { createdById: input.createdById } : {}),
     metadata: {
