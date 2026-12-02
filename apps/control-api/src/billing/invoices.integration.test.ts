@@ -124,7 +124,7 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('invoices over HTTP', () => {
         await call(`orgs/${platform}/billing-profile`, operator, 'PUT', {
           partyType: 'legal',
           legalName: 'دی‌روتر',
-          nationalId: '14000000001',
+          nationalId: '14005550005',
           economicCode: '411111111111',
           address: 'تهران، خیابان آزادی',
           postalCode: '1234567890',
@@ -198,7 +198,7 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('invoices over HTTP', () => {
     const res = await call(`orgs/${PREPAID}/billing-profile`, customer, 'PUT', {
       partyType: 'legal',
       legalName: BUYER,
-      nationalId: '۱۰۱۰۱۰۱۰۱۰۱',
+      nationalId: '۱۰۱۰۳۳۰۰۰۰۱',
       economicCode: '422222222222',
       address: 'اصفهان، میدان نقش جهان',
       postalCode: '۸۱۰۰۰۰۰۰۰۰',
@@ -206,7 +206,7 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('invoices over HTTP', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({
       legalName: BUYER,
-      nationalId: '10101010101',
+      nationalId: '10103300001',
       postalCode: '8100000000',
     });
     expect((await call(`orgs/${PREPAID}/billing-profile`, customer)).json()).toMatchObject({
@@ -214,7 +214,7 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('invoices over HTTP', () => {
     });
     for (const bad of [
       { legalName: 'x y', postalCode: '123' },
-      { legalName: 'شخص', partyType: 'natural', nationalId: '10101010101' },
+      { legalName: 'شخص', partyType: 'natural', nationalId: '10103300001' },
     ])
       expect((await call(`orgs/${OTHER}/billing-profile`, stranger, 'PUT', bad)).statusCode).toBe(
         422,
@@ -279,7 +279,7 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('invoices over HTTP', () => {
       vatUsd: '0.57954545',
       exchangeRateIrr: '1050000.00000000',
       seller: { legalName: 'دی‌روتر', economicCode: '411111111111' },
-      buyer: { legalName: BUYER, nationalId: '10101010101' },
+      buyer: { legalName: BUYER, nationalId: '10103300001' },
     });
     // The VAT is its own ledger line: moved from revenue to the VAT account, wallet untouched.
     const db = app.get(PrismaService).client;

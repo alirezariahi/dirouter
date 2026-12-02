@@ -26,7 +26,9 @@ import {
 } from '../common/zod.js';
 import { Org, OrgGuard, type OrgContext, RequirePermission } from '../rbac/org.guard.js';
 import { invoiceView, InvoicesService } from './invoices.service.js';
+import { asciiDigits, isValidPartyId } from './national-id.js';
 import { PlatformGuard } from './platform.guard.js';
+import { TopupInvoicesService } from './topup-invoices.service.js';
 
 const Period = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'YYYY-MM');
 const Day = z.iso.date();
@@ -41,9 +43,6 @@ const ProfitQuery = z.object({
   model: z.string().trim().min(1).max(200).optional(),
 });
 
-/** Persian or Arabic-Indic digits to ASCII, so `۱۲۳` and `123` are the same identifier. */
-const asciiDigits = (s: string) =>
-  s.replace(/[\u06F0-\u06F9\u0660-\u0669]/g, (d) => String((d.codePointAt(0) ?? 0) & 0xf));
 const Digits = (min: number, max: number, label: string) =>
   z
     .string()
@@ -68,6 +67,11 @@ export const BillingProfileBody = z
   })
   .refine((p) => !p.nationalId || p.nationalId.length === (p.partyType === 'legal' ? 11 : 10), {
     message: 'a company has an 11-digit national ID, a person a 10-digit national code',
+    path: ['nationalId'],
+  })
+  // The check digit (card 36.7): a mistyped identifier would make an official invoice useless.
+  .refine((p) => !p.nationalId || isValidPartyId(p.partyType, p.nationalId), {
+    message: 'the national ID is not valid (its check digit does not match)',
     path: ['nationalId'],
   });
 
@@ -145,6 +149,65 @@ export class BillingProfileController {
     @Body(new ZodPipe(BillingProfileBody)) body: z.infer<typeof BillingProfileBody>,
   ) {
     return this.invoices.putProfile(org, body);
+  }
+}
+
+/**
+ * Official invoices of top-ups (card 36.7): the customer asks for one per successful payment; it
+ * carries the legal details saved in the billing profile.
+ */
+@ApiTags('billing')
+@ApiBearerAuth()
+@Controller('orgs/:orgId')
+@UseGuards(AccessGuard, OrgGuard)
+export class TopupInvoicesController {
+  constructor(@Inject(TopupInvoicesService) private readonly topups: TopupInvoicesService) {}
+
+  @Get('official-invoices')
+  @RequirePermission('billing:read')
+  @ApiZodOk(JsonListSchema)
+  list(@Org() org: OrgContext) {
+    return this.topups.list(org.organizationId);
+  }
+
+  @Post('wallet/payments/:paymentId/official-invoice')
+  @HttpCode(200)
+  @RequirePermission('billing:write')
+  @ApiZodOk(JsonObjectSchema)
+  async request(@Org() org: OrgContext, @Param('paymentId') paymentId: string) {
+    return (await this.topups.request(org, paymentId)).invoice;
+  }
+
+  @Get('official-invoices/:id/pdf')
+  @RequirePermission('billing:read')
+  @ApiProduces('application/pdf')
+  @ApiZodOk(z.string(), 'PDF')
+  async pdf(@Org() org: OrgContext, @Param('id') id: string, @Res() reply: FastifyReply) {
+    await sendPdf(reply, await this.topups.pdf(id, org.organizationId));
+  }
+}
+
+/** Operator: every organization's official top-up invoices. */
+@ApiTags('billing')
+@ApiBearerAuth()
+@Controller('orgs/:orgId/billing/official-invoices')
+@UseGuards(AccessGuard, OrgGuard, PlatformGuard)
+export class TopupInvoicesAdminController {
+  constructor(@Inject(TopupInvoicesService) private readonly topups: TopupInvoicesService) {}
+
+  @Get()
+  @RequirePermission('billing:read')
+  @ApiZodOk(JsonListSchema)
+  list() {
+    return this.topups.list();
+  }
+
+  @Get(':id/pdf')
+  @RequirePermission('billing:read')
+  @ApiProduces('application/pdf')
+  @ApiZodOk(z.string(), 'PDF')
+  async pdf(@Param('id') id: string, @Res() reply: FastifyReply) {
+    await sendPdf(reply, await this.topups.pdf(id));
   }
 }
 

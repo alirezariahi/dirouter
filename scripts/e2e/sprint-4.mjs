@@ -2874,11 +2874,11 @@ try {
       const profile = await org('PUT', 'billing-profile', {
         partyType: 'legal',
         legalName: 'دی‌روتر',
-        nationalId: '۱۴۰۰۰۰۰۰۰۰۱',
+        nationalId: '۱۴۰۰۵۵۵۰۰۰۵',
         economicCode: '411111111111',
         postalCode: '1234567890',
       });
-      assert.equal(profile.body.nationalId, '14000000001');
+      assert.equal(profile.body.nationalId, '14005550005');
 
       await org('POST', `billing/invoices/generate?period=${period}`);
       const invoice = (await org('GET', `billing/invoices?period=${period}`)).body.find(

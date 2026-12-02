@@ -53,13 +53,13 @@ export interface InvoicePdfInput {
 }
 
 const PAGE = { width: 595.28, height: 841.89 };
-const MARGIN = 40;
-const RIGHT = PAGE.width - MARGIN;
+export const MARGIN = 40;
+export const RIGHT = PAGE.width - MARGIN;
 const WIDTH = PAGE.width - 2 * MARGIN;
 const BOTTOM = PAGE.height - MARGIN;
 const INK = '#1f1d1a';
-const MUTED = '#6b665e';
-const RULE = '#c9c3b8';
+export const MUTED = '#6b665e';
+export const RULE = '#c9c3b8';
 const BAND = '#f1eee8';
 
 interface TextOptions {
@@ -71,7 +71,7 @@ interface TextOptions {
 }
 
 /** pdfkit with right-to-left text drawn chunk by chunk (see rtl.ts) and manual page breaks. */
-class Page {
+export class Page {
   readonly doc: PDFKit.PDFDocument;
   y = MARGIN;
 
@@ -245,34 +245,11 @@ function items(input: InvoicePdfInput): Item[] {
   }));
 }
 
-export async function renderInvoicePdf(input: InvoicePdfInput): Promise<Buffer> {
-  const title = `صورتحساب ${input.number}`;
-  const page = new Page(title);
-  const rate = input.exchangeRateIrr;
-  const vatPercent = input.vatPercent ?? '0';
-  const rials = rate
-    ? rialTotals({ grossUsd: input.grossUsd, netUsd: input.netUsd, vatUsd: input.vatUsd }, rate)
-    : null;
-
-  // ── Header ──
-  page.line('صورتحساب فروش کالا و خدمات', MARGIN, RIGHT, 'right', { size: 16, bold: true });
-  page.line('DiRouter', MARGIN, RIGHT, 'left', { size: 16, bold: true, base: 'ltr' });
-  page.y += 30;
-  page.line(`شمارهٔ صورتحساب: ${ltr(input.number)}`, MARGIN, RIGHT, 'right', {
-    size: 10,
-    bold: true,
-  });
-  page.line(`تاریخ صدور: ${jalaliDate(input.createdAt)}`, MARGIN, RIGHT, 'left', { size: 10 });
-  page.y += 17;
-  const { from, to } = jalaliPeriod(input.period);
-  page.line(`دورهٔ صورتحساب: از ${from} تا ${to}`, MARGIN, RIGHT, 'right', { size: 9 });
-  page.line(`ماه میلادی ${ltr(input.period)}`, MARGIN, RIGHT, 'left', { size: 9, color: MUTED });
-  page.y += 22;
-
-  // ── Parties ──
+/** The seller's and the buyer's legal details, one box each. */
+export function drawParties(page: Page, seller: InvoiceParty | null, buyer: InvoiceParty) {
   for (const [heading, party] of [
-    ['مشخصات فروشنده', input.seller],
-    ['مشخصات خریدار', input.buyer],
+    ['مشخصات فروشنده', seller],
+    ['مشخصات خریدار', buyer],
   ] as const) {
     const top = page.y;
     page.band(top, 18);
@@ -298,6 +275,33 @@ export async function renderInvoicePdf(input: InvoicePdfInput): Promise<Buffer> 
     page.box(top, y - top + 4);
     page.y = y + 14;
   }
+}
+
+export async function renderInvoicePdf(input: InvoicePdfInput): Promise<Buffer> {
+  const title = `صورتحساب ${input.number}`;
+  const page = new Page(title);
+  const rate = input.exchangeRateIrr;
+  const vatPercent = input.vatPercent ?? '0';
+  const rials = rate
+    ? rialTotals({ grossUsd: input.grossUsd, netUsd: input.netUsd, vatUsd: input.vatUsd }, rate)
+    : null;
+
+  // ── Header ──
+  page.line('صورتحساب فروش کالا و خدمات', MARGIN, RIGHT, 'right', { size: 16, bold: true });
+  page.line('DiRouter', MARGIN, RIGHT, 'left', { size: 16, bold: true, base: 'ltr' });
+  page.y += 30;
+  page.line(`شمارهٔ صورتحساب: ${ltr(input.number)}`, MARGIN, RIGHT, 'right', {
+    size: 10,
+    bold: true,
+  });
+  page.line(`تاریخ صدور: ${jalaliDate(input.createdAt)}`, MARGIN, RIGHT, 'left', { size: 10 });
+  page.y += 17;
+  const { from, to } = jalaliPeriod(input.period);
+  page.line(`دورهٔ صورتحساب: از ${from} تا ${to}`, MARGIN, RIGHT, 'right', { size: 9 });
+  page.line(`ماه میلادی ${ltr(input.period)}`, MARGIN, RIGHT, 'left', { size: 9, color: MUTED });
+  page.y += 22;
+
+  drawParties(page, input.seller, input.buyer);
 
   // ── Items ──
   const cols = rate

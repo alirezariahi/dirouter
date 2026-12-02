@@ -23,10 +23,13 @@ import {
   BillingProfileController,
   InvoicesAdminController,
   InvoicesController,
+  TopupInvoicesAdminController,
+  TopupInvoicesController,
 } from './invoices.controller.js';
 import { GrowthAdminController, WalletGrowthController } from './growth.controller.js';
 import { GrowthService } from './growth.service.js';
 import { InvoicesService } from './invoices.service.js';
+import { TopupInvoicesService } from './topup-invoices.service.js';
 import { PlatformGuard } from './platform.guard.js';
 import { PricingAdminController, SubscriptionController } from './pricing.controller.js';
 import { PricingService } from './pricing.service.js';
@@ -54,6 +57,8 @@ import { WalletsService } from './wallets.service.js';
     SubscriptionController,
     InvoicesController,
     InvoicesAdminController,
+    TopupInvoicesController,
+    TopupInvoicesAdminController,
     BillingProfileController,
     UsageController,
     WalletCreditsController,
@@ -71,6 +76,7 @@ import { WalletsService } from './wallets.service.js';
     GiftCodesService,
     PricingService,
     InvoicesService,
+    TopupInvoicesService,
     UsageService,
     CreditsService,
     RefundsService,
