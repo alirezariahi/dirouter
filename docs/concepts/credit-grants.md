@@ -8,12 +8,12 @@ A **credit grant** is credit inside a customer's prepaid wallet that carries con
 
 A grant comes from one of these sources:
 
-| Source               | How it is created                                                       | Funded from                            |
-| -------------------- | ----------------------------------------------------------------------- | -------------------------------------- |
-| `package`            | A customer buys a credit package through a payment provider             | `funding` (price) + `promo` (bonus)    |
-| `manual`             | The operator gives gift credit to one customer                          | `promo`                                |
-| `gift`               | A gift or recharge code from a batch with `creditValidDays` is redeemed | `promo` (gift) or `funding` (recharge) |
-| `referral`, `coupon` | Rewards and discounts of card 35.5                                      | `promo`                                |
+| Source               | How it is created                                                                      | Funded from                            |
+| -------------------- | -------------------------------------------------------------------------------------- | -------------------------------------- |
+| `package`            | A customer buys a credit package through a payment provider                            | `funding` (price) + `promo` (bonus)    |
+| `manual`             | The operator gives gift credit to one customer                                         | `promo`                                |
+| `gift`               | A gift or recharge code from a batch with `creditValidDays` is redeemed                | `promo` (gift) or `funding` (recharge) |
+| `referral`, `coupon` | Rewards and discounts of card 35.5 (see [coupons and referrals](coupons-referrals.md)) | `promo`                                |
 
 Credit without conditions (a plain top-up, a gift code without a validity) is not a grant; it is the **plain balance**.
 
