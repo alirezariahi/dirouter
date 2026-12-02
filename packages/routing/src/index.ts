@@ -7,6 +7,8 @@ export * from './hedging.js';
 export * from './classifier.js';
 export * from './auto.js';
 export * from './rules-expr.js';
+export * from './price-expr.js';
+export * from './sale-price.js';
 export * from './rules.js';
 export * from './split.js';
 export * from './auto-policy.js';

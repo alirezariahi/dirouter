@@ -6,6 +6,7 @@
 import type { ModelConfig, ProviderConfig, ProviderPreferences } from '@dirouter/contracts';
 
 import type { Candidate, ResolvedRoute } from './router.js';
+import { chargeUsd } from './sale-price.js';
 import type { RouterStats } from './stats.js';
 
 export interface PreferenceContext {
@@ -64,6 +65,21 @@ export function estimatedPriceUsd(
   outputTokens: number,
   priceMultiplier?: string,
 ): number {
+  // Context tiers and price expressions (card 35.6) have no unit price: price the estimate itself.
+  if (model.sale?.contextTiers?.length || model.sale?.expression !== undefined)
+    return Number(
+      chargeUsd(
+        {
+          inputTokens: Math.max(0, Math.ceil(inputTokens)),
+          outputTokens: Math.max(0, Math.ceil(outputTokens)),
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          reasoningTokens: 0,
+        },
+        model,
+        { groupMultiplier: priceMultiplier },
+      ),
+    );
   const p = unitPrices(model, priceMultiplier);
   if (p.request !== undefined) return p.request;
   return (inputTokens * p.prompt + outputTokens * p.completion) / 1_000_000;

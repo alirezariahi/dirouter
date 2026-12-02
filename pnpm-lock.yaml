@@ -588,9 +588,15 @@ importers:
       '@dirouter/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@dirouter/model-catalog':
+        specifier: workspace:*
+        version: link:../model-catalog
       '@dirouter/providers':
         specifier: workspace:*
         version: link:../providers
+      '@dirouter/shared':
+        specifier: workspace:*
+        version: link:../shared
     devDependencies:
       '@dirouter/eslint-config':
         specifier: workspace:*

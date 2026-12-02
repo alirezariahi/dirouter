@@ -278,15 +278,46 @@ export type ModelCapabilities = z.infer<typeof ModelCapabilities>;
 const Multiplier = z.string().regex(/^\d{1,6}(\.\d{1,8})?$/);
 
 /**
- * Sale price of a model (card 19.4). What a customer pays is
+ * A sale price for long prompts (card 35.6): once the request's input is longer than
+ * `aboveInputTokens`, the tier's multiplier and/or fixed price per request replace the model's own.
+ */
+export const SaleContextTier = z
+  .object({
+    aboveInputTokens: z.int().positive(),
+    multiplier: Multiplier.optional(),
+    perRequestUsd: UsdAmount.optional(),
+  })
+  .refine((t) => t.multiplier !== undefined || t.perRequestUsd !== undefined, {
+    message: 'a tier needs a multiplier or a price per request',
+  });
+export type SaleContextTier = z.infer<typeof SaleContextTier>;
+
+/**
+ * A discount for customers who buy a lot (card 35.6): once the organization's charges of the
+ * current UTC month exceed `aboveMonthlyUsd`, its group multiplier is scaled by `multiplier`.
+ */
+export const SaleVolumeTier = z.object({
+  aboveMonthlyUsd: UsdAmount,
+  multiplier: Multiplier,
+});
+export type SaleVolumeTier = z.infer<typeof SaleVolumeTier>;
+
+/**
+ * Sale price of a model (cards 19.4 and 35.6). What a customer pays is
  * `cost × multiplier × the customer group's multiplier`, or `perRequestUsd × group multiplier`
  * when a fixed price per request is set (images, video). A response served from DiRouter's own
  * cache costs nothing upstream and is sold at `cacheMultiplier` times the normal price (0 = free).
+ *
+ * `contextTiers` replace the multiplier or the fixed price for long prompts, and `expression`
+ * (the rule language of card 32.2 over `usage.*`, `cost.usd`, `price.usd` and `media.*`) computes
+ * the price in dollars for special cases; the group and cache multipliers still apply to it.
  */
 export const SalePrice = z.object({
   multiplier: Multiplier.default('1'),
   perRequestUsd: UsdAmount.optional(),
   cacheMultiplier: Multiplier.default('0'),
+  contextTiers: z.array(SaleContextTier).max(8).optional(),
+  expression: z.string().min(1).max(2_000).optional(),
 });
 export type SalePrice = z.infer<typeof SalePrice>;
 

@@ -4,14 +4,19 @@
  * - Literals: numbers, 'strings' or "strings", true, false, null, lists `[1, 2]`.
  * - Variables: `request.*`, `key.*` and `budget.*` (see RULE_VARIABLES); header and metadata maps
  *   are read with `request.headers['x-tier']` or `request.metadata.tier`.
- * - Operators: `|| && ! == != < <= > >= in + - * / %` and parentheses.
- * - Functions: `size(x)`, `has(request.metadata.tier)`, `int(x)`, `double(x)`, `string(x)`;
- *   string methods `startsWith`, `endsWith`, `contains`, `lowerAscii`.
+ * - Operators: `|| && ! == != < <= > >= in + - * / %`, the conditional `a ? b : c` and
+ *   parentheses.
+ * - Functions: `size(x)`, `has(request.metadata.tier)`, `int(x)`, `double(x)`, `string(x)`,
+ *   `min(a, b, …)`, `max(a, b, …)`; string methods `startsWith`, `endsWith`, `contains`,
+ *   `lowerAscii`.
  *
  * There are no loops, no regular expressions, no assignments and no user-defined functions, so an
  * expression always finishes in time proportional to its length. Expressions are parsed and type
  * checked once (at save time and when a snapshot loads) and compiled into closures, so evaluating
  * one costs a handful of property reads on the hot path.
+ *
+ * The same language prices requests (card 35.6, price-expr.ts): there the variables are the
+ * request's usage and cost and the result is a number instead of a condition.
  */
 
 export type ValueType = 'string' | 'number' | 'bool' | 'null' | 'list' | 'map' | 'dyn';
@@ -88,7 +93,7 @@ type Token =
   | { t: 'end'; p: number };
 
 const OPERATORS = ['||', '&&', '==', '!=', '<=', '>=', '<', '>', '!', '+', '-', '*', '/', '%'];
-const PUNCT = new Set(['(', ')', '[', ']', ',', '.']);
+const PUNCT = new Set(['(', ')', '[', ']', ',', '.', '?', ':']);
 
 function lex(source: string): Token[] {
   const out: Token[] = [];
@@ -146,7 +151,13 @@ function lex(source: string): Token[] {
 
 // ───────────── Parser and type checker ─────────────
 
-type Fn = (input: RuleInput) => unknown;
+// The input is whatever the variable set describes: a RuleInput for rules, usage for prices.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Fn = (input: any) => unknown;
+/** The variables an expression may read: `root.field` → type. */
+export type VariableSet = Record<string, Record<string, ValueType>>;
+/** Reads `root.field` from the input. */
+export type VariableReader = (root: string, name: string) => Fn;
 interface Node {
   type: ValueType;
   run: Fn;
@@ -183,7 +194,13 @@ function headerValue(headers: RuleInput['request']['headers'], name: string): st
 class Parser {
   #i = 0;
   #depth = 0;
-  constructor(private readonly tokens: Token[]) {}
+  /** `root.field` of every variable the expression reads. */
+  readonly used = new Set<string>();
+  constructor(
+    private readonly tokens: Token[],
+    private readonly variables: VariableSet = RULE_VARIABLES,
+    private readonly read: VariableReader = variable,
+  ) {}
 
   #peek(): Token {
     return this.tokens[this.#i] ?? { t: 'end', p: 0 };
@@ -203,10 +220,35 @@ class Parser {
   }
 
   parse(): Node {
-    const node = this.#or();
+    const node = this.#ternary();
     const t = this.#peek();
     if (t.t !== 'end') throw new ExpressionError('unexpected input', t.p);
     return node;
+  }
+
+  /** `condition ? whenTrue : whenFalse`; both branches must have the same type. */
+  #ternary(): Node {
+    const condition = this.#or();
+    if (!this.#isOp('?')) return condition;
+    const q = this.#next();
+    expectType(condition, 'bool', q.p);
+    this.#enter(q.p);
+    const whenTrue = this.#ternary();
+    this.#expect(':');
+    const whenFalse = this.#ternary();
+    this.#depth--;
+    if (whenTrue.type !== whenFalse.type && whenTrue.type !== 'dyn' && whenFalse.type !== 'dyn')
+      throw new ExpressionError(
+        `both results of '?:' must have one type, got ${whenTrue.type} and ${whenFalse.type}`,
+        q.p,
+      );
+    const c = condition.run;
+    const a = whenTrue.run;
+    const b = whenFalse.run;
+    return {
+      type: whenTrue.type === 'dyn' ? whenFalse.type : whenTrue.type,
+      run: (x) => (truthy(c(x)) ? a(x) : b(x)),
+    };
   }
 
   #enter(p: number) {
@@ -389,7 +431,7 @@ class Parser {
       if (this.#isOp('[')) {
         const open = this.#next();
         this.#enter(open.p);
-        const index = this.#or();
+        const index = this.#ternary();
         this.#depth--;
         this.#expect(']');
         node = this.#index(node, index, open.p);
@@ -397,7 +439,7 @@ class Parser {
       }
       if (node.path?.length === 1)
         throw new ExpressionError(
-          `'${node.path[0] ?? ''}' is a group of variables; read a field, e.g. ${node.path[0] ?? ''}.${Object.keys(RULE_VARIABLES[node.path[0] as keyof typeof RULE_VARIABLES])[0] ?? ''}`,
+          `'${node.path[0] ?? ''}' is a group of variables; read a field, e.g. ${node.path[0] ?? ''}.${Object.keys(this.variables[node.path[0] ?? ''] ?? {})[0] ?? ''}`,
           this.#peek().p,
         );
       return node;
@@ -418,15 +460,16 @@ class Parser {
       };
     }
     if (node.path?.length === 1) {
-      const root = node.path[0] as keyof typeof RULE_VARIABLES;
-      const fields = RULE_VARIABLES[root] as Record<string, ValueType>;
-      const type = fields[name];
+      const root = node.path[0] ?? '';
+      const fields = this.variables[root] ?? {};
+      const type = Object.prototype.hasOwnProperty.call(fields, name) ? fields[name] : undefined;
       if (!type)
         throw new ExpressionError(
           `unknown field '${root}.${name}' (known: ${Object.keys(fields).join(', ')})`,
           p,
         );
-      return { type, run: variable(root, name), path: [root, name] };
+      this.used.add(`${root}.${name}`);
+      return { type, run: this.read(root, name), path: [root, name] };
     }
     throw new ExpressionError(`'${name}' cannot be read here`, p);
   }
@@ -469,7 +512,7 @@ class Parser {
     const args: Node[] = [];
     if (!this.#isOp(')')) {
       for (;;) {
-        args.push(this.#or());
+        args.push(this.#ternary());
         if (!this.#isOp(',')) break;
         this.#next();
       }
@@ -521,7 +564,7 @@ class Parser {
     if (t.t === 'str') return literal(t.v, 'string');
     if (t.t === 'op' && t.v === '(') {
       this.#enter(t.p);
-      const inner = this.#or();
+      const inner = this.#ternary();
       this.#depth--;
       this.#expect(')');
       return inner;
@@ -531,7 +574,7 @@ class Parser {
       const items: Node[] = [];
       if (!this.#isOp(']')) {
         for (;;) {
-          items.push(this.#or());
+          items.push(this.#ternary());
           if (!this.#isOp(',')) break;
           this.#next();
         }
@@ -552,9 +595,10 @@ class Parser {
       if (t.v === 'false') return literal(false, 'bool');
       if (t.v === 'null') return literal(null, 'null');
       if (this.#isOp('(')) return this.#call(t.v, t.p);
-      if (t.v in RULE_VARIABLES) return { type: 'dyn', run: () => null, path: [t.v] };
+      if (Object.prototype.hasOwnProperty.call(this.variables, t.v))
+        return { type: 'dyn', run: () => null, path: [t.v] };
       throw new ExpressionError(
-        `unknown variable '${t.v}' (known: ${Object.keys(RULE_VARIABLES).join(', ')})`,
+        `unknown variable '${t.v}' (known: ${Object.keys(this.variables).join(', ')})`,
         t.p,
       );
     }
@@ -572,6 +616,20 @@ class Parser {
       return { type: 'bool', run: (x) => run(x) !== null && run(x) !== undefined };
     }
     const args = this.#args();
+    if (name === 'min' || name === 'max') {
+      if (args.length < 2 || args.length > 8)
+        throw new ExpressionError(`${name}() takes two to eight numbers`, p);
+      for (const a of args) expectType(a, 'number', p);
+      const runs = args.map((a) => a.run);
+      const pick = name === 'min' ? Math.min : Math.max;
+      return {
+        type: 'number',
+        run: (x) => {
+          const values = runs.map((r) => r(x));
+          return values.every((v): v is number => typeof v === 'number') ? pick(...values) : null;
+        },
+      };
+    }
     const [arg] = args;
     if (args.length !== 1 || !arg) throw new ExpressionError(`${name}() takes one argument`, p);
     const run = arg.run;
@@ -616,7 +674,7 @@ function literal(value: unknown, type: ValueType): Node {
   return { type, run: () => value, constant: { value } };
 }
 
-function variable(root: keyof typeof RULE_VARIABLES, name: string): Fn {
+function variable(root: string, name: string): (input: RuleInput) => unknown {
   if (root === 'request') {
     if (name === 'headers')
       return (x) => (header: string) => headerValue(x.request.headers, header);
@@ -694,4 +752,45 @@ export function expressionProblem(source: string): string | undefined {
   } catch (error) {
     return error instanceof ExpressionError ? error.message : String(error);
   }
+}
+
+export interface CompiledNumberExpression<T> {
+  source: string;
+  /** `root.field` of every variable the expression reads. */
+  uses: string[];
+  /** The value, or null when it is not a finite number (a division by zero, a missing value). */
+  evaluate(input: T): number | null;
+}
+
+/**
+ * The same language over another set of variables, for an expression whose result is a number
+ * (card 35.6 prices requests with it). Throws ExpressionError when the expression is invalid.
+ */
+export function compileNumberExpression<T>(
+  source: string,
+  variables: VariableSet,
+  read: (root: string, name: string) => (input: T) => unknown,
+): CompiledNumberExpression<T> {
+  if (source.length > MAX_EXPRESSION_LENGTH)
+    throw new ExpressionError(
+      `expression is longer than ${String(MAX_EXPRESSION_LENGTH)} characters`,
+      0,
+    );
+  const parser = new Parser(lex(source), variables, read);
+  const node = parser.parse();
+  if (node.type !== 'number' && node.type !== 'dyn')
+    throw new ExpressionError(`the expression must be a number, got ${node.type}`, 0);
+  const run = node.run;
+  return {
+    source,
+    uses: [...parser.used],
+    evaluate: (input) => {
+      try {
+        const value = run(input);
+        return typeof value === 'number' && Number.isFinite(value) ? value : null;
+      } catch {
+        return null;
+      }
+    },
+  };
 }

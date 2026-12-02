@@ -30,6 +30,8 @@
   },
   "dependencies": {
     "@dirouter/contracts": "workspace:*",
-    "@dirouter/providers": "workspace:*"
+    "@dirouter/model-catalog": "workspace:*",
+    "@dirouter/providers": "workspace:*",
+    "@dirouter/shared": "workspace:*"
   }
 }
