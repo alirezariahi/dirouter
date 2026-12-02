@@ -21,6 +21,7 @@ import {
 } from './maintenance.js';
 import { type BudgetDb, processBudgetAlerts, reconcileBudgets } from './budgets.js';
 import { evaluateAlerts } from './alerts.js';
+import { runCustomerNotifications } from './customer-notifications.js';
 import { drainHealthSamples } from './health-samples.js';
 import { drainBalances } from './balances.js';
 import { createMetrics } from './metrics.js';
@@ -207,6 +208,15 @@ const jobs: Record<string, () => Promise<unknown>> = {
         },
       },
     }),
+  // Customer notifications (card 36.2): price changes, new and retiring models, low balance.
+  'customer-notifications': () =>
+    runCustomerNotifications({
+      db,
+      logger,
+      mailer,
+      telegramBotToken: env.NOTIFY_TELEGRAM_BOT_TOKEN,
+      portalUrl: env.PUBLIC_PORTAL_URL,
+    }),
   'wallet-sync': () => syncWallets(db, connection),
   'ledger-audit': () => auditLedger(db, logger),
   'plan-renewals': () => renewPlans(db, connection),
@@ -269,6 +279,7 @@ const schedule = {
   'budget-reconcile': { every: 300_000 },
   'alerts-evaluate': { every: env.ALERT_EVALUATE_INTERVAL_MS },
   'health-samples': { every: 30_000 },
+  'customer-notifications': { every: env.CUSTOMER_NOTIFY_INTERVAL_MS },
   balances: { every: 30_000 },
   'wallet-sync': { every: 60_000 },
   'ledger-audit': { every: 3_600_000 },

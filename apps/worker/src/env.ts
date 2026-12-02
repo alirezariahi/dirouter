@@ -39,6 +39,19 @@ export const workerEnvSchema = baseEnvSchema.extend({
   /** SMTP for `email` alert channels (card 24.2); empty means email channels need an HTTP relay. */
   SMTP_URL: z.string().optional(),
   SMTP_FROM: z.string().default('DiRouter <noreply@localhost>'),
+  /**
+   * Customer notifications (card 36.2): the Telegram bot that writes to customers' chats, the
+   * portal address linked from messages, and how often events are detected and delivered.
+   */
+  NOTIFY_TELEGRAM_BOT_TOKEN: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.string().optional(),
+  ),
+  PUBLIC_PORTAL_URL: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.string().optional(),
+  ),
+  CUSTOMER_NOTIFY_INTERVAL_MS: z.coerce.number().int().min(5_000).default(60_000),
   /** Catalog and price sync from external sources (card 27.5); admin settings override these. */
   CATALOG_SYNC_ENABLED: envBoolean(true),
   /** Comma-separated source URLs: LiteLLM's public list by default, or an internal mirror. */
