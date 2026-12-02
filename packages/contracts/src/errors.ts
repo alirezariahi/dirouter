@@ -151,6 +151,20 @@ export const ERROR_CODES = {
     anthropic: 'invalid_request_error',
     title: 'The verification link is invalid or has expired',
   },
+  /** An SMS code that is wrong, expired, already used or out of attempts (card 36.4). */
+  otp_invalid: {
+    status: 400,
+    openai: 'invalid_request_error',
+    anthropic: 'invalid_request_error',
+    title: 'The code is wrong or has expired',
+  },
+  /** A missing or rejected captcha answer on sign-up or sign-in (card 36.4). */
+  captcha_failed: {
+    status: 400,
+    openai: 'invalid_request_error',
+    anthropic: 'invalid_request_error',
+    title: 'The captcha was not solved',
+  },
   setup_completed: {
     status: 409,
     openai: 'invalid_request_error',
