@@ -6,6 +6,7 @@ import { useI18n } from './lib/i18n';
 import { usePublicText } from './lib/i18n-public';
 import { Link } from './lib/link';
 import { slugFromPath } from './lib/model-path';
+import { useReferralClaim } from './lib/referral';
 import { navigate, usePath } from './lib/router';
 import { me, restore, signOut } from './lib/session';
 import { useUnreadCount } from './lib/unread';
@@ -46,6 +47,8 @@ export function App() {
   useEffect(() => {
     if (ready && !user && path.startsWith('/app')) navigate('/signin', true);
   }, [ready, user, path]);
+  // A visitor who came through a referral link claims it once signed in (card 35.5).
+  useReferralClaim(Boolean(user));
 
   const unread = useUnreadCount(ready && Boolean(user));
 

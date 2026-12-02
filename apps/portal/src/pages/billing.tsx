@@ -10,6 +10,7 @@ import { orgId } from '../lib/session';
 import { Button, Card, Field, Mono, Notice } from '../lib/ui';
 import { useWallet } from '../lib/wallet';
 import { CreditsCards } from './credits';
+import { CouponField, ReferralCard } from './growth';
 import { PlanChangeQuote, RefundsCard } from './refunds';
 
 interface Options {
@@ -75,11 +76,17 @@ export function BillingPage() {
 
   const [amount, setAmount] = useState('10');
   const [code, setCode] = useState('');
+  const [coupon, setCoupon] = useState('');
   const pay = useMutation({
     mutationFn: (provider: string) =>
       api<{ redirectUrl: string }>(`/orgs/${org}/wallet/payments`, {
         method: 'POST',
-        body: { provider, amountUsd: amount, returnUrl: `${window.location.origin}/app/billing` },
+        body: {
+          provider,
+          amountUsd: amount,
+          ...(coupon.trim() ? { couponCode: coupon.trim() } : {}),
+          returnUrl: `${window.location.origin}/app/billing`,
+        },
       }),
     onSuccess: (r) => {
       window.location.assign(r.redirectUrl);
@@ -140,6 +147,7 @@ export function BillingPage() {
                 }}
                 dir="ltr"
               />
+              <CouponField amount={amount} value={coupon} onChange={setCoupon} />
               <div className="flex gap-2">
                 {options.data?.providers.map((p) => (
                   <Button
@@ -282,6 +290,8 @@ export function BillingPage() {
       </Card>
 
       <RefundsCard payments={payments.data ?? []} />
+
+      <ReferralCard />
     </div>
   );
 }

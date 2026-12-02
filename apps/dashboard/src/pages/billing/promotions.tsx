@@ -26,6 +26,7 @@ import { formatDate } from '../../lib/date';
 import { errorMessage, fieldError } from '../../lib/errors';
 import type { SubmitEvent } from '../../lib/form';
 import { listOf, useFormat } from '../../lib/s2-format';
+import { CouponsSection, ReferralsSection } from './growth-sections';
 
 interface Package {
   id: string;
@@ -497,6 +498,9 @@ export default function PromotionsPage() {
           </DataTable>
         )}
       </Section>
+
+      <CouponsSection />
+      <ReferralsSection />
     </div>
   );
 }
