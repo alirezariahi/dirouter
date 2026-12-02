@@ -398,6 +398,49 @@ describe('gateway end-to-end against the mock provider', () => {
     expect(r4.status).toBe(404);
   });
 
+  it('a management key cannot send model requests on any /v1 endpoint (card 36.3)', async () => {
+    await fetch(`${mockUrl}/__mock/reset`, { method: 'POST' });
+    const managementKey = `drm_${'A'.repeat(43)}`;
+    const r1 = await chat({ model: 'gpt' }, managementKey);
+    expect(r1.status).toBe(403);
+    expect(await r1.json()).toMatchObject({
+      error: {
+        type: 'permission_error',
+        message: expect.stringContaining('management key cannot send model requests') as string,
+      },
+    });
+    const r2 = await messages({ model: 'gpt' }, managementKey);
+    expect(r2.status).toBe(403);
+    expect(await r2.json()).toMatchObject({ type: 'error', error: { type: 'permission_error' } });
+    const headers = {
+      authorization: `Bearer ${managementKey}`,
+      'content-type': 'application/json',
+    };
+    for (const [method, path, body] of [
+      ['POST', '/v1/responses', { model: 'gpt', input: 'hi' }],
+      ['POST', '/v1/embeddings', { model: 'gpt', input: 'hi' }],
+      ['POST', '/v1/completions', { model: 'gpt', prompt: 'hi' }],
+      ['GET', '/v1/models', undefined],
+    ] as const) {
+      const res = await fetch(`${base}${path}`, {
+        method,
+        headers,
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      expect(res.status, path).toBe(403);
+    }
+    // Also as x-api-key, the way Anthropic clients send it.
+    const viaHeader = await fetch(`${base}/v1/messages`, {
+      method: 'POST',
+      headers: { 'x-api-key': managementKey, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt', max_tokens: 5, messages: [] }),
+    });
+    expect(viaHeader.status).toBe(403);
+    // Nothing reached a provider.
+    const stats = (await (await fetch(`${mockUrl}/__mock/stats`)).json()) as { requests: number };
+    expect(stats.requests).toBe(0);
+  });
+
   it('validates the request body', async () => {
     const res = await chat({ model: 'gpt', messages: [] });
     expect(res.status).toBe(422);

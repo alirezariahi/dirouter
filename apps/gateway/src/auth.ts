@@ -13,6 +13,9 @@ import {
 
 import type { LoadedConfig } from './config-store.js';
 
+/** Prefix of the control API's management tokens (control-api/src/auth/management-token.ts). */
+export const MANAGEMENT_KEY_PREFIX = 'drm_';
+
 const allowlists = new WeakMap<VirtualKeyConfig, BlockList>();
 
 function allowlistFor(key: VirtualKeyConfig): BlockList {
@@ -55,6 +58,14 @@ export function authenticate(
   if (!rawKey)
     throw new AuthenticationError('unauthenticated', {
       message: 'Missing API key (Authorization: Bearer or x-api-key)',
+    });
+  // A management key (`drm_…`, cards 23.6 and 36.3) manages keys through the control API; it is
+  // not an API key and never sends model requests. Refused by its prefix, before any lookup, so
+  // the answer says what is wrong instead of "invalid key".
+  if (rawKey.startsWith(MANAGEMENT_KEY_PREFIX))
+    throw new ForbiddenError('forbidden', {
+      message:
+        'A management key cannot send model requests; create an API key (dr-…) with it and use that',
     });
   const hash = hashApiKey(rawKey, pepper);
   const key = config.keysByHash.get(hash);
