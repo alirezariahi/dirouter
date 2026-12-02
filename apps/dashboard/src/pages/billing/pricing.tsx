@@ -21,6 +21,12 @@ import {
   rowClass,
 } from '../../components/billing/common';
 import { type CustomerWallet, useCustomers } from '../../components/billing/model';
+import {
+  parseVolumeTiers,
+  type SaleContextTier,
+  SaleRules,
+  volumeTiersText,
+} from '../../components/billing/sale-rules';
 import { Section, selectClass } from '../../components/s2/common';
 import { Button } from '../../components/ui/button';
 import { Field, FormError } from '../../components/ui/field';
@@ -39,12 +45,21 @@ interface PlatformModel {
   enabled: boolean;
   pricing: { inputPerMTok: string; outputPerMTok: string };
   isPublic: boolean;
-  sale: { multiplier: string; perRequestUsd: string | null; cacheMultiplier: string };
+  sale: {
+    multiplier: string;
+    perRequestUsd: string | null;
+    cacheMultiplier: string;
+    /** Context tiers and price expression (card 35.6). */
+    contextTiers?: SaleContextTier[];
+    expression?: string | null;
+  };
 }
 interface Group {
   id: string;
   name: string;
   multiplier: string;
+  /** Monthly volume tiers (card 35.6). */
+  volumeTiers?: { aboveMonthlyUsd: string; multiplier: string }[];
   description: string | null;
   organizations: number;
 }
@@ -186,6 +201,12 @@ function ModelRow({ model, canEdit }: { model: PlatformModel; canEdit: boolean }
         <code dir="ltr" className="text-xs text-muted">
           {model.slug}
         </code>
+        <SaleRules
+          key={JSON.stringify([model.sale.contextTiers, model.sale.expression])}
+          orgId={orgId}
+          model={model}
+          canEdit={canEdit}
+        />
         {problem || save.error ? (
           <p role="alert" className="mt-1 text-xs text-danger">
             {problem ? t(`billing.pricing.problem.${problem}`) : errorMessage(save.error, t)}
@@ -329,17 +350,18 @@ function Groups() {
             columns={[
               { key: 'name', label: t('billing.groups.col.name') },
               { key: 'multiplier', label: t('billing.groups.col.multiplier') },
+              { key: 'volume', label: t('billing.groups.col.volume') },
               { key: 'members', label: t('billing.groups.col.members'), numeric: true },
               { key: 'actions', label: t('billing.common.actions'), numeric: true },
             ]}
           >
             {list.map((g) => (
               <GroupRow
-                key={`${g.id}:${g.multiplier}`}
+                key={`${g.id}:${g.multiplier}:${volumeTiersText(g.volumeTiers)}`}
                 group={g}
                 disabled={!write || update.isPending || remove.isPending}
-                onSave={(value) => {
-                  update.mutate({ id: g.id, body: { multiplier: value } });
+                onSave={(body) => {
+                  update.mutate({ id: g.id, body });
                 }}
                 onDelete={() => {
                   if (window.confirm(t('billing.groups.deleteConfirm', { name: g.name })))
@@ -452,14 +474,19 @@ function GroupRow({
 }: {
   group: Group;
   disabled: boolean;
-  onSave: (multiplier: string) => void;
+  /** Only what changed is sent. */
+  onSave: (body: Record<string, unknown>) => void;
   onDelete: () => void;
 }) {
   const { t } = useTranslation();
   const { n } = useFormat();
   const shown = trimUsd(group.multiplier);
   const [value, setValue] = useState(shown);
-  const valid = MULTIPLIER.test(value.trim()) && Number(value) > 0;
+  const shownTiers = volumeTiersText(group.volumeTiers);
+  const [tiers, setTiers] = useState(shownTiers);
+  const parsedTiers = parseVolumeTiers(tiers);
+  const valid = MULTIPLIER.test(value.trim()) && Number(value) > 0 && parsedTiers !== undefined;
+  const dirty = value.trim() !== shown || tiers.trim() !== shownTiers;
   return (
     <tr className={rowClass} data-testid="group-row">
       <td className={cellClass}>
@@ -480,14 +507,32 @@ function GroupRow({
           }}
         />
       </td>
+      <td className="px-4 py-2">
+        <input
+          className={`${inputClass} h-9 w-56`}
+          dir="ltr"
+          aria-label={t('billing.groups.volumeOf', { name: group.name })}
+          aria-invalid={parsedTiers === undefined ? true : undefined}
+          title={t('billing.groups.volumeHelp')}
+          placeholder="1000=0.95, 10000=0.9"
+          disabled={disabled}
+          value={tiers}
+          onChange={(e) => {
+            setTiers(e.target.value);
+          }}
+        />
+      </td>
       <td className={numClass}>{n(group.organizations)}</td>
       <td className="px-4 py-2 text-end">
         <span className="inline-flex gap-2">
           <Button
             variant="outline"
-            disabled={disabled || !valid || value.trim() === shown}
+            disabled={disabled || !valid || !dirty}
             onClick={() => {
-              onSave(value.trim());
+              onSave({
+                ...(value.trim() !== shown ? { multiplier: value.trim() } : {}),
+                ...(tiers.trim() !== shownTiers ? { volumeTiers: parsedTiers } : {}),
+              });
             }}
           >
             {t('billing.common.save')}

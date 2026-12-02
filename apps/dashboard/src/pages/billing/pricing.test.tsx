@@ -162,6 +162,121 @@ describe('billing pricing (card 25.2)', () => {
     });
   });
 
+  it('tiers and a price expression are previewed with the API and saved on the model (card 35.6)', async () => {
+    const base = routes();
+    const calls = mockApi((call) => {
+      if (call.path === '/orgs/org_p/models/mdl_1/sale-preview')
+        return {
+          status: 200,
+          body: {
+            costUsd: '0.60000000',
+            listUsd: '1.20000000',
+            chargeUsd: '1.20000000',
+            profitUsd: '0.60000000',
+            marginPercent: 50,
+            contextTier: 200000,
+            expressionApplied: false,
+            belowCost: false,
+          },
+        };
+      return base(call);
+    });
+    await renderPage(PricingPage);
+    const rules = within((await screen.findAllByTestId('sale-rules'))[0] as HTMLElement);
+    fireEvent.click(rules.getByRole('button', { name: 'Add tier' }));
+    // A tier without a threshold is refused before any request.
+    fireEvent.click(rules.getByRole('button', { name: 'Calculate' }));
+    expect(rules.getByRole('alert').textContent).toContain('positive whole number');
+    expect(calls.some((c) => c.path.endsWith('/sale-preview'))).toBe(false);
+    fireEvent.change(rules.getByLabelText('Input token threshold of tier 1'), {
+      target: { value: '200000' },
+    });
+    fireEvent.change(rules.getByLabelText('Multiplier of tier 1'), { target: { value: '2' } });
+    fireEvent.change(rules.getByLabelText('Input tokens'), { target: { value: '300000' } });
+    fireEvent.change(rules.getByLabelText('Output tokens'), { target: { value: '0' } });
+    fireEvent.click(rules.getByRole('button', { name: 'Calculate' }));
+    const preview = await rules.findByTestId('sale-preview');
+    expect(preview.textContent).toContain('1.2');
+    expect(preview.textContent).toContain('the tier above 200000 tokens');
+    const sale = {
+      contextTiers: [{ aboveInputTokens: 200000, multiplier: '2' }],
+      expression: null,
+    };
+    expect(calls.find((c) => c.path.endsWith('/sale-preview'))?.body).toEqual({
+      sale,
+      usage: { inputTokens: 300000, outputTokens: 0 },
+    });
+    fireEvent.change(rules.getByPlaceholderText('max(cost.usd * 1.3, 0.0005)'), {
+      target: { value: 'max(price.usd, 0.001)' },
+    });
+    fireEvent.click(rules.getByRole('button', { name: 'Save tiers and expression' }));
+    await waitFor(() => {
+      expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({
+        sale: { ...sale, expression: 'max(price.usd, 0.001)' },
+      });
+    });
+  });
+
+  it('what the API refuses about an expression is shown as it is', async () => {
+    const base = routes();
+    mockApi((call) => {
+      if (call.method === 'PATCH')
+        return {
+          status: 422,
+          body: {
+            status: 422,
+            code: 'validation_failed',
+            detail: 'sale: price expression: the price would be negative (-1) for cost.usd=0',
+          },
+        };
+      return base(call);
+    });
+    await renderPage(PricingPage);
+    const rules = within((await screen.findAllByTestId('sale-rules'))[0] as HTMLElement);
+    fireEvent.change(rules.getByPlaceholderText('max(cost.usd * 1.3, 0.0005)'), {
+      target: { value: 'cost.usd - 1' },
+    });
+    fireEvent.click(rules.getByRole('button', { name: 'Save tiers and expression' }));
+    expect((await rules.findByRole('alert')).textContent).toContain('negative');
+  });
+
+  it("a group's monthly volume tiers are saved as thresholds and multipliers", async () => {
+    const base = routes();
+    const calls = mockApi((call) => {
+      if (call.path === '/orgs/org_p/billing/groups' && call.method === 'GET')
+        return {
+          status: 200,
+          body: [
+            {
+              id: 'cgr_1',
+              name: 'Volume',
+              multiplier: '1.00000000',
+              volumeTiers: [{ aboveMonthlyUsd: '100', multiplier: '0.95' }],
+              description: null,
+              organizations: 0,
+            },
+          ],
+        };
+      return base(call);
+    });
+    await renderPage(PricingPage);
+    const row = within(await screen.findByTestId('group-row'));
+    const field = row.getByLabelText('Monthly volume tiers of group Volume');
+    expect((field as HTMLInputElement).value).toBe('100=0.95');
+    fireEvent.change(field, { target: { value: '100=0.95, oops' } });
+    expect(row.getByRole('button', { name: 'Save' }).matches(':disabled')).toBe(true);
+    fireEvent.change(field, { target: { value: '100=0.95, 1000=0.9' } });
+    fireEvent.click(row.getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({
+        volumeTiers: [
+          { aboveMonthlyUsd: '100', multiplier: '0.95' },
+          { aboveMonthlyUsd: '1000', multiplier: '0.9' },
+        ],
+      });
+    });
+  });
+
   it('model prices stay read-only without models:write', async () => {
     mockApi(routes(), member({ role: 'MEMBER', permissions: ALL_BILLING }));
     await renderPage(PricingPage);

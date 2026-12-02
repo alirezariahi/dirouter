@@ -13,7 +13,14 @@ export interface Market {
     name: string;
     contextWindow: number | null;
     capabilities: string[];
-    price: { inputPerMTok?: string; outputPerMTok?: string; perRequestUsd?: string };
+    price: {
+      inputPerMTok?: string;
+      outputPerMTok?: string;
+      perRequestUsd?: string;
+      /** The listed price is the base: long prompts or a pricing rule change it (card 35.6). */
+      tiered?: boolean;
+      custom?: boolean;
+    };
   }[];
   plans: { id: string; name: string; priceUsd: string; includedUsd: string }[];
 }
@@ -55,6 +62,9 @@ export function MarketPage({ signedIn }: { signedIn: boolean }) {
                   <tr key={m.slug} className="border-b border-stone-100 last:border-0">
                     <td className="py-2.5">
                       <Mono>{m.slug}</Mono>
+                      {(m.price.tiered ?? m.price.custom) && (
+                        <span className="ms-2 text-xs text-stone-500">{t.priceVaries}</span>
+                      )}
                     </td>
                     {m.price.perRequestUsd !== undefined ? (
                       <td colSpan={2} className="py-2.5">

@@ -41,6 +41,8 @@ interface ProfitReport {
     revenueUsd: string;
     profitUsd: string;
     marginPercent: number | null;
+    /** Sales of the model did not cover its provider cost (card 35.6). */
+    belowCost?: boolean;
   }[];
   totals: { costUsd: string; revenueUsd: string; profitUsd: string };
   ledger: {
@@ -282,6 +284,11 @@ export default function ProfitPage() {
                         <p className="text-xs text-muted" dir="ltr">
                           {m.providerId}
                         </p>
+                        {m.belowCost ? (
+                          <p className="text-xs text-danger" data-testid="below-cost">
+                            {t('billing.profit.belowCost')}
+                          </p>
+                        ) : null}
                       </td>
                       <td className={numClass}>{n(m.requests)}</td>
                       <td className={numClass}>
