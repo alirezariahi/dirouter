@@ -77,6 +77,7 @@ model Organization {
   customerGroup   CustomerGroup? @relation(fields: [customerGroupId], references: [id], onDelete: SetNull)
   subscription    Subscription?
   invoices        Invoice[]
+  topupInvoices   TopupInvoice[]
   billingProfile  BillingProfile?
   mcpServers      McpServer[]
   agentProfiles   AgentProfile[]
@@ -2063,6 +2064,40 @@ model Invoice {
   @@unique([organizationId, period])
   @@index([period])
   @@map("invoices")
+}
+
+/// Official invoice of one top-up (card 36.7), issued when the customer asks for it: the amount
+/// paid, the rate recorded on the payment and the seller's and buyer's legal details as they were
+/// at that moment. A document only: the credit was posted to the ledger when the payment settled.
+model TopupInvoice {
+  id             String   @id
+  /// TOP-<year>-<sequence>, gap-free per year.
+  number         String   @unique
+  organizationId String   @map("organization_id")
+  paymentId      String   @unique @map("payment_id")
+  amountUsd      Decimal  @map("amount_usd") @db.Decimal(18, 8)
+  /// What the gateway charged: ISO currency and integer minor units (rials, cents).
+  currency       String
+  amountMinor    BigInt   @map("amount_minor")
+  /// Units of `currency` per USD recorded on the payment.
+  exchangeRate   Decimal  @map("exchange_rate") @db.Decimal(24, 8)
+  /// The amount in rials: what was charged for a rial payment, otherwise converted at the rial
+  /// rate in force when the invoice was issued; null when no rate was known.
+  amountRials    BigInt?  @map("amount_rials")
+  /// VAT rate in force when issued; the amount paid includes it.
+  vatPercent     Decimal  @map("vat_percent") @db.Decimal(5, 2)
+  paidAt         DateTime @map("paid_at") @db.Timestamptz(3)
+  provider       String
+  providerTxId   String?  @map("provider_tx_id")
+  seller         Json?
+  buyer          Json
+  requestedById  String?  @map("requested_by_id")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, createdAt])
+  @@map("topup_invoices")
 }
 
 /// Legal details printed on invoices (card 26.1): the buyer's for a customer organization, the
