@@ -68,6 +68,12 @@ export type AuthControllerSetup200 = {
   user: AuthControllerSetup200User;
 };
 
+export type AuthControllerCaptchaConfig200 = {
+  enabled: boolean;
+  provider?: string;
+  siteKey?: string;
+};
+
 export type AuthControllerLoginBody = {
   /**
      * @maxLength 254
@@ -84,6 +90,11 @@ export type AuthControllerLoginBody = {
      * @maxLength 16
      */
   mfaCode?: string;
+  /**
+     * @minLength 1
+     * @maxLength 4096
+     */
+  captchaToken?: string;
 };
 
 export type AuthControllerLogin200User = {
@@ -194,6 +205,11 @@ export type AuthControllerMe200 = {
   email: string;
   name: string;
   emailVerified: boolean;
+  hasEmail: boolean;
+  /** @nullable */
+  phone: string | null;
+  phoneVerified: boolean;
+  verified: boolean;
   organizations: AuthControllerMe200OrganizationsItem[];
 };
 
@@ -4074,11 +4090,26 @@ export type ModelsControllerList200ItemRequestPolicy = {
   unsupported?: string[];
 } | null;
 
+export type ModelsControllerList200ItemSaleContextTiersItem = {
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  aboveInputTokens: number;
+  /** @pattern ^\d{1,6}(\.\d{1,8})?$ */
+  multiplier?: string;
+  /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
+  perRequestUsd?: string;
+};
+
 export type ModelsControllerList200ItemSale = {
   multiplier: string;
   /** @nullable */
   perRequestUsd: string | null;
   cacheMultiplier: string;
+  contextTiers: ModelsControllerList200ItemSaleContextTiersItem[];
+  /** @nullable */
+  expression: string | null;
 };
 
 export type ModelsControllerList200Item = {
@@ -4189,6 +4220,18 @@ export type ModelsControllerCreateBodyCapabilities = {
   completions?: boolean;
 };
 
+export type ModelsControllerCreateBodySaleContextTiersItem = {
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  aboveInputTokens: number;
+  /** @pattern ^\d{1,6}(\.\d{1,8})?$ */
+  multiplier?: string;
+  /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
+  perRequestUsd?: string;
+};
+
 export type ModelsControllerCreateBodySale = {
   /** @pattern ^\d{1,6}(\.\d{1,8})?$ */
   multiplier?: string;
@@ -4199,6 +4242,16 @@ export type ModelsControllerCreateBodySale = {
   perRequestUsd?: string | null;
   /** @pattern ^\d{1,6}(\.\d{1,8})?$ */
   cacheMultiplier?: string;
+  /**
+     * @maxItems 8
+     * @nullable
+     */
+  contextTiers?: ModelsControllerCreateBodySaleContextTiersItem[] | null;
+  /**
+     * @maxLength 2000
+     * @nullable
+     */
+  expression?: string | null;
 };
 
 export type ModelsControllerCreateBodyRequestPolicyAutoCacheTtl = typeof ModelsControllerCreateBodyRequestPolicyAutoCacheTtl[keyof typeof ModelsControllerCreateBodyRequestPolicyAutoCacheTtl];
@@ -4366,11 +4419,26 @@ export type ModelsControllerCreate200RequestPolicy = {
   unsupported?: string[];
 } | null;
 
+export type ModelsControllerCreate200SaleContextTiersItem = {
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  aboveInputTokens: number;
+  /** @pattern ^\d{1,6}(\.\d{1,8})?$ */
+  multiplier?: string;
+  /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
+  perRequestUsd?: string;
+};
+
 export type ModelsControllerCreate200Sale = {
   multiplier: string;
   /** @nullable */
   perRequestUsd: string | null;
   cacheMultiplier: string;
+  contextTiers: ModelsControllerCreate200SaleContextTiersItem[];
+  /** @nullable */
+  expression: string | null;
 };
 
 export type ModelsControllerCreate200 = {
@@ -4506,11 +4574,26 @@ export type ModelsControllerGet200RequestPolicy = {
   unsupported?: string[];
 } | null;
 
+export type ModelsControllerGet200SaleContextTiersItem = {
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  aboveInputTokens: number;
+  /** @pattern ^\d{1,6}(\.\d{1,8})?$ */
+  multiplier?: string;
+  /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
+  perRequestUsd?: string;
+};
+
 export type ModelsControllerGet200Sale = {
   multiplier: string;
   /** @nullable */
   perRequestUsd: string | null;
   cacheMultiplier: string;
+  contextTiers: ModelsControllerGet200SaleContextTiersItem[];
+  /** @nullable */
+  expression: string | null;
 };
 
 export type ModelsControllerGet200 = {
@@ -4621,6 +4704,18 @@ export type ModelsControllerUpdateBodyCapabilities = {
   completions?: boolean;
 };
 
+export type ModelsControllerUpdateBodySaleContextTiersItem = {
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  aboveInputTokens: number;
+  /** @pattern ^\d{1,6}(\.\d{1,8})?$ */
+  multiplier?: string;
+  /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
+  perRequestUsd?: string;
+};
+
 export type ModelsControllerUpdateBodySale = {
   /** @pattern ^\d{1,6}(\.\d{1,8})?$ */
   multiplier?: string;
@@ -4631,6 +4726,16 @@ export type ModelsControllerUpdateBodySale = {
   perRequestUsd?: string | null;
   /** @pattern ^\d{1,6}(\.\d{1,8})?$ */
   cacheMultiplier?: string;
+  /**
+     * @maxItems 8
+     * @nullable
+     */
+  contextTiers?: ModelsControllerUpdateBodySaleContextTiersItem[] | null;
+  /**
+     * @maxLength 2000
+     * @nullable
+     */
+  expression?: string | null;
 };
 
 export type ModelsControllerUpdateBodyRequestPolicyAutoCacheTtl = typeof ModelsControllerUpdateBodyRequestPolicyAutoCacheTtl[keyof typeof ModelsControllerUpdateBodyRequestPolicyAutoCacheTtl];
@@ -4793,11 +4898,26 @@ export type ModelsControllerUpdate200RequestPolicy = {
   unsupported?: string[];
 } | null;
 
+export type ModelsControllerUpdate200SaleContextTiersItem = {
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  aboveInputTokens: number;
+  /** @pattern ^\d{1,6}(\.\d{1,8})?$ */
+  multiplier?: string;
+  /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
+  perRequestUsd?: string;
+};
+
 export type ModelsControllerUpdate200Sale = {
   multiplier: string;
   /** @nullable */
   perRequestUsd: string | null;
   cacheMultiplier: string;
+  contextTiers: ModelsControllerUpdate200SaleContextTiersItem[];
+  /** @nullable */
+  expression: string | null;
 };
 
 export type ModelsControllerUpdate200 = {
@@ -4831,6 +4951,93 @@ export type ModelsControllerUpdate200 = {
   /** @nullable */
   requestPolicy: ModelsControllerUpdate200RequestPolicy;
   sale: ModelsControllerUpdate200Sale;
+};
+
+export type ModelsControllerPreviewSaleBodySaleContextTiersItem = {
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  aboveInputTokens: number;
+  /** @pattern ^\d{1,6}(\.\d{1,8})?$ */
+  multiplier?: string;
+  /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
+  perRequestUsd?: string;
+};
+
+export type ModelsControllerPreviewSaleBodySale = {
+  /** @pattern ^\d{1,6}(\.\d{1,8})?$ */
+  multiplier?: string;
+  /**
+     * @nullable
+     * @pattern ^\d{1,10}(\.\d{1,8})?$
+     */
+  perRequestUsd?: string | null;
+  /** @pattern ^\d{1,6}(\.\d{1,8})?$ */
+  cacheMultiplier?: string;
+  /**
+     * @maxItems 8
+     * @nullable
+     */
+  contextTiers?: ModelsControllerPreviewSaleBodySaleContextTiersItem[] | null;
+  /**
+     * @maxLength 2000
+     * @nullable
+     */
+  expression?: string | null;
+};
+
+export type ModelsControllerPreviewSaleBodyUsage = {
+  /**
+     * @minimum 0
+     * @maximum 100000000
+     */
+  inputTokens: number;
+  /**
+     * @minimum 0
+     * @maximum 100000000
+     */
+  outputTokens: number;
+  /**
+     * @minimum 0
+     * @maximum 100000000
+     */
+  cacheReadTokens?: number;
+  /**
+     * @minimum 0
+     * @maximum 100000000
+     */
+  cacheWriteTokens?: number;
+  /**
+     * @minimum 0
+     * @maximum 100000000
+     */
+  reasoningTokens?: number;
+};
+
+export type ModelsControllerPreviewSaleBody = {
+  sale?: ModelsControllerPreviewSaleBodySale;
+  usage: ModelsControllerPreviewSaleBodyUsage;
+  /** @pattern ^\d{1,6}(\.\d{1,8})?$ */
+  groupMultiplier?: string;
+  cacheHit?: boolean;
+};
+
+export type ModelsControllerPreviewSale200 = {
+  costUsd: string;
+  listUsd: string;
+  chargeUsd: string;
+  profitUsd: string;
+  /** @nullable */
+  marginPercent: number | null;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     * @nullable
+     */
+  contextTier: number | null;
+  expressionApplied: boolean;
+  belowCost: boolean;
 };
 
 export type ModelsControllerAliases200ItemTarget = {
@@ -6507,6 +6714,410 @@ export type StatsControllerReset200 = {
   gatewaysNotified: number;
 };
 
+export type RequestLookupControllerFind200Object = typeof RequestLookupControllerFind200Object[keyof typeof RequestLookupControllerFind200Object];
+
+
+export const RequestLookupControllerFind200Object = {
+  request: 'request',
+} as const;
+
+export type RequestLookupControllerFind200Usage = {
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  input_tokens: number;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  output_tokens: number;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  total_tokens: number;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  cache_read_tokens: number;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  cache_write_tokens: number;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  reasoning_tokens: number;
+  estimated: boolean;
+};
+
+export type RequestLookupControllerFind200Source = typeof RequestLookupControllerFind200Source[keyof typeof RequestLookupControllerFind200Source];
+
+
+export const RequestLookupControllerFind200Source = {
+  log: 'log',
+} as const;
+
+export type RequestLookupControllerFind200 = {
+  id: string;
+  object: RequestLookupControllerFind200Object;
+  created_at: string;
+  status: string;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  http_status: number;
+  /** @nullable */
+  error_code: string | null;
+  api: string;
+  model: string;
+  /** @nullable */
+  resolved_model: string | null;
+  /** @nullable */
+  provider: string | null;
+  stream: boolean;
+  usage: RequestLookupControllerFind200Usage;
+  cost_usd: string;
+  cost: number;
+  cache_hit: boolean;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  latency_ms: number;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     * @nullable
+     */
+  ttft_ms: number | null;
+  source: RequestLookupControllerFind200Source;
+};
+
+export type PublicStatusControllerStatus200 = {[key: string]: unknown};
+
+export type PublicStatusControllerSubscribeBody = {
+  /**
+     * @minLength 1
+     * @maxLength 2000
+     */
+  url: string;
+};
+
+export type PublicStatusControllerSubscribe200 = {
+  id: string;
+  url: string;
+  secret: string;
+  unsubscribeToken: string;
+};
+
+export type PublicStatusControllerUnsubscribeBody = {
+  /**
+     * @minLength 16
+     * @maxLength 256
+     */
+  token: string;
+};
+
+export type StatusAdminControllerIncidents200Item = {[key: string]: unknown};
+
+export type StatusAdminControllerCreateBodyImpact = typeof StatusAdminControllerCreateBodyImpact[keyof typeof StatusAdminControllerCreateBodyImpact];
+
+
+export const StatusAdminControllerCreateBodyImpact = {
+  minor: 'minor',
+  major: 'major',
+  critical: 'critical',
+  maintenance: 'maintenance',
+} as const;
+
+export type StatusAdminControllerCreateBodyStatus = typeof StatusAdminControllerCreateBodyStatus[keyof typeof StatusAdminControllerCreateBodyStatus];
+
+
+export const StatusAdminControllerCreateBodyStatus = {
+  investigating: 'investigating',
+  identified: 'identified',
+  monitoring: 'monitoring',
+  resolved: 'resolved',
+} as const;
+
+export type StatusAdminControllerCreateBody = {
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  title: string;
+  impact: StatusAdminControllerCreateBodyImpact;
+  status?: StatusAdminControllerCreateBodyStatus;
+  /**
+     * @minLength 1
+     * @maxLength 5000
+     */
+  message: string;
+  /**
+     * @maxItems 50
+     * @items.minLength 1
+     * @items.maxLength 200
+     */
+  providers?: string[];
+  /**
+     * @maxItems 50
+     * @items.minLength 1
+     * @items.maxLength 200
+     */
+  models?: string[];
+};
+
+export type StatusAdminControllerCreate200 = {[key: string]: unknown};
+
+export type StatusAdminControllerEditBodyImpact = typeof StatusAdminControllerEditBodyImpact[keyof typeof StatusAdminControllerEditBodyImpact];
+
+
+export const StatusAdminControllerEditBodyImpact = {
+  minor: 'minor',
+  major: 'major',
+  critical: 'critical',
+  maintenance: 'maintenance',
+} as const;
+
+export type StatusAdminControllerEditBody = {
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  title?: string;
+  impact?: StatusAdminControllerEditBodyImpact;
+  /**
+     * @maxItems 50
+     * @items.minLength 1
+     * @items.maxLength 200
+     */
+  providers?: string[];
+  /**
+     * @maxItems 50
+     * @items.minLength 1
+     * @items.maxLength 200
+     */
+  models?: string[];
+};
+
+export type StatusAdminControllerEdit200 = {[key: string]: unknown};
+
+export type StatusAdminControllerUpdateBodyStatus = typeof StatusAdminControllerUpdateBodyStatus[keyof typeof StatusAdminControllerUpdateBodyStatus];
+
+
+export const StatusAdminControllerUpdateBodyStatus = {
+  investigating: 'investigating',
+  identified: 'identified',
+  monitoring: 'monitoring',
+  resolved: 'resolved',
+} as const;
+
+export type StatusAdminControllerUpdateBody = {
+  status: StatusAdminControllerUpdateBodyStatus;
+  /**
+     * @minLength 1
+     * @maxLength 5000
+     */
+  message: string;
+};
+
+export type StatusAdminControllerUpdate200 = {[key: string]: unknown};
+
+export type StatusAdminControllerSubscriptions200Item = {[key: string]: unknown};
+
+export type SloControllerList200Item = {[key: string]: unknown};
+
+export type SloControllerCreateBody = {
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  name: string;
+  /** @nullable */
+  providerId?: string | null;
+  /**
+     * @maximum 100
+     * @exclusiveMinimum 0
+     */
+  targetPercent: number;
+  /**
+     * @minimum 1
+     * @maximum 90
+     */
+  windowDays?: number;
+};
+
+export type SloControllerCreate200 = {[key: string]: unknown};
+
+export type SloControllerUpdateBody = {
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  name?: string;
+  /** @nullable */
+  providerId?: string | null;
+  /**
+     * @maximum 100
+     * @exclusiveMinimum 0
+     */
+  targetPercent?: number;
+  /**
+     * @minimum 1
+     * @maximum 90
+     */
+  windowDays?: number;
+};
+
+export type SloControllerUpdate200 = {[key: string]: unknown};
+
+export type NotificationsControllerInboxParams = {
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  unread?: NotificationsControllerInboxUnread;
+};
+
+export type NotificationsControllerInboxUnread = typeof NotificationsControllerInboxUnread[keyof typeof NotificationsControllerInboxUnread];
+
+
+export const NotificationsControllerInboxUnread = {
+  true: 'true',
+  false: 'false',
+} as const;
+
+export type NotificationsControllerInbox200 = {[key: string]: unknown};
+
+export type NotificationsControllerPreferences200 = {[key: string]: unknown};
+
+export type NotificationsControllerUpdatePreferencesBodyEventsChannelsItem = typeof NotificationsControllerUpdatePreferencesBodyEventsChannelsItem[keyof typeof NotificationsControllerUpdatePreferencesBodyEventsChannelsItem];
+
+
+export const NotificationsControllerUpdatePreferencesBodyEventsChannelsItem = {
+  email: 'email',
+  webhook: 'webhook',
+  telegram: 'telegram',
+} as const;
+
+export type NotificationsControllerUpdatePreferencesBodyEvents = {[key: string]: {
+  enabled: boolean;
+  /** @maxItems 3 */
+  channels: NotificationsControllerUpdatePreferencesBodyEventsChannelsItem[];
+}};
+
+export type NotificationsControllerUpdatePreferencesBody = {
+  events?: NotificationsControllerUpdatePreferencesBodyEvents;
+  /**
+     * @minLength 1
+     * @maxLength 2000
+     * @nullable
+     */
+  webhookUrl?: string | null;
+  /**
+     * @maxLength 200
+     * @nullable
+     */
+  webhookSecret?: string | null;
+  /**
+     * @nullable
+     * @pattern ^(-?\d{1,20}|@[A-Za-z0-9_]{5,32})$
+     */
+  telegramChatId?: string | null;
+  /**
+     * @nullable
+     * @pattern ^\d{1,10}(\.\d{1,8})?$
+     */
+  lowBalanceUsd?: string | null;
+};
+
+export type NotificationsControllerUpdatePreferences200 = {[key: string]: unknown};
+
+export type NotificationsControllerReadAllBody = { [key: string]: unknown };
+
+export type NotificationsControllerReadAll200 = {
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  read: number;
+};
+
+export type NotificationsControllerReadBody = { [key: string]: unknown };
+
+export type NotificationsControllerRead200 = {
+  read: true;
+};
+
+export type PublicAnnouncementsControllerActive200Item = {[key: string]: unknown};
+
+export type AnnouncementsAdminControllerList200Item = {[key: string]: unknown};
+
+export type AnnouncementsAdminControllerCreateBodySeverity = typeof AnnouncementsAdminControllerCreateBodySeverity[keyof typeof AnnouncementsAdminControllerCreateBodySeverity];
+
+
+export const AnnouncementsAdminControllerCreateBodySeverity = {
+  info: 'info',
+  warning: 'warning',
+  critical: 'critical',
+} as const;
+
+export type AnnouncementsAdminControllerCreateBody = {
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  title: string;
+  /** @maxLength 2000 */
+  body?: string;
+  severity?: AnnouncementsAdminControllerCreateBodySeverity;
+  /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$ */
+  startsAt?: string;
+  /**
+     * @nullable
+     * @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$
+     */
+  endsAt?: string | null;
+};
+
+export type AnnouncementsAdminControllerCreate200 = {[key: string]: unknown};
+
+export type AnnouncementsAdminControllerUpdateBodySeverity = typeof AnnouncementsAdminControllerUpdateBodySeverity[keyof typeof AnnouncementsAdminControllerUpdateBodySeverity];
+
+
+export const AnnouncementsAdminControllerUpdateBodySeverity = {
+  info: 'info',
+  warning: 'warning',
+  critical: 'critical',
+} as const;
+
+export type AnnouncementsAdminControllerUpdateBody = {
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  title?: string;
+  /** @maxLength 2000 */
+  body?: string;
+  severity?: AnnouncementsAdminControllerUpdateBodySeverity;
+  /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$ */
+  startsAt?: string;
+  /**
+     * @nullable
+     * @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$
+     */
+  endsAt?: string | null;
+};
+
+export type AnnouncementsAdminControllerUpdate200 = {[key: string]: unknown};
+
 export type GuardrailsControllerList200Item = {[key: string]: unknown};
 
 export type GuardrailsControllerCreateBodyStage = typeof GuardrailsControllerCreateBodyStage[keyof typeof GuardrailsControllerCreateBodyStage];
@@ -6725,6 +7336,7 @@ export const AlertsControllerCreateRuleBodyType = {
   breaker_open: 'breaker_open',
   queue_length: 'queue_length',
   upstream_balance_low: 'upstream_balance_low',
+  wallet_balance_low: 'wallet_balance_low',
 } as const;
 
 export type AlertsControllerCreateRuleBody = {
@@ -6764,6 +7376,7 @@ export const AlertsControllerUpdateRuleBodyType = {
   breaker_open: 'breaker_open',
   queue_length: 'queue_length',
   upstream_balance_low: 'upstream_balance_low',
+  wallet_balance_low: 'wallet_balance_low',
 } as const;
 
 export type AlertsControllerUpdateRuleBody = {
@@ -6835,19 +7448,47 @@ export type WalletPaymentsControllerCreateBodyProvider = typeof WalletPaymentsCo
 export const WalletPaymentsControllerCreateBodyProvider = {
   zarinpal: 'zarinpal',
   stripe: 'stripe',
+  zibal: 'zibal',
+  nextpay: 'nextpay',
+  vandar: 'vandar',
+} as const;
+
+export type WalletPaymentsControllerCreateBodyCurrency = typeof WalletPaymentsControllerCreateBodyCurrency[keyof typeof WalletPaymentsControllerCreateBodyCurrency];
+
+
+export const WalletPaymentsControllerCreateBodyCurrency = {
+  IRT: 'IRT',
+  IRR: 'IRR',
 } as const;
 
 export type WalletPaymentsControllerCreateBody = {
   provider: WalletPaymentsControllerCreateBodyProvider;
   /** @pattern ^\d{1,10}(\.\d{1,2})?$ */
-  amountUsd: string;
+  amountUsd?: string;
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  packageId?: string;
+  /**
+     * @minLength 2
+     * @maxLength 40
+     */
+  couponCode?: string;
+  /** @pattern ^[1-9]\d{0,14}$ */
+  amount?: string;
+  currency?: WalletPaymentsControllerCreateBodyCurrency;
   /** @maxLength 2000 */
   returnUrl?: string;
+  saveMethod?: boolean;
+  fallback?: boolean;
 };
 
 export type WalletPaymentsControllerCreate200 = {
   paymentId: string;
   redirectUrl: string;
+  provider: string;
+  fallbackFrom?: string;
 };
 
 export type WalletPaymentsControllerListParams = {
@@ -6861,6 +7502,77 @@ export type WalletPaymentsControllerListParams = {
 export type WalletPaymentsControllerList200Item = {[key: string]: unknown};
 
 export type WalletPaymentsControllerGet200 = {[key: string]: unknown};
+
+export type AutoRechargeControllerGet200 = {[key: string]: unknown};
+
+export type AutoRechargeControllerPutBodyProvider = typeof AutoRechargeControllerPutBodyProvider[keyof typeof AutoRechargeControllerPutBodyProvider];
+
+
+export const AutoRechargeControllerPutBodyProvider = {
+  zarinpal: 'zarinpal',
+  stripe: 'stripe',
+  zibal: 'zibal',
+  nextpay: 'nextpay',
+  vandar: 'vandar',
+} as const;
+
+export type AutoRechargeControllerPutBody = {
+  enabled: boolean;
+  /** @pattern ^\d{1,10}(\.\d{1,2})?$ */
+  thresholdUsd: string;
+  /** @pattern ^\d{1,10}(\.\d{1,2})?$ */
+  amountUsd: string;
+  provider: AutoRechargeControllerPutBodyProvider;
+  /**
+     * @minimum 1
+     * @maximum 10
+     */
+  maxPerDay?: number;
+  /**
+     * @nullable
+     * @pattern ^\d{1,10}(\.\d{1,2})?$
+     */
+  lowBalanceAlertUsd?: string | null;
+};
+
+export type AutoRechargeControllerPut200 = {[key: string]: unknown};
+
+export type AutoRechargeControllerRemoveStoredMethod200 = {[key: string]: unknown};
+
+export type DisplayCurrencyControllerGet200 = {[key: string]: unknown};
+
+export type DisplayCurrencyControllerPutBodyDisplayCurrency = typeof DisplayCurrencyControllerPutBodyDisplayCurrency[keyof typeof DisplayCurrencyControllerPutBodyDisplayCurrency];
+
+
+export const DisplayCurrencyControllerPutBodyDisplayCurrency = {
+  USD: 'USD',
+  IRT: 'IRT',
+  IRR: 'IRR',
+} as const;
+
+export type DisplayCurrencyControllerPutBody = {
+  displayCurrency: DisplayCurrencyControllerPutBodyDisplayCurrency;
+};
+
+export type DisplayCurrencyControllerPut200 = {[key: string]: unknown};
+
+export type PublicFxControllerRate200 = {[key: string]: unknown};
+
+export type FxAdminControllerStatus200 = {[key: string]: unknown};
+
+export type FxAdminControllerRefreshParams = {
+  acceptAnyChange?: FxAdminControllerRefreshAcceptAnyChange;
+};
+
+export type FxAdminControllerRefreshAcceptAnyChange = typeof FxAdminControllerRefreshAcceptAnyChange[keyof typeof FxAdminControllerRefreshAcceptAnyChange];
+
+
+export const FxAdminControllerRefreshAcceptAnyChange = {
+  true: 'true',
+  false: 'false',
+} as const;
+
+export type FxAdminControllerRefresh200 = {[key: string]: unknown};
 
 export type BillingAdminControllerList200Item = {[key: string]: unknown};
 
@@ -6937,18 +7649,77 @@ export type BillingPaymentsAdminControllerPutSettingsBodyTopup = {
   maxUsd?: string;
 };
 
+export type BillingPaymentsAdminControllerPutSettingsBodyFxSource = typeof BillingPaymentsAdminControllerPutSettingsBodyFxSource[keyof typeof BillingPaymentsAdminControllerPutSettingsBodyFxSource];
+
+
+export const BillingPaymentsAdminControllerPutSettingsBodyFxSource = {
+  manual: 'manual',
+  auto: 'auto',
+} as const;
+
+export type BillingPaymentsAdminControllerPutSettingsBodyFx = {
+  source?: BillingPaymentsAdminControllerPutSettingsBodyFxSource;
+  /** @pattern ^\d{1,2}(\.\d{1,2})?$ */
+  marginPercent?: string;
+  /**
+     * @minimum 1
+     * @maximum 10080
+     */
+  staleAfterMinutes?: number;
+};
+
 export type BillingPaymentsAdminControllerPutSettingsBodyProvidersItem = typeof BillingPaymentsAdminControllerPutSettingsBodyProvidersItem[keyof typeof BillingPaymentsAdminControllerPutSettingsBodyProvidersItem];
 
 
 export const BillingPaymentsAdminControllerPutSettingsBodyProvidersItem = {
   zarinpal: 'zarinpal',
   stripe: 'stripe',
+  zibal: 'zibal',
+  nextpay: 'nextpay',
+  vandar: 'vandar',
 } as const;
 
 export type BillingPaymentsAdminControllerPutSettingsBodyPortal = {
   signupEnabled?: boolean;
   /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
   welcomeCreditUsd?: string;
+};
+
+export type BillingPaymentsAdminControllerPutSettingsBodyReferralBasis = typeof BillingPaymentsAdminControllerPutSettingsBodyReferralBasis[keyof typeof BillingPaymentsAdminControllerPutSettingsBodyReferralBasis];
+
+
+export const BillingPaymentsAdminControllerPutSettingsBodyReferralBasis = {
+  topup: 'topup',
+  usage: 'usage',
+} as const;
+
+export type BillingPaymentsAdminControllerPutSettingsBodyReferral = {
+  enabled?: boolean;
+  basis?: BillingPaymentsAdminControllerPutSettingsBodyReferralBasis;
+  /** @pattern ^\d{1,2}(\.\d{1,2})?$|^100$ */
+  rewardPercent?: string;
+  /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
+  minTopupUsd?: string;
+  /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
+  maxRewardUsd?: string;
+  /**
+     * @minimum 0
+     * @maximum 3650
+     */
+  rewardValidDays?: number;
+};
+
+export type BillingPaymentsAdminControllerPutSettingsBodyRefunds = {
+  /**
+     * @minimum 0
+     * @maximum 3650
+     */
+  requestWindowDays?: number;
+  /**
+     * @minimum 0
+     * @maximum 3650
+     */
+  autoWindowDays?: number;
 };
 
 export type BillingPaymentsAdminControllerPutSettingsBodyTax = {
@@ -6959,8 +7730,11 @@ export type BillingPaymentsAdminControllerPutSettingsBodyTax = {
 export type BillingPaymentsAdminControllerPutSettingsBody = {
   exchangeRates?: BillingPaymentsAdminControllerPutSettingsBodyExchangeRates;
   topup?: BillingPaymentsAdminControllerPutSettingsBodyTopup;
+  fx?: BillingPaymentsAdminControllerPutSettingsBodyFx;
   providers?: BillingPaymentsAdminControllerPutSettingsBodyProvidersItem[];
   portal?: BillingPaymentsAdminControllerPutSettingsBodyPortal;
+  referral?: BillingPaymentsAdminControllerPutSettingsBodyReferral;
+  refunds?: BillingPaymentsAdminControllerPutSettingsBodyRefunds;
   tax?: BillingPaymentsAdminControllerPutSettingsBodyTax;
 };
 
@@ -6997,6 +7771,11 @@ export type GiftBatchesControllerCreateBody = {
   maxRedemptions?: number;
   /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$ */
   expiresAt?: string;
+  /**
+     * @minimum 1
+     * @maximum 3650
+     */
+  creditValidDays?: number;
 };
 
 export type GiftBatchesControllerCreate200 = {[key: string]: unknown};
@@ -7019,6 +7798,13 @@ export type RedeemControllerRedeem200 = {[key: string]: unknown};
 
 export type PricingAdminControllerGroups200Item = {[key: string]: unknown};
 
+export type PricingAdminControllerCreateGroupBodyVolumeTiersItem = {
+  /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
+  aboveMonthlyUsd: string;
+  /** @pattern ^\d{1,6}(\.\d{1,8})?$ */
+  multiplier: string;
+};
+
 export type PricingAdminControllerCreateGroupBody = {
   /**
      * @minLength 1
@@ -7029,9 +7815,18 @@ export type PricingAdminControllerCreateGroupBody = {
   multiplier: string;
   /** @maxLength 500 */
   description?: string;
+  /** @maxItems 8 */
+  volumeTiers?: PricingAdminControllerCreateGroupBodyVolumeTiersItem[];
 };
 
 export type PricingAdminControllerCreateGroup200 = {[key: string]: unknown};
+
+export type PricingAdminControllerUpdateGroupBodyVolumeTiersItem = {
+  /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
+  aboveMonthlyUsd: string;
+  /** @pattern ^\d{1,6}(\.\d{1,8})?$ */
+  multiplier: string;
+};
 
 export type PricingAdminControllerUpdateGroupBody = {
   /**
@@ -7046,6 +7841,8 @@ export type PricingAdminControllerUpdateGroupBody = {
      * @nullable
      */
   description?: string | null;
+  /** @maxItems 8 */
+  volumeTiers?: PricingAdminControllerUpdateGroupBodyVolumeTiersItem[];
 };
 
 export type PricingAdminControllerUpdateGroup200 = {[key: string]: unknown};
@@ -7106,6 +7903,12 @@ export type SubscriptionControllerSubscribe200 = {[key: string]: unknown};
 
 export type SubscriptionControllerCancel200 = {[key: string]: unknown};
 
+export type SubscriptionControllerChangeQuoteParams = {
+  planId: string;
+};
+
+export type SubscriptionControllerChangeQuote200 = {[key: string]: unknown};
+
 export type InvoicesControllerList200Item = {[key: string]: unknown};
 
 export type InvoicesControllerPreview200 = {[key: string]: unknown};
@@ -7146,6 +7949,12 @@ export type InvoicesAdminControllerProfitParams = {
 };
 
 export type InvoicesAdminControllerProfit200 = {[key: string]: unknown};
+
+export type TopupInvoicesControllerList200Item = {[key: string]: unknown};
+
+export type TopupInvoicesControllerRequest200 = {[key: string]: unknown};
+
+export type TopupInvoicesAdminControllerList200Item = {[key: string]: unknown};
 
 export type BillingProfileControllerGet200 = {[key: string]: unknown};
 
@@ -7201,6 +8010,317 @@ export type UsageControllerGetParams = {
 
 export type UsageControllerGet200 = {[key: string]: unknown};
 
+export type WalletCreditsControllerGrantsParams = {
+  all?: WalletCreditsControllerGrantsAll;
+};
+
+export type WalletCreditsControllerGrantsAll = typeof WalletCreditsControllerGrantsAll[keyof typeof WalletCreditsControllerGrantsAll];
+
+
+export const WalletCreditsControllerGrantsAll = {
+  true: 'true',
+  false: 'false',
+} as const;
+
+export type WalletCreditsControllerGrants200Item = {[key: string]: unknown};
+
+export type WalletCreditsControllerPackages200Item = {[key: string]: unknown};
+
+export type CreditsAdminControllerPackages200Item = {[key: string]: unknown};
+
+export type CreditsAdminControllerCreatePackageBody = {
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  name: string;
+  /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
+  priceUsd: string;
+  /** @pattern ^\d{1,4}(\.\d{1,2})?$ */
+  bonusPercent?: string;
+  /**
+     * @minimum 1
+     * @maximum 3650
+     */
+  validityDays: number;
+  /**
+     * @maxItems 200
+     * @items.minLength 1
+     * @items.maxLength 100
+     */
+  allowedModels?: string[];
+  active?: boolean;
+};
+
+export type CreditsAdminControllerCreatePackage200 = {[key: string]: unknown};
+
+export type CreditsAdminControllerUpdatePackageBody = {
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  name?: string;
+  /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
+  priceUsd?: string;
+  /** @pattern ^\d{1,4}(\.\d{1,2})?$ */
+  bonusPercent?: string;
+  /**
+     * @minimum 1
+     * @maximum 3650
+     */
+  validityDays?: number;
+  /**
+     * @maxItems 200
+     * @items.minLength 1
+     * @items.maxLength 100
+     */
+  allowedModels?: string[];
+  active?: boolean;
+};
+
+export type CreditsAdminControllerUpdatePackage200 = {[key: string]: unknown};
+
+export type CreditsAdminControllerGrantsParams = {
+  all?: CreditsAdminControllerGrantsAll;
+};
+
+export type CreditsAdminControllerGrantsAll = typeof CreditsAdminControllerGrantsAll[keyof typeof CreditsAdminControllerGrantsAll];
+
+
+export const CreditsAdminControllerGrantsAll = {
+  true: 'true',
+  false: 'false',
+} as const;
+
+export type CreditsAdminControllerGrants200Item = {[key: string]: unknown};
+
+export type CreditsAdminControllerGrantBody = {
+  /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
+  amountUsd: string;
+  /**
+     * @minLength 3
+     * @maxLength 500
+     */
+  reason: string;
+  /**
+     * @minLength 8
+     * @maxLength 100
+     */
+  idempotencyKey: string;
+  /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$ */
+  expiresAt?: string;
+  /**
+     * @minimum 1
+     * @maximum 3650
+     */
+  validDays?: number;
+  /**
+     * @maxItems 200
+     * @items.minLength 1
+     * @items.maxLength 100
+     */
+  allowedModels?: string[];
+};
+
+export type CreditsAdminControllerGrant200 = {[key: string]: unknown};
+
+export type CreditsAdminControllerExpire200 = {[key: string]: unknown};
+
+export type WalletRefundsControllerQuote200 = {[key: string]: unknown};
+
+export type WalletRefundsControllerRequestBody = {
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  paymentId: string;
+  /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
+  amountUsd?: string;
+  /**
+     * @minLength 3
+     * @maxLength 500
+     */
+  reason?: string;
+};
+
+export type WalletRefundsControllerRequest200 = {[key: string]: unknown};
+
+export type WalletRefundsControllerListParams = {
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+};
+
+export type WalletRefundsControllerList200Item = {[key: string]: unknown};
+
+export type WalletRefundsControllerCreditNotesParams = {
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+};
+
+export type WalletRefundsControllerCreditNotes200Item = {[key: string]: unknown};
+
+export type RefundsAdminControllerListParams = {
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+  status?: RefundsAdminControllerListStatus;
+};
+
+export type RefundsAdminControllerListStatus = typeof RefundsAdminControllerListStatus[keyof typeof RefundsAdminControllerListStatus];
+
+
+export const RefundsAdminControllerListStatus = {
+  pending: 'pending',
+  processing: 'processing',
+  succeeded: 'succeeded',
+  failed: 'failed',
+  rejected: 'rejected',
+} as const;
+
+export type RefundsAdminControllerList200Item = {[key: string]: unknown};
+
+export type RefundsAdminControllerCreateBody = {
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  paymentId: string;
+  /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
+  amountUsd?: string;
+  /**
+     * @minLength 3
+     * @maxLength 500
+     */
+  reason?: string;
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  payoutReference?: string;
+};
+
+export type RefundsAdminControllerCreate200 = {[key: string]: unknown};
+
+export type RefundsAdminControllerQuote200 = {[key: string]: unknown};
+
+export type RefundsAdminControllerApproveBody = {
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  payoutReference?: string;
+};
+
+export type RefundsAdminControllerApprove200 = {[key: string]: unknown};
+
+export type RefundsAdminControllerRejectBody = {
+  /**
+     * @minLength 3
+     * @maxLength 500
+     */
+  reason: string;
+};
+
+export type RefundsAdminControllerReject200 = {[key: string]: unknown};
+
+export type RefundsAdminControllerCreditNotesParams = {
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+};
+
+export type RefundsAdminControllerCreditNotes200Item = {[key: string]: unknown};
+
+export type WalletGrowthControllerCheckParams = {
+  /** @pattern ^[A-Za-z0-9_-]{2,40}$ */
+  code: string;
+  /** @pattern ^\d{1,10}(\.\d{1,2})?$ */
+  amountUsd: string;
+};
+
+export type WalletGrowthControllerCheck200 = {[key: string]: unknown};
+
+export type WalletGrowthControllerReferral200 = {[key: string]: unknown};
+
+export type WalletGrowthControllerClaimBody = {
+  /**
+     * @minLength 4
+     * @maxLength 40
+     */
+  code: string;
+};
+
+export type WalletGrowthControllerClaim200 = {[key: string]: unknown};
+
+export type GrowthAdminControllerCoupons200Item = {[key: string]: unknown};
+
+export type GrowthAdminControllerCreateCouponBodyKind = typeof GrowthAdminControllerCreateCouponBodyKind[keyof typeof GrowthAdminControllerCreateCouponBodyKind];
+
+
+export const GrowthAdminControllerCreateCouponBodyKind = {
+  percent: 'percent',
+  amount: 'amount',
+} as const;
+
+export type GrowthAdminControllerCreateCouponBody = {
+  /** @pattern ^[A-Za-z0-9_-]{2,40}$ */
+  code: string;
+  kind: GrowthAdminControllerCreateCouponBodyKind;
+  /** @pattern ^\d{1,3}(\.\d{1,2})?$ */
+  percent?: string;
+  /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
+  amountUsd?: string;
+  /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
+  maxDiscountUsd?: string;
+  /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
+  minTopupUsd?: string;
+  /**
+     * @minimum 1
+     * @maximum 10000000
+     */
+  maxRedemptions?: number;
+  /**
+     * @minimum 1
+     * @maximum 1000
+     */
+  perOrganization?: number;
+  /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$ */
+  expiresAt?: string;
+};
+
+export type GrowthAdminControllerCreateCoupon200 = {[key: string]: unknown};
+
+export type GrowthAdminControllerUpdateCouponBody = {
+  active?: boolean;
+  /**
+     * @minimum 1
+     * @maximum 10000000
+     * @nullable
+     */
+  maxRedemptions?: number | null;
+  /**
+     * @nullable
+     * @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$
+     */
+  expiresAt?: string | null;
+};
+
+export type GrowthAdminControllerUpdateCoupon200 = {[key: string]: unknown};
+
+export type GrowthAdminControllerReferrals200Item = {[key: string]: unknown};
+
+export type GrowthAdminControllerSettle200 = {[key: string]: unknown};
+
 export type PortalControllerConfig200 = {[key: string]: unknown};
 
 export type PortalControllerMarket200 = {[key: string]: unknown};
@@ -7226,6 +8346,11 @@ export type PortalControllerSignupBody = {
      * @maxLength 100
      */
   organizationName?: string;
+  /**
+     * @minLength 1
+     * @maxLength 4096
+     */
+  captchaToken?: string;
 };
 
 export type PortalControllerSignup200User = {
@@ -7295,6 +8420,248 @@ export type PortalControllerOidcCallback200 = {
   expiresIn: number;
   user: PortalControllerOidcCallback200User;
 };
+
+export type PortalSigninControllerOauthStartBodyProvider = typeof PortalSigninControllerOauthStartBodyProvider[keyof typeof PortalSigninControllerOauthStartBodyProvider];
+
+
+export const PortalSigninControllerOauthStartBodyProvider = {
+  oidc: 'oidc',
+  google: 'google',
+  github: 'github',
+} as const;
+
+export type PortalSigninControllerOauthStartBody = {
+  provider: PortalSigninControllerOauthStartBodyProvider;
+};
+
+export type PortalSigninControllerOauthStart200 = {
+  authorizationUrl: string;
+};
+
+export type PortalSigninControllerOauthCallbackParams = {
+  /**
+   * @minLength 1
+   * @maxLength 4096
+   */
+  code: string;
+  /**
+   * @minLength 1
+   * @maxLength 512
+   */
+  state: string;
+};
+
+export type PortalSigninControllerOauthCallback200User = {
+  id: string;
+  email: string;
+  name: string;
+};
+
+export type PortalSigninControllerOauthCallback200 = {
+  accessToken: string;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  expiresIn: number;
+  user: PortalSigninControllerOauthCallback200User;
+};
+
+export type PortalSigninControllerTelegramBody = {
+  id: string | number;
+  auth_date: string | number;
+  /**
+     * @minLength 64
+     * @maxLength 64
+     */
+  hash: string;
+  /** @maxLength 256 */
+  first_name?: string;
+  /** @maxLength 256 */
+  last_name?: string;
+  /** @maxLength 64 */
+  username?: string;
+  /** @maxLength 1024 */
+  photo_url?: string;
+};
+
+export type PortalSigninControllerTelegram200User = {
+  id: string;
+  email: string;
+  name: string;
+};
+
+export type PortalSigninControllerTelegram200 = {
+  accessToken: string;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  expiresIn: number;
+  user: PortalSigninControllerTelegram200User;
+};
+
+export type PortalSigninControllerPhoneStartBody = {
+  /**
+     * @minLength 8
+     * @maxLength 32
+     */
+  phone: string;
+  /**
+     * @minLength 1
+     * @maxLength 4096
+     */
+  captchaToken?: string;
+};
+
+export type PortalSigninControllerPhoneStart200 = {
+  challengeId: string;
+  /** The number, partly masked */
+  phone: string;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  expiresInSeconds: number;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  resendAfterSeconds: number;
+};
+
+export type PortalSigninControllerPhoneVerifyBody = {
+  /**
+     * @minLength 1
+     * @maxLength 64
+     */
+  challengeId: string;
+  /**
+     * @minLength 4
+     * @maxLength 12
+     */
+  code: string;
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  name?: string;
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  organizationName?: string;
+};
+
+export type PortalSigninControllerPhoneVerify200User = {
+  id: string;
+  email: string;
+  name: string;
+};
+
+export type PortalSigninControllerPhoneVerify200 = {
+  accessToken: string;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  expiresIn: number;
+  user: PortalSigninControllerPhoneVerify200User;
+  created: boolean;
+};
+
+export type PortalSigninControllerPhoneLinkStartBody = {
+  /**
+     * @minLength 8
+     * @maxLength 32
+     */
+  phone: string;
+};
+
+export type PortalSigninControllerPhoneLinkStart200 = {
+  challengeId: string;
+  /** The number, partly masked */
+  phone: string;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  expiresInSeconds: number;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  resendAfterSeconds: number;
+};
+
+export type PortalSigninControllerPhoneLinkVerifyBody = {
+  /**
+     * @minLength 1
+     * @maxLength 64
+     */
+  challengeId: string;
+  /**
+     * @minLength 4
+     * @maxLength 12
+     */
+  code: string;
+};
+
+export type PortalSigninControllerPhoneLinkVerify200 = {
+  verified: true;
+  phone: string;
+};
+
+export type PublicModelsControllerListParams = {
+  /** @maxLength 100 */
+  q?: string;
+  /** @maxLength 1000 */
+  capabilities?: string;
+  /** @maxLength 50 */
+  provider?: string;
+  /** @minimum 0 */
+  maxInputPrice?: number;
+  /**
+   * @minimum 0
+   * @maximum 9007199254740991
+   */
+  minContext?: number;
+  sort?: PublicModelsControllerListSort;
+};
+
+export type PublicModelsControllerListSort = typeof PublicModelsControllerListSort[keyof typeof PublicModelsControllerListSort];
+
+
+export const PublicModelsControllerListSort = {
+  name: 'name',
+  price: 'price',
+  context: 'context',
+  uptime: 'uptime',
+  latency: 'latency',
+  speed: 'speed',
+} as const;
+
+export type PublicModelsControllerList200 = {[key: string]: unknown};
+
+export type PublicModelsControllerCompareParams = {
+  /**
+   * @minLength 1
+   * @maxLength 1000
+   */
+  slugs: string;
+};
+
+export type PublicModelsControllerCompare200 = {[key: string]: unknown};
+
+export type PublicModelsControllerDetailParams = {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  slug: string;
+};
+
+export type PublicModelsControllerDetail200 = {[key: string]: unknown};
 
 export type McpControllerList200Item = {[key: string]: unknown};
 
@@ -8252,6 +9619,11 @@ export type SecurityControllerRotate200 = {
      * @maximum 9007199254740991
      */
   mfaSecrets: number;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  customerKeys: number;
 };
 
 export type SecurityControllerAuditParams = {
@@ -11073,6 +12445,651 @@ export type AutoRoutingPoliciesControllerPutKey200 = {
   updatedAt: string;
 };
 
+export type ProvisioningControllerListParams = {
+  projectId?: string;
+  includeInactive?: ProvisioningControllerListIncludeInactive;
+};
+
+export type ProvisioningControllerListIncludeInactive = typeof ProvisioningControllerListIncludeInactive[keyof typeof ProvisioningControllerListIncludeInactive];
+
+
+export const ProvisioningControllerListIncludeInactive = {
+  true: 'true',
+  false: 'false',
+} as const;
+
+export type ProvisioningControllerList200Item = {[key: string]: unknown};
+
+export type ProvisioningControllerCreateBodyRepairItem = typeof ProvisioningControllerCreateBodyRepairItem[keyof typeof ProvisioningControllerCreateBodyRepairItem];
+
+
+export const ProvisioningControllerCreateBodyRepairItem = {
+  json: 'json',
+  tools: 'tools',
+} as const;
+
+export type ProvisioningControllerCreateBodyMcpAdmin = typeof ProvisioningControllerCreateBodyMcpAdmin[keyof typeof ProvisioningControllerCreateBodyMcpAdmin];
+
+
+export const ProvisioningControllerCreateBodyMcpAdmin = {
+  none: 'none',
+  read: 'read',
+  write: 'write',
+} as const;
+
+export type ProvisioningControllerCreateBodyBudgetsItemPeriod = typeof ProvisioningControllerCreateBodyBudgetsItemPeriod[keyof typeof ProvisioningControllerCreateBodyBudgetsItemPeriod];
+
+
+export const ProvisioningControllerCreateBodyBudgetsItemPeriod = {
+  daily: 'daily',
+  weekly: 'weekly',
+  monthly: 'monthly',
+  yearly: 'yearly',
+} as const;
+
+export type ProvisioningControllerCreateBodyBudgetsItem = {
+  period: ProvisioningControllerCreateBodyBudgetsItemPeriod;
+  /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
+  limitUsd?: string;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  limitTokens?: number;
+  /**
+     * @maxItems 10
+     * @items.minimum 1
+     * @items.maximum 100
+     */
+  alertThresholds?: number[];
+};
+
+export type ProvisioningControllerCreateBodyModelLimitsItemBudgetsItemPeriod = typeof ProvisioningControllerCreateBodyModelLimitsItemBudgetsItemPeriod[keyof typeof ProvisioningControllerCreateBodyModelLimitsItemBudgetsItemPeriod];
+
+
+export const ProvisioningControllerCreateBodyModelLimitsItemBudgetsItemPeriod = {
+  daily: 'daily',
+  weekly: 'weekly',
+  monthly: 'monthly',
+  yearly: 'yearly',
+} as const;
+
+export type ProvisioningControllerCreateBodyModelLimitsItemBudgetsItem = {
+  period: ProvisioningControllerCreateBodyModelLimitsItemBudgetsItemPeriod;
+  /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
+  limitUsd?: string;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  limitTokens?: number;
+  /**
+     * @maxItems 10
+     * @items.minimum 1
+     * @items.maximum 100
+     */
+  alertThresholds?: number[];
+};
+
+export type ProvisioningControllerCreateBodyModelLimitsItem = {
+  /**
+     * @minLength 1
+     * @maxLength 128
+     * @pattern ^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$
+     */
+  model: string;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     * @nullable
+     */
+  rpm?: number | null;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     * @nullable
+     */
+  tpm?: number | null;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     * @nullable
+     */
+  inputTpm?: number | null;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     * @nullable
+     */
+  outputTpm?: number | null;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     * @nullable
+     */
+  maxConcurrency?: number | null;
+  /** @maxItems 4 */
+  budgets?: ProvisioningControllerCreateBodyModelLimitsItemBudgetsItem[];
+};
+
+export type ProvisioningControllerCreateBody = {
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  name: string;
+  /**
+     * @maxItems 200
+     * @items.minLength 1
+     * @items.maxLength 128
+     */
+  allowedModels?: string[];
+  /**
+     * @maxItems 200
+     * @items.pattern ^(\*|[a-z0-9][a-z0-9-]{0,40}__(\*|[A-Za-z0-9_.-]{1,128}))$
+     */
+  mcpTools?: string[];
+  /**
+     * @maxItems 100
+     * @items.maxLength 64
+     */
+  ipAllowlist?: string[];
+  /** @maxItems 2 */
+  repair?: ProvisioningControllerCreateBodyRepairItem[];
+  /**
+     * @maxItems 100
+     * @items.pattern ^(\*|[a-z0-9][a-z0-9-]{0,62})$
+     */
+  passthroughProviders?: string[];
+  mcpAdmin?: ProvisioningControllerCreateBodyMcpAdmin;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     * @nullable
+     */
+  rpm?: number | null;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     * @nullable
+     */
+  tpm?: number | null;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     * @nullable
+     */
+  inputTpm?: number | null;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     * @nullable
+     */
+  outputTpm?: number | null;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     * @nullable
+     */
+  maxConcurrency?: number | null;
+  /**
+     * @nullable
+     * @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$
+     */
+  expiresAt?: string | null;
+  /** @maxItems 4 */
+  budgets?: ProvisioningControllerCreateBodyBudgetsItem[];
+  /**
+     * @maxItems 10
+     * @items.pattern ^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$
+     */
+  tags?: string[];
+  /**
+     * @nullable
+     * @pattern ^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$
+     */
+  costCenter?: string | null;
+  /** @maxItems 50 */
+  modelLimits?: ProvisioningControllerCreateBodyModelLimitsItem[];
+  /** @minLength 1 */
+  projectId?: string;
+};
+
+export type ProvisioningControllerCreate200 = {[key: string]: unknown};
+
+export type ProvisioningControllerGet200 = {[key: string]: unknown};
+
+export type ProvisioningControllerUpdateBodyRepairItem = typeof ProvisioningControllerUpdateBodyRepairItem[keyof typeof ProvisioningControllerUpdateBodyRepairItem];
+
+
+export const ProvisioningControllerUpdateBodyRepairItem = {
+  json: 'json',
+  tools: 'tools',
+} as const;
+
+export type ProvisioningControllerUpdateBodyMcpAdmin = typeof ProvisioningControllerUpdateBodyMcpAdmin[keyof typeof ProvisioningControllerUpdateBodyMcpAdmin];
+
+
+export const ProvisioningControllerUpdateBodyMcpAdmin = {
+  none: 'none',
+  read: 'read',
+  write: 'write',
+} as const;
+
+export type ProvisioningControllerUpdateBodyBudgetsItemPeriod = typeof ProvisioningControllerUpdateBodyBudgetsItemPeriod[keyof typeof ProvisioningControllerUpdateBodyBudgetsItemPeriod];
+
+
+export const ProvisioningControllerUpdateBodyBudgetsItemPeriod = {
+  daily: 'daily',
+  weekly: 'weekly',
+  monthly: 'monthly',
+  yearly: 'yearly',
+} as const;
+
+export type ProvisioningControllerUpdateBodyBudgetsItem = {
+  period: ProvisioningControllerUpdateBodyBudgetsItemPeriod;
+  /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
+  limitUsd?: string;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  limitTokens?: number;
+  /**
+     * @maxItems 10
+     * @items.minimum 1
+     * @items.maximum 100
+     */
+  alertThresholds?: number[];
+};
+
+export type ProvisioningControllerUpdateBodyModelLimitsItemBudgetsItemPeriod = typeof ProvisioningControllerUpdateBodyModelLimitsItemBudgetsItemPeriod[keyof typeof ProvisioningControllerUpdateBodyModelLimitsItemBudgetsItemPeriod];
+
+
+export const ProvisioningControllerUpdateBodyModelLimitsItemBudgetsItemPeriod = {
+  daily: 'daily',
+  weekly: 'weekly',
+  monthly: 'monthly',
+  yearly: 'yearly',
+} as const;
+
+export type ProvisioningControllerUpdateBodyModelLimitsItemBudgetsItem = {
+  period: ProvisioningControllerUpdateBodyModelLimitsItemBudgetsItemPeriod;
+  /** @pattern ^\d{1,10}(\.\d{1,8})?$ */
+  limitUsd?: string;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  limitTokens?: number;
+  /**
+     * @maxItems 10
+     * @items.minimum 1
+     * @items.maximum 100
+     */
+  alertThresholds?: number[];
+};
+
+export type ProvisioningControllerUpdateBodyModelLimitsItem = {
+  /**
+     * @minLength 1
+     * @maxLength 128
+     * @pattern ^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$
+     */
+  model: string;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     * @nullable
+     */
+  rpm?: number | null;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     * @nullable
+     */
+  tpm?: number | null;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     * @nullable
+     */
+  inputTpm?: number | null;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     * @nullable
+     */
+  outputTpm?: number | null;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     * @nullable
+     */
+  maxConcurrency?: number | null;
+  /** @maxItems 4 */
+  budgets?: ProvisioningControllerUpdateBodyModelLimitsItemBudgetsItem[];
+};
+
+export type ProvisioningControllerUpdateBody = {
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  name?: string;
+  /**
+     * @maxItems 200
+     * @items.minLength 1
+     * @items.maxLength 128
+     */
+  allowedModels?: string[];
+  /**
+     * @maxItems 200
+     * @items.pattern ^(\*|[a-z0-9][a-z0-9-]{0,40}__(\*|[A-Za-z0-9_.-]{1,128}))$
+     */
+  mcpTools?: string[];
+  /**
+     * @maxItems 100
+     * @items.maxLength 64
+     */
+  ipAllowlist?: string[];
+  /** @maxItems 2 */
+  repair?: ProvisioningControllerUpdateBodyRepairItem[];
+  /**
+     * @maxItems 100
+     * @items.pattern ^(\*|[a-z0-9][a-z0-9-]{0,62})$
+     */
+  passthroughProviders?: string[];
+  mcpAdmin?: ProvisioningControllerUpdateBodyMcpAdmin;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     * @nullable
+     */
+  rpm?: number | null;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     * @nullable
+     */
+  tpm?: number | null;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     * @nullable
+     */
+  inputTpm?: number | null;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     * @nullable
+     */
+  outputTpm?: number | null;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     * @nullable
+     */
+  maxConcurrency?: number | null;
+  /**
+     * @nullable
+     * @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$
+     */
+  expiresAt?: string | null;
+  /** @maxItems 4 */
+  budgets?: ProvisioningControllerUpdateBodyBudgetsItem[];
+  /**
+     * @maxItems 10
+     * @items.pattern ^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$
+     */
+  tags?: string[];
+  /**
+     * @nullable
+     * @pattern ^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$
+     */
+  costCenter?: string | null;
+  /** @maxItems 50 */
+  modelLimits?: ProvisioningControllerUpdateBodyModelLimitsItem[];
+};
+
+export type ProvisioningControllerUpdate200 = {[key: string]: unknown};
+
+export type ProvisioningControllerRevoke200 = {[key: string]: unknown};
+
+export type ProvisioningControllerBalance200Currency = typeof ProvisioningControllerBalance200Currency[keyof typeof ProvisioningControllerBalance200Currency];
+
+
+export const ProvisioningControllerBalance200Currency = {
+  USD: 'USD',
+} as const;
+
+export type ProvisioningControllerBalance200 = {
+  currency: ProvisioningControllerBalance200Currency;
+  prepaid: boolean;
+  balanceUsd: string;
+  heldUsd: string;
+  availableUsd: string;
+};
+
+export type ProvisioningControllerUsageReportParams = {
+  /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))$ */
+  from?: string;
+  /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))$ */
+  to?: string;
+};
+
+export type ProvisioningControllerUsageReport200 = {[key: string]: unknown};
+
+export type ManagementKeysControllerList200Item = {
+  id: string;
+  name: string;
+  prefix: string;
+  allowedIps: string[];
+  /** @nullable */
+  expiresAt: string | null;
+  /** @nullable */
+  lastUsedAt: string | null;
+  createdAt: string;
+};
+
+export type ManagementKeysControllerCreateBody = {
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  name: string;
+  /**
+     * @minimum 1
+     * @maximum 730
+     * @nullable
+     */
+  expiresInDays?: number | null;
+  /**
+     * @maxItems 50
+     * @items.maxLength 64
+     */
+  allowedIps?: string[];
+};
+
+export type ManagementKeysControllerCreate200 = {
+  id: string;
+  name: string;
+  prefix: string;
+  allowedIps: string[];
+  /** @nullable */
+  expiresAt: string | null;
+  /** @nullable */
+  lastUsedAt: string | null;
+  createdAt: string;
+  scopes: string[];
+  key: string;
+};
+
+export type ByokControllerOverview200ProvidersItem = {
+  id: string;
+  slug: string;
+  name: string;
+  type: string;
+  models: string[];
+};
+
+/**
+ * @nullable
+ */
+export type ByokControllerOverview200KeysItemProvider = {
+  slug: string;
+  name: string;
+} | null;
+
+export type ByokControllerOverview200KeysItem = {
+  id: string;
+  providerId: string;
+  /** @nullable */
+  provider: ByokControllerOverview200KeysItemProvider;
+  name: string;
+  secret: string;
+  /** @nullable */
+  baseUrl: string | null;
+  enabled: boolean;
+  fallback: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ByokControllerOverview200 = {
+  enabled: boolean;
+  feePercent: string;
+  providers: ByokControllerOverview200ProvidersItem[];
+  keys: ByokControllerOverview200KeysItem[];
+};
+
+export type ByokControllerCreateBody = {
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  providerId: string;
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  name?: string;
+  /**
+     * @minLength 8
+     * @maxLength 4000
+     */
+  secret: string;
+  /**
+     * @maxLength 500
+     * @nullable
+     */
+  baseUrl?: string | null;
+  fallback?: boolean;
+  enabled?: boolean;
+};
+
+/**
+ * @nullable
+ */
+export type ByokControllerCreate200Provider = {
+  slug: string;
+  name: string;
+} | null;
+
+export type ByokControllerCreate200 = {
+  id: string;
+  providerId: string;
+  /** @nullable */
+  provider: ByokControllerCreate200Provider;
+  name: string;
+  secret: string;
+  /** @nullable */
+  baseUrl: string | null;
+  enabled: boolean;
+  fallback: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ByokControllerUpdateBody = {
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  name?: string;
+  /**
+     * @minLength 8
+     * @maxLength 4000
+     */
+  secret?: string;
+  /**
+     * @maxLength 500
+     * @nullable
+     */
+  baseUrl?: string | null;
+  fallback?: boolean;
+  enabled?: boolean;
+};
+
+/**
+ * @nullable
+ */
+export type ByokControllerUpdate200Provider = {
+  slug: string;
+  name: string;
+} | null;
+
+export type ByokControllerUpdate200 = {
+  id: string;
+  providerId: string;
+  /** @nullable */
+  provider: ByokControllerUpdate200Provider;
+  name: string;
+  secret: string;
+  /** @nullable */
+  baseUrl: string | null;
+  enabled: boolean;
+  fallback: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ByokAdminControllerGet200 = {
+  enabled: boolean;
+  feePercent: string;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  keys: number;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  customers: number;
+};
+
+export type ByokAdminControllerPutBody = {
+  enabled?: boolean;
+  /** @pattern ^(100(\.0{1,4})?|\d{1,2}(\.\d{1,4})?)$ */
+  feePercent?: string;
+};
+
+export type ByokAdminControllerPut200 = {
+  enabled: boolean;
+  feePercent: string;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  keys: number;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  customers: number;
+};
+
 type AwaitedInput<T> = PromiseLike<T> | T;
 
       type Awaited<O> = O extends AwaitedInput<infer T> ? T : never;
@@ -11297,6 +13314,86 @@ export function useAuthControllerSetup<TData = Awaited<ReturnType<typeof authCon
 
 
 
+
+export type authControllerCaptchaConfigResponse200 = {
+  data: AuthControllerCaptchaConfig200
+  status: 200
+}
+
+export type authControllerCaptchaConfigResponseSuccess = (authControllerCaptchaConfigResponse200) & {
+  headers: Headers;
+};
+;
+
+export type authControllerCaptchaConfigResponse = (authControllerCaptchaConfigResponseSuccess)
+
+export const getAuthControllerCaptchaConfigUrl = () => {
+
+
+
+
+  return `/api/v1/auth/captcha`
+}
+
+export const authControllerCaptchaConfig = async ( options?: Parameters<typeof orvalFetch>[1]): Promise<authControllerCaptchaConfigResponse> => {
+
+  return orvalFetch<authControllerCaptchaConfigResponse>(getAuthControllerCaptchaConfigUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getAuthControllerCaptchaConfigMutationKey = () => ['authControllerCaptchaConfig'] as const;
+
+export const getAuthControllerCaptchaConfigMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authControllerCaptchaConfig>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof authControllerCaptchaConfig>>, TError,void, TContext> => {
+
+const mutationKey = getAuthControllerCaptchaConfigMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof authControllerCaptchaConfig>>, void> = () => {
+
+
+          return  authControllerCaptchaConfig(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AuthControllerCaptchaConfigMutationResult = NonNullable<Awaited<ReturnType<typeof authControllerCaptchaConfig>>>
+
+    export type AuthControllerCaptchaConfigMutationError = unknown
+
+
+    export const useAuthControllerCaptchaConfig = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authControllerCaptchaConfig>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof authControllerCaptchaConfig>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getAuthControllerCaptchaConfigMutationOptions(options), queryClient);
+    }
 
 export type authControllerLoginResponse200 = {
   data: AuthControllerLogin200
@@ -18506,6 +20603,142 @@ export function useModelsControllerRemove<TData = Awaited<ReturnType<typeof mode
 
 
 
+export type modelsControllerPreviewSaleResponse200 = {
+  data: ModelsControllerPreviewSale200
+  status: 200
+}
+
+export type modelsControllerPreviewSaleResponseSuccess = (modelsControllerPreviewSaleResponse200) & {
+  headers: Headers;
+};
+;
+
+export type modelsControllerPreviewSaleResponse = (modelsControllerPreviewSaleResponseSuccess)
+
+export const getModelsControllerPreviewSaleUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/models/${id}/sale-preview`
+}
+
+export const modelsControllerPreviewSale = async (orgId: string,
+    id: string,
+    modelsControllerPreviewSaleBody: ModelsControllerPreviewSaleBody, options?: Parameters<typeof orvalFetch>[1]): Promise<modelsControllerPreviewSaleResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<modelsControllerPreviewSaleResponse>(getModelsControllerPreviewSaleUrl(orgId,id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(modelsControllerPreviewSaleBody)
+  }
+);}
+
+
+
+
+
+export const getModelsControllerPreviewSaleQueryKey = (orgId: string,
+    id: string,
+    modelsControllerPreviewSaleBody?: ModelsControllerPreviewSaleBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/models/${id}/sale-preview`, modelsControllerPreviewSaleBody
+    ] as const;
+    }
+
+
+export const getModelsControllerPreviewSaleQueryOptions = <TData = Awaited<ReturnType<typeof modelsControllerPreviewSale>>, TError = unknown>(orgId: string,
+    id: string,
+    modelsControllerPreviewSaleBody: ModelsControllerPreviewSaleBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof modelsControllerPreviewSale>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getModelsControllerPreviewSaleQueryKey(orgId,id,modelsControllerPreviewSaleBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof modelsControllerPreviewSale>>> = ({ signal }) => modelsControllerPreviewSale(orgId,id,modelsControllerPreviewSaleBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof modelsControllerPreviewSale>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ModelsControllerPreviewSaleQueryResult = NonNullable<Awaited<ReturnType<typeof modelsControllerPreviewSale>>>
+export type ModelsControllerPreviewSaleQueryError = unknown
+
+
+export function useModelsControllerPreviewSale<TData = Awaited<ReturnType<typeof modelsControllerPreviewSale>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    modelsControllerPreviewSaleBody: ModelsControllerPreviewSaleBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof modelsControllerPreviewSale>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof modelsControllerPreviewSale>>,
+          TError,
+          Awaited<ReturnType<typeof modelsControllerPreviewSale>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useModelsControllerPreviewSale<TData = Awaited<ReturnType<typeof modelsControllerPreviewSale>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    modelsControllerPreviewSaleBody: ModelsControllerPreviewSaleBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof modelsControllerPreviewSale>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof modelsControllerPreviewSale>>,
+          TError,
+          Awaited<ReturnType<typeof modelsControllerPreviewSale>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useModelsControllerPreviewSale<TData = Awaited<ReturnType<typeof modelsControllerPreviewSale>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    modelsControllerPreviewSaleBody: ModelsControllerPreviewSaleBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof modelsControllerPreviewSale>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useModelsControllerPreviewSale<TData = Awaited<ReturnType<typeof modelsControllerPreviewSale>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    modelsControllerPreviewSaleBody: ModelsControllerPreviewSaleBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof modelsControllerPreviewSale>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getModelsControllerPreviewSaleQueryOptions(orgId,id,modelsControllerPreviewSaleBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export type modelsControllerAliasesResponse200 = {
   data: ModelsControllerAliases200Item[]
   status: 200
@@ -21599,6 +23832,2839 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       return useMutation(getLiveControllerStreamMutationOptions(options), queryClient);
     }
 
+export type requestLookupControllerFindResponse200 = {
+  data: RequestLookupControllerFind200
+  status: 200
+}
+
+export type requestLookupControllerFindResponseSuccess = (requestLookupControllerFindResponse200) & {
+  headers: Headers;
+};
+;
+
+export type requestLookupControllerFindResponse = (requestLookupControllerFindResponseSuccess)
+
+export const getRequestLookupControllerFindUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/requests/${id}`
+}
+
+export const requestLookupControllerFind = async (orgId: string,
+    id: string, options?: Parameters<typeof orvalFetch>[1]): Promise<requestLookupControllerFindResponse> => {
+
+  return orvalFetch<requestLookupControllerFindResponse>(getRequestLookupControllerFindUrl(orgId,id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getRequestLookupControllerFindMutationKey = () => ['requestLookupControllerFind'] as const;
+
+export const getRequestLookupControllerFindMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof requestLookupControllerFind>>, TError,RequestLookupControllerFindMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof requestLookupControllerFind>>, TError,RequestLookupControllerFindMutationVariables, TContext> => {
+
+const mutationKey = getRequestLookupControllerFindMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof requestLookupControllerFind>>, RequestLookupControllerFindMutationVariables> = (props) => {
+          const {orgId,id} = props ?? {};
+
+          return  requestLookupControllerFind(orgId,id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RequestLookupControllerFindMutationResult = NonNullable<Awaited<ReturnType<typeof requestLookupControllerFind>>>
+
+    export type RequestLookupControllerFindMutationError = unknown
+    export type RequestLookupControllerFindMutationVariables = {orgId: string;id: string}
+
+    export const useRequestLookupControllerFind = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof requestLookupControllerFind>>, TError,RequestLookupControllerFindMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof requestLookupControllerFind>>,
+        TError,
+        RequestLookupControllerFindMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRequestLookupControllerFindMutationOptions(options), queryClient);
+    }
+
+export type publicStatusControllerStatusResponse200 = {
+  data: PublicStatusControllerStatus200
+  status: 200
+}
+
+export type publicStatusControllerStatusResponseSuccess = (publicStatusControllerStatusResponse200) & {
+  headers: Headers;
+};
+;
+
+export type publicStatusControllerStatusResponse = (publicStatusControllerStatusResponseSuccess)
+
+export const getPublicStatusControllerStatusUrl = () => {
+
+
+
+
+  return `/api/v1/portal/status`
+}
+
+export const publicStatusControllerStatus = async ( options?: Parameters<typeof orvalFetch>[1]): Promise<publicStatusControllerStatusResponse> => {
+
+  return orvalFetch<publicStatusControllerStatusResponse>(getPublicStatusControllerStatusUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getPublicStatusControllerStatusMutationKey = () => ['publicStatusControllerStatus'] as const;
+
+export const getPublicStatusControllerStatusMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof publicStatusControllerStatus>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof publicStatusControllerStatus>>, TError,void, TContext> => {
+
+const mutationKey = getPublicStatusControllerStatusMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof publicStatusControllerStatus>>, void> = () => {
+
+
+          return  publicStatusControllerStatus(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PublicStatusControllerStatusMutationResult = NonNullable<Awaited<ReturnType<typeof publicStatusControllerStatus>>>
+
+    export type PublicStatusControllerStatusMutationError = unknown
+
+
+    export const usePublicStatusControllerStatus = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof publicStatusControllerStatus>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof publicStatusControllerStatus>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getPublicStatusControllerStatusMutationOptions(options), queryClient);
+    }
+
+export type publicStatusControllerRssResponse200 = {
+  data: string
+  status: 200
+}
+
+export type publicStatusControllerRssResponseSuccess = (publicStatusControllerRssResponse200) & {
+  headers: Headers;
+};
+;
+
+export type publicStatusControllerRssResponse = (publicStatusControllerRssResponseSuccess)
+
+export const getPublicStatusControllerRssUrl = () => {
+
+
+
+
+  return `/api/v1/portal/status/rss`
+}
+
+export const publicStatusControllerRss = async ( options?: Parameters<typeof orvalFetch>[1]): Promise<publicStatusControllerRssResponse> => {
+
+  return orvalFetch<publicStatusControllerRssResponse>(getPublicStatusControllerRssUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getPublicStatusControllerRssMutationKey = () => ['publicStatusControllerRss'] as const;
+
+export const getPublicStatusControllerRssMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof publicStatusControllerRss>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof publicStatusControllerRss>>, TError,void, TContext> => {
+
+const mutationKey = getPublicStatusControllerRssMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof publicStatusControllerRss>>, void> = () => {
+
+
+          return  publicStatusControllerRss(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PublicStatusControllerRssMutationResult = NonNullable<Awaited<ReturnType<typeof publicStatusControllerRss>>>
+
+    export type PublicStatusControllerRssMutationError = unknown
+
+
+    export const usePublicStatusControllerRss = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof publicStatusControllerRss>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof publicStatusControllerRss>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getPublicStatusControllerRssMutationOptions(options), queryClient);
+    }
+
+export type publicStatusControllerSubscribeResponse200 = {
+  data: PublicStatusControllerSubscribe200
+  status: 200
+}
+
+export type publicStatusControllerSubscribeResponseSuccess = (publicStatusControllerSubscribeResponse200) & {
+  headers: Headers;
+};
+;
+
+export type publicStatusControllerSubscribeResponse = (publicStatusControllerSubscribeResponseSuccess)
+
+export const getPublicStatusControllerSubscribeUrl = () => {
+
+
+
+
+  return `/api/v1/portal/status/subscriptions`
+}
+
+export const publicStatusControllerSubscribe = async (publicStatusControllerSubscribeBody: PublicStatusControllerSubscribeBody, options?: Parameters<typeof orvalFetch>[1]): Promise<publicStatusControllerSubscribeResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<publicStatusControllerSubscribeResponse>(getPublicStatusControllerSubscribeUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(publicStatusControllerSubscribeBody)
+  }
+);}
+
+
+
+
+
+export const getPublicStatusControllerSubscribeQueryKey = (publicStatusControllerSubscribeBody?: PublicStatusControllerSubscribeBody,) => {
+    return [
+    'POST', `/api/v1/portal/status/subscriptions`, publicStatusControllerSubscribeBody
+    ] as const;
+    }
+
+
+export const getPublicStatusControllerSubscribeQueryOptions = <TData = Awaited<ReturnType<typeof publicStatusControllerSubscribe>>, TError = unknown>(publicStatusControllerSubscribeBody: PublicStatusControllerSubscribeBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof publicStatusControllerSubscribe>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getPublicStatusControllerSubscribeQueryKey(publicStatusControllerSubscribeBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof publicStatusControllerSubscribe>>> = ({ signal }) => publicStatusControllerSubscribe(publicStatusControllerSubscribeBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof publicStatusControllerSubscribe>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type PublicStatusControllerSubscribeQueryResult = NonNullable<Awaited<ReturnType<typeof publicStatusControllerSubscribe>>>
+export type PublicStatusControllerSubscribeQueryError = unknown
+
+
+export function usePublicStatusControllerSubscribe<TData = Awaited<ReturnType<typeof publicStatusControllerSubscribe>>, TError = unknown>(
+ publicStatusControllerSubscribeBody: PublicStatusControllerSubscribeBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof publicStatusControllerSubscribe>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof publicStatusControllerSubscribe>>,
+          TError,
+          Awaited<ReturnType<typeof publicStatusControllerSubscribe>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePublicStatusControllerSubscribe<TData = Awaited<ReturnType<typeof publicStatusControllerSubscribe>>, TError = unknown>(
+ publicStatusControllerSubscribeBody: PublicStatusControllerSubscribeBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof publicStatusControllerSubscribe>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof publicStatusControllerSubscribe>>,
+          TError,
+          Awaited<ReturnType<typeof publicStatusControllerSubscribe>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePublicStatusControllerSubscribe<TData = Awaited<ReturnType<typeof publicStatusControllerSubscribe>>, TError = unknown>(
+ publicStatusControllerSubscribeBody: PublicStatusControllerSubscribeBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof publicStatusControllerSubscribe>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function usePublicStatusControllerSubscribe<TData = Awaited<ReturnType<typeof publicStatusControllerSubscribe>>, TError = unknown>(
+ publicStatusControllerSubscribeBody: PublicStatusControllerSubscribeBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof publicStatusControllerSubscribe>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getPublicStatusControllerSubscribeQueryOptions(publicStatusControllerSubscribeBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type publicStatusControllerUnsubscribeResponse204 = {
+  data: void
+  status: 204
+}
+
+export type publicStatusControllerUnsubscribeResponseSuccess = (publicStatusControllerUnsubscribeResponse204) & {
+  headers: Headers;
+};
+;
+
+export type publicStatusControllerUnsubscribeResponse = (publicStatusControllerUnsubscribeResponseSuccess)
+
+export const getPublicStatusControllerUnsubscribeUrl = () => {
+
+
+
+
+  return `/api/v1/portal/status/unsubscribe`
+}
+
+export const publicStatusControllerUnsubscribe = async (publicStatusControllerUnsubscribeBody: PublicStatusControllerUnsubscribeBody, options?: Parameters<typeof orvalFetch>[1]): Promise<publicStatusControllerUnsubscribeResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<publicStatusControllerUnsubscribeResponse>(getPublicStatusControllerUnsubscribeUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(publicStatusControllerUnsubscribeBody)
+  }
+);}
+
+
+
+
+
+export const getPublicStatusControllerUnsubscribeQueryKey = (publicStatusControllerUnsubscribeBody?: PublicStatusControllerUnsubscribeBody,) => {
+    return [
+    'POST', `/api/v1/portal/status/unsubscribe`, publicStatusControllerUnsubscribeBody
+    ] as const;
+    }
+
+
+export const getPublicStatusControllerUnsubscribeQueryOptions = <TData = Awaited<ReturnType<typeof publicStatusControllerUnsubscribe>>, TError = unknown>(publicStatusControllerUnsubscribeBody: PublicStatusControllerUnsubscribeBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof publicStatusControllerUnsubscribe>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getPublicStatusControllerUnsubscribeQueryKey(publicStatusControllerUnsubscribeBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof publicStatusControllerUnsubscribe>>> = ({ signal }) => publicStatusControllerUnsubscribe(publicStatusControllerUnsubscribeBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof publicStatusControllerUnsubscribe>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type PublicStatusControllerUnsubscribeQueryResult = NonNullable<Awaited<ReturnType<typeof publicStatusControllerUnsubscribe>>>
+export type PublicStatusControllerUnsubscribeQueryError = unknown
+
+
+export function usePublicStatusControllerUnsubscribe<TData = Awaited<ReturnType<typeof publicStatusControllerUnsubscribe>>, TError = unknown>(
+ publicStatusControllerUnsubscribeBody: PublicStatusControllerUnsubscribeBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof publicStatusControllerUnsubscribe>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof publicStatusControllerUnsubscribe>>,
+          TError,
+          Awaited<ReturnType<typeof publicStatusControllerUnsubscribe>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePublicStatusControllerUnsubscribe<TData = Awaited<ReturnType<typeof publicStatusControllerUnsubscribe>>, TError = unknown>(
+ publicStatusControllerUnsubscribeBody: PublicStatusControllerUnsubscribeBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof publicStatusControllerUnsubscribe>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof publicStatusControllerUnsubscribe>>,
+          TError,
+          Awaited<ReturnType<typeof publicStatusControllerUnsubscribe>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePublicStatusControllerUnsubscribe<TData = Awaited<ReturnType<typeof publicStatusControllerUnsubscribe>>, TError = unknown>(
+ publicStatusControllerUnsubscribeBody: PublicStatusControllerUnsubscribeBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof publicStatusControllerUnsubscribe>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function usePublicStatusControllerUnsubscribe<TData = Awaited<ReturnType<typeof publicStatusControllerUnsubscribe>>, TError = unknown>(
+ publicStatusControllerUnsubscribeBody: PublicStatusControllerUnsubscribeBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof publicStatusControllerUnsubscribe>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getPublicStatusControllerUnsubscribeQueryOptions(publicStatusControllerUnsubscribeBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type statusAdminControllerIncidentsResponse200 = {
+  data: StatusAdminControllerIncidents200Item[]
+  status: 200
+}
+
+export type statusAdminControllerIncidentsResponseSuccess = (statusAdminControllerIncidentsResponse200) & {
+  headers: Headers;
+};
+;
+
+export type statusAdminControllerIncidentsResponse = (statusAdminControllerIncidentsResponseSuccess)
+
+export const getStatusAdminControllerIncidentsUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/status/incidents`
+}
+
+export const statusAdminControllerIncidents = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<statusAdminControllerIncidentsResponse> => {
+
+  return orvalFetch<statusAdminControllerIncidentsResponse>(getStatusAdminControllerIncidentsUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getStatusAdminControllerIncidentsMutationKey = () => ['statusAdminControllerIncidents'] as const;
+
+export const getStatusAdminControllerIncidentsMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof statusAdminControllerIncidents>>, TError,StatusAdminControllerIncidentsMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof statusAdminControllerIncidents>>, TError,StatusAdminControllerIncidentsMutationVariables, TContext> => {
+
+const mutationKey = getStatusAdminControllerIncidentsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof statusAdminControllerIncidents>>, StatusAdminControllerIncidentsMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  statusAdminControllerIncidents(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type StatusAdminControllerIncidentsMutationResult = NonNullable<Awaited<ReturnType<typeof statusAdminControllerIncidents>>>
+
+    export type StatusAdminControllerIncidentsMutationError = unknown
+    export type StatusAdminControllerIncidentsMutationVariables = {orgId: string}
+
+    export const useStatusAdminControllerIncidents = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof statusAdminControllerIncidents>>, TError,StatusAdminControllerIncidentsMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof statusAdminControllerIncidents>>,
+        TError,
+        StatusAdminControllerIncidentsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getStatusAdminControllerIncidentsMutationOptions(options), queryClient);
+    }
+
+export type statusAdminControllerCreateResponse200 = {
+  data: StatusAdminControllerCreate200
+  status: 200
+}
+
+export type statusAdminControllerCreateResponseSuccess = (statusAdminControllerCreateResponse200) & {
+  headers: Headers;
+};
+;
+
+export type statusAdminControllerCreateResponse = (statusAdminControllerCreateResponseSuccess)
+
+export const getStatusAdminControllerCreateUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/status/incidents`
+}
+
+export const statusAdminControllerCreate = async (orgId: string,
+    statusAdminControllerCreateBody: StatusAdminControllerCreateBody, options?: Parameters<typeof orvalFetch>[1]): Promise<statusAdminControllerCreateResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<statusAdminControllerCreateResponse>(getStatusAdminControllerCreateUrl(orgId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(statusAdminControllerCreateBody)
+  }
+);}
+
+
+
+
+
+export const getStatusAdminControllerCreateQueryKey = (orgId: string,
+    statusAdminControllerCreateBody?: StatusAdminControllerCreateBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/status/incidents`, statusAdminControllerCreateBody
+    ] as const;
+    }
+
+
+export const getStatusAdminControllerCreateQueryOptions = <TData = Awaited<ReturnType<typeof statusAdminControllerCreate>>, TError = unknown>(orgId: string,
+    statusAdminControllerCreateBody: StatusAdminControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getStatusAdminControllerCreateQueryKey(orgId,statusAdminControllerCreateBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof statusAdminControllerCreate>>> = ({ signal }) => statusAdminControllerCreate(orgId,statusAdminControllerCreateBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerCreate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type StatusAdminControllerCreateQueryResult = NonNullable<Awaited<ReturnType<typeof statusAdminControllerCreate>>>
+export type StatusAdminControllerCreateQueryError = unknown
+
+
+export function useStatusAdminControllerCreate<TData = Awaited<ReturnType<typeof statusAdminControllerCreate>>, TError = unknown>(
+ orgId: string,
+    statusAdminControllerCreateBody: StatusAdminControllerCreateBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerCreate>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof statusAdminControllerCreate>>,
+          TError,
+          Awaited<ReturnType<typeof statusAdminControllerCreate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStatusAdminControllerCreate<TData = Awaited<ReturnType<typeof statusAdminControllerCreate>>, TError = unknown>(
+ orgId: string,
+    statusAdminControllerCreateBody: StatusAdminControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerCreate>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof statusAdminControllerCreate>>,
+          TError,
+          Awaited<ReturnType<typeof statusAdminControllerCreate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStatusAdminControllerCreate<TData = Awaited<ReturnType<typeof statusAdminControllerCreate>>, TError = unknown>(
+ orgId: string,
+    statusAdminControllerCreateBody: StatusAdminControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useStatusAdminControllerCreate<TData = Awaited<ReturnType<typeof statusAdminControllerCreate>>, TError = unknown>(
+ orgId: string,
+    statusAdminControllerCreateBody: StatusAdminControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getStatusAdminControllerCreateQueryOptions(orgId,statusAdminControllerCreateBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type statusAdminControllerEditResponse200 = {
+  data: StatusAdminControllerEdit200
+  status: 200
+}
+
+export type statusAdminControllerEditResponseSuccess = (statusAdminControllerEditResponse200) & {
+  headers: Headers;
+};
+;
+
+export type statusAdminControllerEditResponse = (statusAdminControllerEditResponseSuccess)
+
+export const getStatusAdminControllerEditUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/status/incidents/${id}`
+}
+
+export const statusAdminControllerEdit = async (orgId: string,
+    id: string,
+    statusAdminControllerEditBody: StatusAdminControllerEditBody, options?: Parameters<typeof orvalFetch>[1]): Promise<statusAdminControllerEditResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<statusAdminControllerEditResponse>(getStatusAdminControllerEditUrl(orgId,id),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(statusAdminControllerEditBody)
+  }
+);}
+
+
+
+
+
+export const getStatusAdminControllerEditQueryKey = (orgId: string,
+    id: string,
+    statusAdminControllerEditBody?: StatusAdminControllerEditBody,) => {
+    return [
+    'PATCH', `/api/v1/orgs/${orgId}/status/incidents/${id}`, statusAdminControllerEditBody
+    ] as const;
+    }
+
+
+export const getStatusAdminControllerEditQueryOptions = <TData = Awaited<ReturnType<typeof statusAdminControllerEdit>>, TError = unknown>(orgId: string,
+    id: string,
+    statusAdminControllerEditBody: StatusAdminControllerEditBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerEdit>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getStatusAdminControllerEditQueryKey(orgId,id,statusAdminControllerEditBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof statusAdminControllerEdit>>> = ({ signal }) => statusAdminControllerEdit(orgId,id,statusAdminControllerEditBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerEdit>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type StatusAdminControllerEditQueryResult = NonNullable<Awaited<ReturnType<typeof statusAdminControllerEdit>>>
+export type StatusAdminControllerEditQueryError = unknown
+
+
+export function useStatusAdminControllerEdit<TData = Awaited<ReturnType<typeof statusAdminControllerEdit>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    statusAdminControllerEditBody: StatusAdminControllerEditBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerEdit>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof statusAdminControllerEdit>>,
+          TError,
+          Awaited<ReturnType<typeof statusAdminControllerEdit>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStatusAdminControllerEdit<TData = Awaited<ReturnType<typeof statusAdminControllerEdit>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    statusAdminControllerEditBody: StatusAdminControllerEditBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerEdit>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof statusAdminControllerEdit>>,
+          TError,
+          Awaited<ReturnType<typeof statusAdminControllerEdit>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStatusAdminControllerEdit<TData = Awaited<ReturnType<typeof statusAdminControllerEdit>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    statusAdminControllerEditBody: StatusAdminControllerEditBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerEdit>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useStatusAdminControllerEdit<TData = Awaited<ReturnType<typeof statusAdminControllerEdit>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    statusAdminControllerEditBody: StatusAdminControllerEditBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerEdit>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getStatusAdminControllerEditQueryOptions(orgId,id,statusAdminControllerEditBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type statusAdminControllerRemoveResponse204 = {
+  data: void
+  status: 204
+}
+
+export type statusAdminControllerRemoveResponseSuccess = (statusAdminControllerRemoveResponse204) & {
+  headers: Headers;
+};
+;
+
+export type statusAdminControllerRemoveResponse = (statusAdminControllerRemoveResponseSuccess)
+
+export const getStatusAdminControllerRemoveUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/status/incidents/${id}`
+}
+
+export const statusAdminControllerRemove = async (orgId: string,
+    id: string, options?: Parameters<typeof orvalFetch>[1]): Promise<statusAdminControllerRemoveResponse> => {
+
+  return orvalFetch<statusAdminControllerRemoveResponse>(getStatusAdminControllerRemoveUrl(orgId,id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getStatusAdminControllerRemoveQueryKey = (orgId: string,
+    id: string,) => {
+    return [
+    'DELETE', `/api/v1/orgs/${orgId}/status/incidents/${id}`
+    ] as const;
+    }
+
+
+export const getStatusAdminControllerRemoveQueryOptions = <TData = Awaited<ReturnType<typeof statusAdminControllerRemove>>, TError = unknown>(orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerRemove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getStatusAdminControllerRemoveQueryKey(orgId,id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof statusAdminControllerRemove>>> = ({ signal }) => statusAdminControllerRemove(orgId,id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerRemove>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type StatusAdminControllerRemoveQueryResult = NonNullable<Awaited<ReturnType<typeof statusAdminControllerRemove>>>
+export type StatusAdminControllerRemoveQueryError = unknown
+
+
+export function useStatusAdminControllerRemove<TData = Awaited<ReturnType<typeof statusAdminControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerRemove>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof statusAdminControllerRemove>>,
+          TError,
+          Awaited<ReturnType<typeof statusAdminControllerRemove>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStatusAdminControllerRemove<TData = Awaited<ReturnType<typeof statusAdminControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerRemove>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof statusAdminControllerRemove>>,
+          TError,
+          Awaited<ReturnType<typeof statusAdminControllerRemove>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStatusAdminControllerRemove<TData = Awaited<ReturnType<typeof statusAdminControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerRemove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useStatusAdminControllerRemove<TData = Awaited<ReturnType<typeof statusAdminControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerRemove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getStatusAdminControllerRemoveQueryOptions(orgId,id,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type statusAdminControllerUpdateResponse200 = {
+  data: StatusAdminControllerUpdate200
+  status: 200
+}
+
+export type statusAdminControllerUpdateResponseSuccess = (statusAdminControllerUpdateResponse200) & {
+  headers: Headers;
+};
+;
+
+export type statusAdminControllerUpdateResponse = (statusAdminControllerUpdateResponseSuccess)
+
+export const getStatusAdminControllerUpdateUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/status/incidents/${id}/updates`
+}
+
+export const statusAdminControllerUpdate = async (orgId: string,
+    id: string,
+    statusAdminControllerUpdateBody: StatusAdminControllerUpdateBody, options?: Parameters<typeof orvalFetch>[1]): Promise<statusAdminControllerUpdateResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<statusAdminControllerUpdateResponse>(getStatusAdminControllerUpdateUrl(orgId,id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(statusAdminControllerUpdateBody)
+  }
+);}
+
+
+
+
+
+export const getStatusAdminControllerUpdateQueryKey = (orgId: string,
+    id: string,
+    statusAdminControllerUpdateBody?: StatusAdminControllerUpdateBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/status/incidents/${id}/updates`, statusAdminControllerUpdateBody
+    ] as const;
+    }
+
+
+export const getStatusAdminControllerUpdateQueryOptions = <TData = Awaited<ReturnType<typeof statusAdminControllerUpdate>>, TError = unknown>(orgId: string,
+    id: string,
+    statusAdminControllerUpdateBody: StatusAdminControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getStatusAdminControllerUpdateQueryKey(orgId,id,statusAdminControllerUpdateBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof statusAdminControllerUpdate>>> = ({ signal }) => statusAdminControllerUpdate(orgId,id,statusAdminControllerUpdateBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerUpdate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type StatusAdminControllerUpdateQueryResult = NonNullable<Awaited<ReturnType<typeof statusAdminControllerUpdate>>>
+export type StatusAdminControllerUpdateQueryError = unknown
+
+
+export function useStatusAdminControllerUpdate<TData = Awaited<ReturnType<typeof statusAdminControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    statusAdminControllerUpdateBody: StatusAdminControllerUpdateBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerUpdate>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof statusAdminControllerUpdate>>,
+          TError,
+          Awaited<ReturnType<typeof statusAdminControllerUpdate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStatusAdminControllerUpdate<TData = Awaited<ReturnType<typeof statusAdminControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    statusAdminControllerUpdateBody: StatusAdminControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerUpdate>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof statusAdminControllerUpdate>>,
+          TError,
+          Awaited<ReturnType<typeof statusAdminControllerUpdate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStatusAdminControllerUpdate<TData = Awaited<ReturnType<typeof statusAdminControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    statusAdminControllerUpdateBody: StatusAdminControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useStatusAdminControllerUpdate<TData = Awaited<ReturnType<typeof statusAdminControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    statusAdminControllerUpdateBody: StatusAdminControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getStatusAdminControllerUpdateQueryOptions(orgId,id,statusAdminControllerUpdateBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type statusAdminControllerSubscriptionsResponse200 = {
+  data: StatusAdminControllerSubscriptions200Item[]
+  status: 200
+}
+
+export type statusAdminControllerSubscriptionsResponseSuccess = (statusAdminControllerSubscriptionsResponse200) & {
+  headers: Headers;
+};
+;
+
+export type statusAdminControllerSubscriptionsResponse = (statusAdminControllerSubscriptionsResponseSuccess)
+
+export const getStatusAdminControllerSubscriptionsUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/status/subscriptions`
+}
+
+export const statusAdminControllerSubscriptions = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<statusAdminControllerSubscriptionsResponse> => {
+
+  return orvalFetch<statusAdminControllerSubscriptionsResponse>(getStatusAdminControllerSubscriptionsUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getStatusAdminControllerSubscriptionsMutationKey = () => ['statusAdminControllerSubscriptions'] as const;
+
+export const getStatusAdminControllerSubscriptionsMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof statusAdminControllerSubscriptions>>, TError,StatusAdminControllerSubscriptionsMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof statusAdminControllerSubscriptions>>, TError,StatusAdminControllerSubscriptionsMutationVariables, TContext> => {
+
+const mutationKey = getStatusAdminControllerSubscriptionsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof statusAdminControllerSubscriptions>>, StatusAdminControllerSubscriptionsMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  statusAdminControllerSubscriptions(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type StatusAdminControllerSubscriptionsMutationResult = NonNullable<Awaited<ReturnType<typeof statusAdminControllerSubscriptions>>>
+
+    export type StatusAdminControllerSubscriptionsMutationError = unknown
+    export type StatusAdminControllerSubscriptionsMutationVariables = {orgId: string}
+
+    export const useStatusAdminControllerSubscriptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof statusAdminControllerSubscriptions>>, TError,StatusAdminControllerSubscriptionsMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof statusAdminControllerSubscriptions>>,
+        TError,
+        StatusAdminControllerSubscriptionsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getStatusAdminControllerSubscriptionsMutationOptions(options), queryClient);
+    }
+
+export type statusAdminControllerRemoveSubscriptionResponse204 = {
+  data: void
+  status: 204
+}
+
+export type statusAdminControllerRemoveSubscriptionResponseSuccess = (statusAdminControllerRemoveSubscriptionResponse204) & {
+  headers: Headers;
+};
+;
+
+export type statusAdminControllerRemoveSubscriptionResponse = (statusAdminControllerRemoveSubscriptionResponseSuccess)
+
+export const getStatusAdminControllerRemoveSubscriptionUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/status/subscriptions/${id}`
+}
+
+export const statusAdminControllerRemoveSubscription = async (orgId: string,
+    id: string, options?: Parameters<typeof orvalFetch>[1]): Promise<statusAdminControllerRemoveSubscriptionResponse> => {
+
+  return orvalFetch<statusAdminControllerRemoveSubscriptionResponse>(getStatusAdminControllerRemoveSubscriptionUrl(orgId,id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getStatusAdminControllerRemoveSubscriptionQueryKey = (orgId: string,
+    id: string,) => {
+    return [
+    'DELETE', `/api/v1/orgs/${orgId}/status/subscriptions/${id}`
+    ] as const;
+    }
+
+
+export const getStatusAdminControllerRemoveSubscriptionQueryOptions = <TData = Awaited<ReturnType<typeof statusAdminControllerRemoveSubscription>>, TError = unknown>(orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerRemoveSubscription>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getStatusAdminControllerRemoveSubscriptionQueryKey(orgId,id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof statusAdminControllerRemoveSubscription>>> = ({ signal }) => statusAdminControllerRemoveSubscription(orgId,id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerRemoveSubscription>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type StatusAdminControllerRemoveSubscriptionQueryResult = NonNullable<Awaited<ReturnType<typeof statusAdminControllerRemoveSubscription>>>
+export type StatusAdminControllerRemoveSubscriptionQueryError = unknown
+
+
+export function useStatusAdminControllerRemoveSubscription<TData = Awaited<ReturnType<typeof statusAdminControllerRemoveSubscription>>, TError = unknown>(
+ orgId: string,
+    id: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerRemoveSubscription>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof statusAdminControllerRemoveSubscription>>,
+          TError,
+          Awaited<ReturnType<typeof statusAdminControllerRemoveSubscription>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStatusAdminControllerRemoveSubscription<TData = Awaited<ReturnType<typeof statusAdminControllerRemoveSubscription>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerRemoveSubscription>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof statusAdminControllerRemoveSubscription>>,
+          TError,
+          Awaited<ReturnType<typeof statusAdminControllerRemoveSubscription>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStatusAdminControllerRemoveSubscription<TData = Awaited<ReturnType<typeof statusAdminControllerRemoveSubscription>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerRemoveSubscription>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useStatusAdminControllerRemoveSubscription<TData = Awaited<ReturnType<typeof statusAdminControllerRemoveSubscription>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof statusAdminControllerRemoveSubscription>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getStatusAdminControllerRemoveSubscriptionQueryOptions(orgId,id,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type sloControllerListResponse200 = {
+  data: SloControllerList200Item[]
+  status: 200
+}
+
+export type sloControllerListResponseSuccess = (sloControllerListResponse200) & {
+  headers: Headers;
+};
+;
+
+export type sloControllerListResponse = (sloControllerListResponseSuccess)
+
+export const getSloControllerListUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/slos`
+}
+
+export const sloControllerList = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<sloControllerListResponse> => {
+
+  return orvalFetch<sloControllerListResponse>(getSloControllerListUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getSloControllerListMutationKey = () => ['sloControllerList'] as const;
+
+export const getSloControllerListMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sloControllerList>>, TError,SloControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof sloControllerList>>, TError,SloControllerListMutationVariables, TContext> => {
+
+const mutationKey = getSloControllerListMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof sloControllerList>>, SloControllerListMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  sloControllerList(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SloControllerListMutationResult = NonNullable<Awaited<ReturnType<typeof sloControllerList>>>
+
+    export type SloControllerListMutationError = unknown
+    export type SloControllerListMutationVariables = {orgId: string}
+
+    export const useSloControllerList = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sloControllerList>>, TError,SloControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof sloControllerList>>,
+        TError,
+        SloControllerListMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSloControllerListMutationOptions(options), queryClient);
+    }
+
+export type sloControllerCreateResponse200 = {
+  data: SloControllerCreate200
+  status: 200
+}
+
+export type sloControllerCreateResponseSuccess = (sloControllerCreateResponse200) & {
+  headers: Headers;
+};
+;
+
+export type sloControllerCreateResponse = (sloControllerCreateResponseSuccess)
+
+export const getSloControllerCreateUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/slos`
+}
+
+export const sloControllerCreate = async (orgId: string,
+    sloControllerCreateBody: SloControllerCreateBody, options?: Parameters<typeof orvalFetch>[1]): Promise<sloControllerCreateResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<sloControllerCreateResponse>(getSloControllerCreateUrl(orgId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(sloControllerCreateBody)
+  }
+);}
+
+
+
+
+
+export const getSloControllerCreateQueryKey = (orgId: string,
+    sloControllerCreateBody?: SloControllerCreateBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/slos`, sloControllerCreateBody
+    ] as const;
+    }
+
+
+export const getSloControllerCreateQueryOptions = <TData = Awaited<ReturnType<typeof sloControllerCreate>>, TError = unknown>(orgId: string,
+    sloControllerCreateBody: SloControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof sloControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getSloControllerCreateQueryKey(orgId,sloControllerCreateBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof sloControllerCreate>>> = ({ signal }) => sloControllerCreate(orgId,sloControllerCreateBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof sloControllerCreate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type SloControllerCreateQueryResult = NonNullable<Awaited<ReturnType<typeof sloControllerCreate>>>
+export type SloControllerCreateQueryError = unknown
+
+
+export function useSloControllerCreate<TData = Awaited<ReturnType<typeof sloControllerCreate>>, TError = unknown>(
+ orgId: string,
+    sloControllerCreateBody: SloControllerCreateBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof sloControllerCreate>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof sloControllerCreate>>,
+          TError,
+          Awaited<ReturnType<typeof sloControllerCreate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSloControllerCreate<TData = Awaited<ReturnType<typeof sloControllerCreate>>, TError = unknown>(
+ orgId: string,
+    sloControllerCreateBody: SloControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof sloControllerCreate>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof sloControllerCreate>>,
+          TError,
+          Awaited<ReturnType<typeof sloControllerCreate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSloControllerCreate<TData = Awaited<ReturnType<typeof sloControllerCreate>>, TError = unknown>(
+ orgId: string,
+    sloControllerCreateBody: SloControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof sloControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useSloControllerCreate<TData = Awaited<ReturnType<typeof sloControllerCreate>>, TError = unknown>(
+ orgId: string,
+    sloControllerCreateBody: SloControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof sloControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getSloControllerCreateQueryOptions(orgId,sloControllerCreateBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type sloControllerUpdateResponse200 = {
+  data: SloControllerUpdate200
+  status: 200
+}
+
+export type sloControllerUpdateResponseSuccess = (sloControllerUpdateResponse200) & {
+  headers: Headers;
+};
+;
+
+export type sloControllerUpdateResponse = (sloControllerUpdateResponseSuccess)
+
+export const getSloControllerUpdateUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/slos/${id}`
+}
+
+export const sloControllerUpdate = async (orgId: string,
+    id: string,
+    sloControllerUpdateBody: SloControllerUpdateBody, options?: Parameters<typeof orvalFetch>[1]): Promise<sloControllerUpdateResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<sloControllerUpdateResponse>(getSloControllerUpdateUrl(orgId,id),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(sloControllerUpdateBody)
+  }
+);}
+
+
+
+
+
+export const getSloControllerUpdateQueryKey = (orgId: string,
+    id: string,
+    sloControllerUpdateBody?: SloControllerUpdateBody,) => {
+    return [
+    'PATCH', `/api/v1/orgs/${orgId}/slos/${id}`, sloControllerUpdateBody
+    ] as const;
+    }
+
+
+export const getSloControllerUpdateQueryOptions = <TData = Awaited<ReturnType<typeof sloControllerUpdate>>, TError = unknown>(orgId: string,
+    id: string,
+    sloControllerUpdateBody: SloControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof sloControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getSloControllerUpdateQueryKey(orgId,id,sloControllerUpdateBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof sloControllerUpdate>>> = ({ signal }) => sloControllerUpdate(orgId,id,sloControllerUpdateBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof sloControllerUpdate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type SloControllerUpdateQueryResult = NonNullable<Awaited<ReturnType<typeof sloControllerUpdate>>>
+export type SloControllerUpdateQueryError = unknown
+
+
+export function useSloControllerUpdate<TData = Awaited<ReturnType<typeof sloControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    sloControllerUpdateBody: SloControllerUpdateBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof sloControllerUpdate>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof sloControllerUpdate>>,
+          TError,
+          Awaited<ReturnType<typeof sloControllerUpdate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSloControllerUpdate<TData = Awaited<ReturnType<typeof sloControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    sloControllerUpdateBody: SloControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof sloControllerUpdate>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof sloControllerUpdate>>,
+          TError,
+          Awaited<ReturnType<typeof sloControllerUpdate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSloControllerUpdate<TData = Awaited<ReturnType<typeof sloControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    sloControllerUpdateBody: SloControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof sloControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useSloControllerUpdate<TData = Awaited<ReturnType<typeof sloControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    sloControllerUpdateBody: SloControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof sloControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getSloControllerUpdateQueryOptions(orgId,id,sloControllerUpdateBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type sloControllerRemoveResponse204 = {
+  data: void
+  status: 204
+}
+
+export type sloControllerRemoveResponseSuccess = (sloControllerRemoveResponse204) & {
+  headers: Headers;
+};
+;
+
+export type sloControllerRemoveResponse = (sloControllerRemoveResponseSuccess)
+
+export const getSloControllerRemoveUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/slos/${id}`
+}
+
+export const sloControllerRemove = async (orgId: string,
+    id: string, options?: Parameters<typeof orvalFetch>[1]): Promise<sloControllerRemoveResponse> => {
+
+  return orvalFetch<sloControllerRemoveResponse>(getSloControllerRemoveUrl(orgId,id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getSloControllerRemoveQueryKey = (orgId: string,
+    id: string,) => {
+    return [
+    'DELETE', `/api/v1/orgs/${orgId}/slos/${id}`
+    ] as const;
+    }
+
+
+export const getSloControllerRemoveQueryOptions = <TData = Awaited<ReturnType<typeof sloControllerRemove>>, TError = unknown>(orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof sloControllerRemove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getSloControllerRemoveQueryKey(orgId,id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof sloControllerRemove>>> = ({ signal }) => sloControllerRemove(orgId,id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof sloControllerRemove>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type SloControllerRemoveQueryResult = NonNullable<Awaited<ReturnType<typeof sloControllerRemove>>>
+export type SloControllerRemoveQueryError = unknown
+
+
+export function useSloControllerRemove<TData = Awaited<ReturnType<typeof sloControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof sloControllerRemove>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof sloControllerRemove>>,
+          TError,
+          Awaited<ReturnType<typeof sloControllerRemove>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSloControllerRemove<TData = Awaited<ReturnType<typeof sloControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof sloControllerRemove>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof sloControllerRemove>>,
+          TError,
+          Awaited<ReturnType<typeof sloControllerRemove>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSloControllerRemove<TData = Awaited<ReturnType<typeof sloControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof sloControllerRemove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useSloControllerRemove<TData = Awaited<ReturnType<typeof sloControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof sloControllerRemove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getSloControllerRemoveQueryOptions(orgId,id,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type notificationsControllerInboxResponse200 = {
+  data: NotificationsControllerInbox200
+  status: 200
+}
+
+export type notificationsControllerInboxResponseSuccess = (notificationsControllerInboxResponse200) & {
+  headers: Headers;
+};
+;
+
+export type notificationsControllerInboxResponse = (notificationsControllerInboxResponseSuccess)
+
+export const getNotificationsControllerInboxUrl = (orgId: string,
+    params?: NotificationsControllerInboxParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/orgs/${orgId}/notifications?${stringifiedParams}` : `/api/v1/orgs/${orgId}/notifications`
+}
+
+export const notificationsControllerInbox = async (orgId: string,
+    params?: NotificationsControllerInboxParams, options?: Parameters<typeof orvalFetch>[1]): Promise<notificationsControllerInboxResponse> => {
+
+  return orvalFetch<notificationsControllerInboxResponse>(getNotificationsControllerInboxUrl(orgId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getNotificationsControllerInboxMutationKey = () => ['notificationsControllerInbox'] as const;
+
+export const getNotificationsControllerInboxMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof notificationsControllerInbox>>, TError,NotificationsControllerInboxMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof notificationsControllerInbox>>, TError,NotificationsControllerInboxMutationVariables, TContext> => {
+
+const mutationKey = getNotificationsControllerInboxMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof notificationsControllerInbox>>, NotificationsControllerInboxMutationVariables> = (props) => {
+          const {orgId,params} = props ?? {};
+
+          return  notificationsControllerInbox(orgId,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type NotificationsControllerInboxMutationResult = NonNullable<Awaited<ReturnType<typeof notificationsControllerInbox>>>
+
+    export type NotificationsControllerInboxMutationError = unknown
+    export type NotificationsControllerInboxMutationVariables = {orgId: string;params?: NotificationsControllerInboxParams}
+
+    export const useNotificationsControllerInbox = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof notificationsControllerInbox>>, TError,NotificationsControllerInboxMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof notificationsControllerInbox>>,
+        TError,
+        NotificationsControllerInboxMutationVariables,
+        TContext
+      > => {
+      return useMutation(getNotificationsControllerInboxMutationOptions(options), queryClient);
+    }
+
+export type notificationsControllerPreferencesResponse200 = {
+  data: NotificationsControllerPreferences200
+  status: 200
+}
+
+export type notificationsControllerPreferencesResponseSuccess = (notificationsControllerPreferencesResponse200) & {
+  headers: Headers;
+};
+;
+
+export type notificationsControllerPreferencesResponse = (notificationsControllerPreferencesResponseSuccess)
+
+export const getNotificationsControllerPreferencesUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/notifications/preferences`
+}
+
+export const notificationsControllerPreferences = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<notificationsControllerPreferencesResponse> => {
+
+  return orvalFetch<notificationsControllerPreferencesResponse>(getNotificationsControllerPreferencesUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getNotificationsControllerPreferencesMutationKey = () => ['notificationsControllerPreferences'] as const;
+
+export const getNotificationsControllerPreferencesMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof notificationsControllerPreferences>>, TError,NotificationsControllerPreferencesMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof notificationsControllerPreferences>>, TError,NotificationsControllerPreferencesMutationVariables, TContext> => {
+
+const mutationKey = getNotificationsControllerPreferencesMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof notificationsControllerPreferences>>, NotificationsControllerPreferencesMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  notificationsControllerPreferences(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type NotificationsControllerPreferencesMutationResult = NonNullable<Awaited<ReturnType<typeof notificationsControllerPreferences>>>
+
+    export type NotificationsControllerPreferencesMutationError = unknown
+    export type NotificationsControllerPreferencesMutationVariables = {orgId: string}
+
+    export const useNotificationsControllerPreferences = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof notificationsControllerPreferences>>, TError,NotificationsControllerPreferencesMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof notificationsControllerPreferences>>,
+        TError,
+        NotificationsControllerPreferencesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getNotificationsControllerPreferencesMutationOptions(options), queryClient);
+    }
+
+export type notificationsControllerUpdatePreferencesResponse200 = {
+  data: NotificationsControllerUpdatePreferences200
+  status: 200
+}
+
+export type notificationsControllerUpdatePreferencesResponseSuccess = (notificationsControllerUpdatePreferencesResponse200) & {
+  headers: Headers;
+};
+;
+
+export type notificationsControllerUpdatePreferencesResponse = (notificationsControllerUpdatePreferencesResponseSuccess)
+
+export const getNotificationsControllerUpdatePreferencesUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/notifications/preferences`
+}
+
+export const notificationsControllerUpdatePreferences = async (orgId: string,
+    notificationsControllerUpdatePreferencesBody: NotificationsControllerUpdatePreferencesBody, options?: Parameters<typeof orvalFetch>[1]): Promise<notificationsControllerUpdatePreferencesResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<notificationsControllerUpdatePreferencesResponse>(getNotificationsControllerUpdatePreferencesUrl(orgId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(notificationsControllerUpdatePreferencesBody)
+  }
+);}
+
+
+
+
+
+export const getNotificationsControllerUpdatePreferencesQueryKey = (orgId: string,
+    notificationsControllerUpdatePreferencesBody?: NotificationsControllerUpdatePreferencesBody,) => {
+    return [
+    'PUT', `/api/v1/orgs/${orgId}/notifications/preferences`, notificationsControllerUpdatePreferencesBody
+    ] as const;
+    }
+
+
+export const getNotificationsControllerUpdatePreferencesQueryOptions = <TData = Awaited<ReturnType<typeof notificationsControllerUpdatePreferences>>, TError = unknown>(orgId: string,
+    notificationsControllerUpdatePreferencesBody: NotificationsControllerUpdatePreferencesBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof notificationsControllerUpdatePreferences>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getNotificationsControllerUpdatePreferencesQueryKey(orgId,notificationsControllerUpdatePreferencesBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof notificationsControllerUpdatePreferences>>> = ({ signal }) => notificationsControllerUpdatePreferences(orgId,notificationsControllerUpdatePreferencesBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof notificationsControllerUpdatePreferences>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type NotificationsControllerUpdatePreferencesQueryResult = NonNullable<Awaited<ReturnType<typeof notificationsControllerUpdatePreferences>>>
+export type NotificationsControllerUpdatePreferencesQueryError = unknown
+
+
+export function useNotificationsControllerUpdatePreferences<TData = Awaited<ReturnType<typeof notificationsControllerUpdatePreferences>>, TError = unknown>(
+ orgId: string,
+    notificationsControllerUpdatePreferencesBody: NotificationsControllerUpdatePreferencesBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof notificationsControllerUpdatePreferences>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof notificationsControllerUpdatePreferences>>,
+          TError,
+          Awaited<ReturnType<typeof notificationsControllerUpdatePreferences>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useNotificationsControllerUpdatePreferences<TData = Awaited<ReturnType<typeof notificationsControllerUpdatePreferences>>, TError = unknown>(
+ orgId: string,
+    notificationsControllerUpdatePreferencesBody: NotificationsControllerUpdatePreferencesBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof notificationsControllerUpdatePreferences>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof notificationsControllerUpdatePreferences>>,
+          TError,
+          Awaited<ReturnType<typeof notificationsControllerUpdatePreferences>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useNotificationsControllerUpdatePreferences<TData = Awaited<ReturnType<typeof notificationsControllerUpdatePreferences>>, TError = unknown>(
+ orgId: string,
+    notificationsControllerUpdatePreferencesBody: NotificationsControllerUpdatePreferencesBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof notificationsControllerUpdatePreferences>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useNotificationsControllerUpdatePreferences<TData = Awaited<ReturnType<typeof notificationsControllerUpdatePreferences>>, TError = unknown>(
+ orgId: string,
+    notificationsControllerUpdatePreferencesBody: NotificationsControllerUpdatePreferencesBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof notificationsControllerUpdatePreferences>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getNotificationsControllerUpdatePreferencesQueryOptions(orgId,notificationsControllerUpdatePreferencesBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type notificationsControllerReadAllResponse200 = {
+  data: NotificationsControllerReadAll200
+  status: 200
+}
+
+export type notificationsControllerReadAllResponseSuccess = (notificationsControllerReadAllResponse200) & {
+  headers: Headers;
+};
+;
+
+export type notificationsControllerReadAllResponse = (notificationsControllerReadAllResponseSuccess)
+
+export const getNotificationsControllerReadAllUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/notifications/read-all`
+}
+
+export const notificationsControllerReadAll = async (orgId: string,
+    notificationsControllerReadAllBody: NotificationsControllerReadAllBody, options?: Parameters<typeof orvalFetch>[1]): Promise<notificationsControllerReadAllResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<notificationsControllerReadAllResponse>(getNotificationsControllerReadAllUrl(orgId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(notificationsControllerReadAllBody)
+  }
+);}
+
+
+
+
+
+export const getNotificationsControllerReadAllQueryKey = (orgId: string,
+    notificationsControllerReadAllBody?: NotificationsControllerReadAllBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/notifications/read-all`, notificationsControllerReadAllBody
+    ] as const;
+    }
+
+
+export const getNotificationsControllerReadAllQueryOptions = <TData = Awaited<ReturnType<typeof notificationsControllerReadAll>>, TError = unknown>(orgId: string,
+    notificationsControllerReadAllBody: NotificationsControllerReadAllBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof notificationsControllerReadAll>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getNotificationsControllerReadAllQueryKey(orgId,notificationsControllerReadAllBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof notificationsControllerReadAll>>> = ({ signal }) => notificationsControllerReadAll(orgId,notificationsControllerReadAllBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof notificationsControllerReadAll>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type NotificationsControllerReadAllQueryResult = NonNullable<Awaited<ReturnType<typeof notificationsControllerReadAll>>>
+export type NotificationsControllerReadAllQueryError = unknown
+
+
+export function useNotificationsControllerReadAll<TData = Awaited<ReturnType<typeof notificationsControllerReadAll>>, TError = unknown>(
+ orgId: string,
+    notificationsControllerReadAllBody: NotificationsControllerReadAllBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof notificationsControllerReadAll>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof notificationsControllerReadAll>>,
+          TError,
+          Awaited<ReturnType<typeof notificationsControllerReadAll>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useNotificationsControllerReadAll<TData = Awaited<ReturnType<typeof notificationsControllerReadAll>>, TError = unknown>(
+ orgId: string,
+    notificationsControllerReadAllBody: NotificationsControllerReadAllBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof notificationsControllerReadAll>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof notificationsControllerReadAll>>,
+          TError,
+          Awaited<ReturnType<typeof notificationsControllerReadAll>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useNotificationsControllerReadAll<TData = Awaited<ReturnType<typeof notificationsControllerReadAll>>, TError = unknown>(
+ orgId: string,
+    notificationsControllerReadAllBody: NotificationsControllerReadAllBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof notificationsControllerReadAll>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useNotificationsControllerReadAll<TData = Awaited<ReturnType<typeof notificationsControllerReadAll>>, TError = unknown>(
+ orgId: string,
+    notificationsControllerReadAllBody: NotificationsControllerReadAllBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof notificationsControllerReadAll>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getNotificationsControllerReadAllQueryOptions(orgId,notificationsControllerReadAllBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type notificationsControllerReadResponse200 = {
+  data: NotificationsControllerRead200
+  status: 200
+}
+
+export type notificationsControllerReadResponseSuccess = (notificationsControllerReadResponse200) & {
+  headers: Headers;
+};
+;
+
+export type notificationsControllerReadResponse = (notificationsControllerReadResponseSuccess)
+
+export const getNotificationsControllerReadUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/notifications/${id}/read`
+}
+
+export const notificationsControllerRead = async (orgId: string,
+    id: string,
+    notificationsControllerReadBody: NotificationsControllerReadBody, options?: Parameters<typeof orvalFetch>[1]): Promise<notificationsControllerReadResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<notificationsControllerReadResponse>(getNotificationsControllerReadUrl(orgId,id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(notificationsControllerReadBody)
+  }
+);}
+
+
+
+
+
+export const getNotificationsControllerReadQueryKey = (orgId: string,
+    id: string,
+    notificationsControllerReadBody?: NotificationsControllerReadBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/notifications/${id}/read`, notificationsControllerReadBody
+    ] as const;
+    }
+
+
+export const getNotificationsControllerReadQueryOptions = <TData = Awaited<ReturnType<typeof notificationsControllerRead>>, TError = unknown>(orgId: string,
+    id: string,
+    notificationsControllerReadBody: NotificationsControllerReadBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof notificationsControllerRead>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getNotificationsControllerReadQueryKey(orgId,id,notificationsControllerReadBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof notificationsControllerRead>>> = ({ signal }) => notificationsControllerRead(orgId,id,notificationsControllerReadBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof notificationsControllerRead>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type NotificationsControllerReadQueryResult = NonNullable<Awaited<ReturnType<typeof notificationsControllerRead>>>
+export type NotificationsControllerReadQueryError = unknown
+
+
+export function useNotificationsControllerRead<TData = Awaited<ReturnType<typeof notificationsControllerRead>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    notificationsControllerReadBody: NotificationsControllerReadBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof notificationsControllerRead>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof notificationsControllerRead>>,
+          TError,
+          Awaited<ReturnType<typeof notificationsControllerRead>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useNotificationsControllerRead<TData = Awaited<ReturnType<typeof notificationsControllerRead>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    notificationsControllerReadBody: NotificationsControllerReadBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof notificationsControllerRead>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof notificationsControllerRead>>,
+          TError,
+          Awaited<ReturnType<typeof notificationsControllerRead>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useNotificationsControllerRead<TData = Awaited<ReturnType<typeof notificationsControllerRead>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    notificationsControllerReadBody: NotificationsControllerReadBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof notificationsControllerRead>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useNotificationsControllerRead<TData = Awaited<ReturnType<typeof notificationsControllerRead>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    notificationsControllerReadBody: NotificationsControllerReadBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof notificationsControllerRead>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getNotificationsControllerReadQueryOptions(orgId,id,notificationsControllerReadBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type publicAnnouncementsControllerActiveResponse200 = {
+  data: PublicAnnouncementsControllerActive200Item[]
+  status: 200
+}
+
+export type publicAnnouncementsControllerActiveResponseSuccess = (publicAnnouncementsControllerActiveResponse200) & {
+  headers: Headers;
+};
+;
+
+export type publicAnnouncementsControllerActiveResponse = (publicAnnouncementsControllerActiveResponseSuccess)
+
+export const getPublicAnnouncementsControllerActiveUrl = () => {
+
+
+
+
+  return `/api/v1/portal/announcements`
+}
+
+export const publicAnnouncementsControllerActive = async ( options?: Parameters<typeof orvalFetch>[1]): Promise<publicAnnouncementsControllerActiveResponse> => {
+
+  return orvalFetch<publicAnnouncementsControllerActiveResponse>(getPublicAnnouncementsControllerActiveUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getPublicAnnouncementsControllerActiveMutationKey = () => ['publicAnnouncementsControllerActive'] as const;
+
+export const getPublicAnnouncementsControllerActiveMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof publicAnnouncementsControllerActive>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof publicAnnouncementsControllerActive>>, TError,void, TContext> => {
+
+const mutationKey = getPublicAnnouncementsControllerActiveMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof publicAnnouncementsControllerActive>>, void> = () => {
+
+
+          return  publicAnnouncementsControllerActive(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PublicAnnouncementsControllerActiveMutationResult = NonNullable<Awaited<ReturnType<typeof publicAnnouncementsControllerActive>>>
+
+    export type PublicAnnouncementsControllerActiveMutationError = unknown
+
+
+    export const usePublicAnnouncementsControllerActive = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof publicAnnouncementsControllerActive>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof publicAnnouncementsControllerActive>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getPublicAnnouncementsControllerActiveMutationOptions(options), queryClient);
+    }
+
+export type announcementsAdminControllerListResponse200 = {
+  data: AnnouncementsAdminControllerList200Item[]
+  status: 200
+}
+
+export type announcementsAdminControllerListResponseSuccess = (announcementsAdminControllerListResponse200) & {
+  headers: Headers;
+};
+;
+
+export type announcementsAdminControllerListResponse = (announcementsAdminControllerListResponseSuccess)
+
+export const getAnnouncementsAdminControllerListUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/announcements`
+}
+
+export const announcementsAdminControllerList = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<announcementsAdminControllerListResponse> => {
+
+  return orvalFetch<announcementsAdminControllerListResponse>(getAnnouncementsAdminControllerListUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getAnnouncementsAdminControllerListMutationKey = () => ['announcementsAdminControllerList'] as const;
+
+export const getAnnouncementsAdminControllerListMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof announcementsAdminControllerList>>, TError,AnnouncementsAdminControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof announcementsAdminControllerList>>, TError,AnnouncementsAdminControllerListMutationVariables, TContext> => {
+
+const mutationKey = getAnnouncementsAdminControllerListMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof announcementsAdminControllerList>>, AnnouncementsAdminControllerListMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  announcementsAdminControllerList(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AnnouncementsAdminControllerListMutationResult = NonNullable<Awaited<ReturnType<typeof announcementsAdminControllerList>>>
+
+    export type AnnouncementsAdminControllerListMutationError = unknown
+    export type AnnouncementsAdminControllerListMutationVariables = {orgId: string}
+
+    export const useAnnouncementsAdminControllerList = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof announcementsAdminControllerList>>, TError,AnnouncementsAdminControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof announcementsAdminControllerList>>,
+        TError,
+        AnnouncementsAdminControllerListMutationVariables,
+        TContext
+      > => {
+      return useMutation(getAnnouncementsAdminControllerListMutationOptions(options), queryClient);
+    }
+
+export type announcementsAdminControllerCreateResponse200 = {
+  data: AnnouncementsAdminControllerCreate200
+  status: 200
+}
+
+export type announcementsAdminControllerCreateResponseSuccess = (announcementsAdminControllerCreateResponse200) & {
+  headers: Headers;
+};
+;
+
+export type announcementsAdminControllerCreateResponse = (announcementsAdminControllerCreateResponseSuccess)
+
+export const getAnnouncementsAdminControllerCreateUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/announcements`
+}
+
+export const announcementsAdminControllerCreate = async (orgId: string,
+    announcementsAdminControllerCreateBody: AnnouncementsAdminControllerCreateBody, options?: Parameters<typeof orvalFetch>[1]): Promise<announcementsAdminControllerCreateResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<announcementsAdminControllerCreateResponse>(getAnnouncementsAdminControllerCreateUrl(orgId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(announcementsAdminControllerCreateBody)
+  }
+);}
+
+
+
+
+
+export const getAnnouncementsAdminControllerCreateQueryKey = (orgId: string,
+    announcementsAdminControllerCreateBody?: AnnouncementsAdminControllerCreateBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/announcements`, announcementsAdminControllerCreateBody
+    ] as const;
+    }
+
+
+export const getAnnouncementsAdminControllerCreateQueryOptions = <TData = Awaited<ReturnType<typeof announcementsAdminControllerCreate>>, TError = unknown>(orgId: string,
+    announcementsAdminControllerCreateBody: AnnouncementsAdminControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof announcementsAdminControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAnnouncementsAdminControllerCreateQueryKey(orgId,announcementsAdminControllerCreateBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof announcementsAdminControllerCreate>>> = ({ signal }) => announcementsAdminControllerCreate(orgId,announcementsAdminControllerCreateBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof announcementsAdminControllerCreate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type AnnouncementsAdminControllerCreateQueryResult = NonNullable<Awaited<ReturnType<typeof announcementsAdminControllerCreate>>>
+export type AnnouncementsAdminControllerCreateQueryError = unknown
+
+
+export function useAnnouncementsAdminControllerCreate<TData = Awaited<ReturnType<typeof announcementsAdminControllerCreate>>, TError = unknown>(
+ orgId: string,
+    announcementsAdminControllerCreateBody: AnnouncementsAdminControllerCreateBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof announcementsAdminControllerCreate>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof announcementsAdminControllerCreate>>,
+          TError,
+          Awaited<ReturnType<typeof announcementsAdminControllerCreate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useAnnouncementsAdminControllerCreate<TData = Awaited<ReturnType<typeof announcementsAdminControllerCreate>>, TError = unknown>(
+ orgId: string,
+    announcementsAdminControllerCreateBody: AnnouncementsAdminControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof announcementsAdminControllerCreate>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof announcementsAdminControllerCreate>>,
+          TError,
+          Awaited<ReturnType<typeof announcementsAdminControllerCreate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useAnnouncementsAdminControllerCreate<TData = Awaited<ReturnType<typeof announcementsAdminControllerCreate>>, TError = unknown>(
+ orgId: string,
+    announcementsAdminControllerCreateBody: AnnouncementsAdminControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof announcementsAdminControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useAnnouncementsAdminControllerCreate<TData = Awaited<ReturnType<typeof announcementsAdminControllerCreate>>, TError = unknown>(
+ orgId: string,
+    announcementsAdminControllerCreateBody: AnnouncementsAdminControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof announcementsAdminControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getAnnouncementsAdminControllerCreateQueryOptions(orgId,announcementsAdminControllerCreateBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type announcementsAdminControllerUpdateResponse200 = {
+  data: AnnouncementsAdminControllerUpdate200
+  status: 200
+}
+
+export type announcementsAdminControllerUpdateResponseSuccess = (announcementsAdminControllerUpdateResponse200) & {
+  headers: Headers;
+};
+;
+
+export type announcementsAdminControllerUpdateResponse = (announcementsAdminControllerUpdateResponseSuccess)
+
+export const getAnnouncementsAdminControllerUpdateUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/announcements/${id}`
+}
+
+export const announcementsAdminControllerUpdate = async (orgId: string,
+    id: string,
+    announcementsAdminControllerUpdateBody: AnnouncementsAdminControllerUpdateBody, options?: Parameters<typeof orvalFetch>[1]): Promise<announcementsAdminControllerUpdateResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<announcementsAdminControllerUpdateResponse>(getAnnouncementsAdminControllerUpdateUrl(orgId,id),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(announcementsAdminControllerUpdateBody)
+  }
+);}
+
+
+
+
+
+export const getAnnouncementsAdminControllerUpdateQueryKey = (orgId: string,
+    id: string,
+    announcementsAdminControllerUpdateBody?: AnnouncementsAdminControllerUpdateBody,) => {
+    return [
+    'PATCH', `/api/v1/orgs/${orgId}/announcements/${id}`, announcementsAdminControllerUpdateBody
+    ] as const;
+    }
+
+
+export const getAnnouncementsAdminControllerUpdateQueryOptions = <TData = Awaited<ReturnType<typeof announcementsAdminControllerUpdate>>, TError = unknown>(orgId: string,
+    id: string,
+    announcementsAdminControllerUpdateBody: AnnouncementsAdminControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof announcementsAdminControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAnnouncementsAdminControllerUpdateQueryKey(orgId,id,announcementsAdminControllerUpdateBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof announcementsAdminControllerUpdate>>> = ({ signal }) => announcementsAdminControllerUpdate(orgId,id,announcementsAdminControllerUpdateBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof announcementsAdminControllerUpdate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type AnnouncementsAdminControllerUpdateQueryResult = NonNullable<Awaited<ReturnType<typeof announcementsAdminControllerUpdate>>>
+export type AnnouncementsAdminControllerUpdateQueryError = unknown
+
+
+export function useAnnouncementsAdminControllerUpdate<TData = Awaited<ReturnType<typeof announcementsAdminControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    announcementsAdminControllerUpdateBody: AnnouncementsAdminControllerUpdateBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof announcementsAdminControllerUpdate>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof announcementsAdminControllerUpdate>>,
+          TError,
+          Awaited<ReturnType<typeof announcementsAdminControllerUpdate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useAnnouncementsAdminControllerUpdate<TData = Awaited<ReturnType<typeof announcementsAdminControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    announcementsAdminControllerUpdateBody: AnnouncementsAdminControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof announcementsAdminControllerUpdate>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof announcementsAdminControllerUpdate>>,
+          TError,
+          Awaited<ReturnType<typeof announcementsAdminControllerUpdate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useAnnouncementsAdminControllerUpdate<TData = Awaited<ReturnType<typeof announcementsAdminControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    announcementsAdminControllerUpdateBody: AnnouncementsAdminControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof announcementsAdminControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useAnnouncementsAdminControllerUpdate<TData = Awaited<ReturnType<typeof announcementsAdminControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    announcementsAdminControllerUpdateBody: AnnouncementsAdminControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof announcementsAdminControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getAnnouncementsAdminControllerUpdateQueryOptions(orgId,id,announcementsAdminControllerUpdateBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type announcementsAdminControllerRemoveResponse204 = {
+  data: void
+  status: 204
+}
+
+export type announcementsAdminControllerRemoveResponseSuccess = (announcementsAdminControllerRemoveResponse204) & {
+  headers: Headers;
+};
+;
+
+export type announcementsAdminControllerRemoveResponse = (announcementsAdminControllerRemoveResponseSuccess)
+
+export const getAnnouncementsAdminControllerRemoveUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/announcements/${id}`
+}
+
+export const announcementsAdminControllerRemove = async (orgId: string,
+    id: string, options?: Parameters<typeof orvalFetch>[1]): Promise<announcementsAdminControllerRemoveResponse> => {
+
+  return orvalFetch<announcementsAdminControllerRemoveResponse>(getAnnouncementsAdminControllerRemoveUrl(orgId,id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getAnnouncementsAdminControllerRemoveQueryKey = (orgId: string,
+    id: string,) => {
+    return [
+    'DELETE', `/api/v1/orgs/${orgId}/announcements/${id}`
+    ] as const;
+    }
+
+
+export const getAnnouncementsAdminControllerRemoveQueryOptions = <TData = Awaited<ReturnType<typeof announcementsAdminControllerRemove>>, TError = unknown>(orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof announcementsAdminControllerRemove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAnnouncementsAdminControllerRemoveQueryKey(orgId,id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof announcementsAdminControllerRemove>>> = ({ signal }) => announcementsAdminControllerRemove(orgId,id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof announcementsAdminControllerRemove>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type AnnouncementsAdminControllerRemoveQueryResult = NonNullable<Awaited<ReturnType<typeof announcementsAdminControllerRemove>>>
+export type AnnouncementsAdminControllerRemoveQueryError = unknown
+
+
+export function useAnnouncementsAdminControllerRemove<TData = Awaited<ReturnType<typeof announcementsAdminControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof announcementsAdminControllerRemove>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof announcementsAdminControllerRemove>>,
+          TError,
+          Awaited<ReturnType<typeof announcementsAdminControllerRemove>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useAnnouncementsAdminControllerRemove<TData = Awaited<ReturnType<typeof announcementsAdminControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof announcementsAdminControllerRemove>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof announcementsAdminControllerRemove>>,
+          TError,
+          Awaited<ReturnType<typeof announcementsAdminControllerRemove>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useAnnouncementsAdminControllerRemove<TData = Awaited<ReturnType<typeof announcementsAdminControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof announcementsAdminControllerRemove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useAnnouncementsAdminControllerRemove<TData = Awaited<ReturnType<typeof announcementsAdminControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof announcementsAdminControllerRemove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getAnnouncementsAdminControllerRemoveQueryOptions(orgId,id,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export type guardrailsControllerListResponse200 = {
   data: GuardrailsControllerList200Item[]
   status: 200
@@ -23970,6 +29036,819 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       > => {
       return useMutation(getWalletPaymentsControllerGetMutationOptions(options), queryClient);
     }
+
+export type autoRechargeControllerGetResponse200 = {
+  data: AutoRechargeControllerGet200
+  status: 200
+}
+
+export type autoRechargeControllerGetResponseSuccess = (autoRechargeControllerGetResponse200) & {
+  headers: Headers;
+};
+;
+
+export type autoRechargeControllerGetResponse = (autoRechargeControllerGetResponseSuccess)
+
+export const getAutoRechargeControllerGetUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/wallet/auto-recharge`
+}
+
+export const autoRechargeControllerGet = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<autoRechargeControllerGetResponse> => {
+
+  return orvalFetch<autoRechargeControllerGetResponse>(getAutoRechargeControllerGetUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getAutoRechargeControllerGetMutationKey = () => ['autoRechargeControllerGet'] as const;
+
+export const getAutoRechargeControllerGetMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof autoRechargeControllerGet>>, TError,AutoRechargeControllerGetMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof autoRechargeControllerGet>>, TError,AutoRechargeControllerGetMutationVariables, TContext> => {
+
+const mutationKey = getAutoRechargeControllerGetMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof autoRechargeControllerGet>>, AutoRechargeControllerGetMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  autoRechargeControllerGet(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AutoRechargeControllerGetMutationResult = NonNullable<Awaited<ReturnType<typeof autoRechargeControllerGet>>>
+
+    export type AutoRechargeControllerGetMutationError = unknown
+    export type AutoRechargeControllerGetMutationVariables = {orgId: string}
+
+    export const useAutoRechargeControllerGet = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof autoRechargeControllerGet>>, TError,AutoRechargeControllerGetMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof autoRechargeControllerGet>>,
+        TError,
+        AutoRechargeControllerGetMutationVariables,
+        TContext
+      > => {
+      return useMutation(getAutoRechargeControllerGetMutationOptions(options), queryClient);
+    }
+
+export type autoRechargeControllerPutResponse200 = {
+  data: AutoRechargeControllerPut200
+  status: 200
+}
+
+export type autoRechargeControllerPutResponseSuccess = (autoRechargeControllerPutResponse200) & {
+  headers: Headers;
+};
+;
+
+export type autoRechargeControllerPutResponse = (autoRechargeControllerPutResponseSuccess)
+
+export const getAutoRechargeControllerPutUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/wallet/auto-recharge`
+}
+
+export const autoRechargeControllerPut = async (orgId: string,
+    autoRechargeControllerPutBody: AutoRechargeControllerPutBody, options?: Parameters<typeof orvalFetch>[1]): Promise<autoRechargeControllerPutResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<autoRechargeControllerPutResponse>(getAutoRechargeControllerPutUrl(orgId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(autoRechargeControllerPutBody)
+  }
+);}
+
+
+
+
+
+export const getAutoRechargeControllerPutQueryKey = (orgId: string,
+    autoRechargeControllerPutBody?: AutoRechargeControllerPutBody,) => {
+    return [
+    'PUT', `/api/v1/orgs/${orgId}/wallet/auto-recharge`, autoRechargeControllerPutBody
+    ] as const;
+    }
+
+
+export const getAutoRechargeControllerPutQueryOptions = <TData = Awaited<ReturnType<typeof autoRechargeControllerPut>>, TError = unknown>(orgId: string,
+    autoRechargeControllerPutBody: AutoRechargeControllerPutBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof autoRechargeControllerPut>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAutoRechargeControllerPutQueryKey(orgId,autoRechargeControllerPutBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof autoRechargeControllerPut>>> = ({ signal }) => autoRechargeControllerPut(orgId,autoRechargeControllerPutBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof autoRechargeControllerPut>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type AutoRechargeControllerPutQueryResult = NonNullable<Awaited<ReturnType<typeof autoRechargeControllerPut>>>
+export type AutoRechargeControllerPutQueryError = unknown
+
+
+export function useAutoRechargeControllerPut<TData = Awaited<ReturnType<typeof autoRechargeControllerPut>>, TError = unknown>(
+ orgId: string,
+    autoRechargeControllerPutBody: AutoRechargeControllerPutBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof autoRechargeControllerPut>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof autoRechargeControllerPut>>,
+          TError,
+          Awaited<ReturnType<typeof autoRechargeControllerPut>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useAutoRechargeControllerPut<TData = Awaited<ReturnType<typeof autoRechargeControllerPut>>, TError = unknown>(
+ orgId: string,
+    autoRechargeControllerPutBody: AutoRechargeControllerPutBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof autoRechargeControllerPut>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof autoRechargeControllerPut>>,
+          TError,
+          Awaited<ReturnType<typeof autoRechargeControllerPut>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useAutoRechargeControllerPut<TData = Awaited<ReturnType<typeof autoRechargeControllerPut>>, TError = unknown>(
+ orgId: string,
+    autoRechargeControllerPutBody: AutoRechargeControllerPutBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof autoRechargeControllerPut>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useAutoRechargeControllerPut<TData = Awaited<ReturnType<typeof autoRechargeControllerPut>>, TError = unknown>(
+ orgId: string,
+    autoRechargeControllerPutBody: AutoRechargeControllerPutBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof autoRechargeControllerPut>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getAutoRechargeControllerPutQueryOptions(orgId,autoRechargeControllerPutBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type autoRechargeControllerRemoveStoredMethodResponse200 = {
+  data: AutoRechargeControllerRemoveStoredMethod200
+  status: 200
+}
+
+export type autoRechargeControllerRemoveStoredMethodResponseSuccess = (autoRechargeControllerRemoveStoredMethodResponse200) & {
+  headers: Headers;
+};
+;
+
+export type autoRechargeControllerRemoveStoredMethodResponse = (autoRechargeControllerRemoveStoredMethodResponseSuccess)
+
+export const getAutoRechargeControllerRemoveStoredMethodUrl = (orgId: string,
+    provider: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/wallet/stored-methods/${provider}`
+}
+
+export const autoRechargeControllerRemoveStoredMethod = async (orgId: string,
+    provider: string, options?: Parameters<typeof orvalFetch>[1]): Promise<autoRechargeControllerRemoveStoredMethodResponse> => {
+
+  return orvalFetch<autoRechargeControllerRemoveStoredMethodResponse>(getAutoRechargeControllerRemoveStoredMethodUrl(orgId,provider),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getAutoRechargeControllerRemoveStoredMethodQueryKey = (orgId: string,
+    provider: string,) => {
+    return [
+    'DELETE', `/api/v1/orgs/${orgId}/wallet/stored-methods/${provider}`
+    ] as const;
+    }
+
+
+export const getAutoRechargeControllerRemoveStoredMethodQueryOptions = <TData = Awaited<ReturnType<typeof autoRechargeControllerRemoveStoredMethod>>, TError = unknown>(orgId: string,
+    provider: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof autoRechargeControllerRemoveStoredMethod>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAutoRechargeControllerRemoveStoredMethodQueryKey(orgId,provider);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof autoRechargeControllerRemoveStoredMethod>>> = ({ signal }) => autoRechargeControllerRemoveStoredMethod(orgId,provider, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && provider !== null && provider !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof autoRechargeControllerRemoveStoredMethod>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type AutoRechargeControllerRemoveStoredMethodQueryResult = NonNullable<Awaited<ReturnType<typeof autoRechargeControllerRemoveStoredMethod>>>
+export type AutoRechargeControllerRemoveStoredMethodQueryError = unknown
+
+
+export function useAutoRechargeControllerRemoveStoredMethod<TData = Awaited<ReturnType<typeof autoRechargeControllerRemoveStoredMethod>>, TError = unknown>(
+ orgId: string,
+    provider: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof autoRechargeControllerRemoveStoredMethod>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof autoRechargeControllerRemoveStoredMethod>>,
+          TError,
+          Awaited<ReturnType<typeof autoRechargeControllerRemoveStoredMethod>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useAutoRechargeControllerRemoveStoredMethod<TData = Awaited<ReturnType<typeof autoRechargeControllerRemoveStoredMethod>>, TError = unknown>(
+ orgId: string,
+    provider: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof autoRechargeControllerRemoveStoredMethod>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof autoRechargeControllerRemoveStoredMethod>>,
+          TError,
+          Awaited<ReturnType<typeof autoRechargeControllerRemoveStoredMethod>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useAutoRechargeControllerRemoveStoredMethod<TData = Awaited<ReturnType<typeof autoRechargeControllerRemoveStoredMethod>>, TError = unknown>(
+ orgId: string,
+    provider: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof autoRechargeControllerRemoveStoredMethod>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useAutoRechargeControllerRemoveStoredMethod<TData = Awaited<ReturnType<typeof autoRechargeControllerRemoveStoredMethod>>, TError = unknown>(
+ orgId: string,
+    provider: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof autoRechargeControllerRemoveStoredMethod>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getAutoRechargeControllerRemoveStoredMethodQueryOptions(orgId,provider,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type displayCurrencyControllerGetResponse200 = {
+  data: DisplayCurrencyControllerGet200
+  status: 200
+}
+
+export type displayCurrencyControllerGetResponseSuccess = (displayCurrencyControllerGetResponse200) & {
+  headers: Headers;
+};
+;
+
+export type displayCurrencyControllerGetResponse = (displayCurrencyControllerGetResponseSuccess)
+
+export const getDisplayCurrencyControllerGetUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/wallet/currency`
+}
+
+export const displayCurrencyControllerGet = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<displayCurrencyControllerGetResponse> => {
+
+  return orvalFetch<displayCurrencyControllerGetResponse>(getDisplayCurrencyControllerGetUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getDisplayCurrencyControllerGetMutationKey = () => ['displayCurrencyControllerGet'] as const;
+
+export const getDisplayCurrencyControllerGetMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof displayCurrencyControllerGet>>, TError,DisplayCurrencyControllerGetMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof displayCurrencyControllerGet>>, TError,DisplayCurrencyControllerGetMutationVariables, TContext> => {
+
+const mutationKey = getDisplayCurrencyControllerGetMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof displayCurrencyControllerGet>>, DisplayCurrencyControllerGetMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  displayCurrencyControllerGet(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DisplayCurrencyControllerGetMutationResult = NonNullable<Awaited<ReturnType<typeof displayCurrencyControllerGet>>>
+
+    export type DisplayCurrencyControllerGetMutationError = unknown
+    export type DisplayCurrencyControllerGetMutationVariables = {orgId: string}
+
+    export const useDisplayCurrencyControllerGet = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof displayCurrencyControllerGet>>, TError,DisplayCurrencyControllerGetMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof displayCurrencyControllerGet>>,
+        TError,
+        DisplayCurrencyControllerGetMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDisplayCurrencyControllerGetMutationOptions(options), queryClient);
+    }
+
+export type displayCurrencyControllerPutResponse200 = {
+  data: DisplayCurrencyControllerPut200
+  status: 200
+}
+
+export type displayCurrencyControllerPutResponseSuccess = (displayCurrencyControllerPutResponse200) & {
+  headers: Headers;
+};
+;
+
+export type displayCurrencyControllerPutResponse = (displayCurrencyControllerPutResponseSuccess)
+
+export const getDisplayCurrencyControllerPutUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/wallet/currency`
+}
+
+export const displayCurrencyControllerPut = async (orgId: string,
+    displayCurrencyControllerPutBody: DisplayCurrencyControllerPutBody, options?: Parameters<typeof orvalFetch>[1]): Promise<displayCurrencyControllerPutResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<displayCurrencyControllerPutResponse>(getDisplayCurrencyControllerPutUrl(orgId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(displayCurrencyControllerPutBody)
+  }
+);}
+
+
+
+
+
+export const getDisplayCurrencyControllerPutQueryKey = (orgId: string,
+    displayCurrencyControllerPutBody?: DisplayCurrencyControllerPutBody,) => {
+    return [
+    'PUT', `/api/v1/orgs/${orgId}/wallet/currency`, displayCurrencyControllerPutBody
+    ] as const;
+    }
+
+
+export const getDisplayCurrencyControllerPutQueryOptions = <TData = Awaited<ReturnType<typeof displayCurrencyControllerPut>>, TError = unknown>(orgId: string,
+    displayCurrencyControllerPutBody: DisplayCurrencyControllerPutBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof displayCurrencyControllerPut>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getDisplayCurrencyControllerPutQueryKey(orgId,displayCurrencyControllerPutBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof displayCurrencyControllerPut>>> = ({ signal }) => displayCurrencyControllerPut(orgId,displayCurrencyControllerPutBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof displayCurrencyControllerPut>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type DisplayCurrencyControllerPutQueryResult = NonNullable<Awaited<ReturnType<typeof displayCurrencyControllerPut>>>
+export type DisplayCurrencyControllerPutQueryError = unknown
+
+
+export function useDisplayCurrencyControllerPut<TData = Awaited<ReturnType<typeof displayCurrencyControllerPut>>, TError = unknown>(
+ orgId: string,
+    displayCurrencyControllerPutBody: DisplayCurrencyControllerPutBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof displayCurrencyControllerPut>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof displayCurrencyControllerPut>>,
+          TError,
+          Awaited<ReturnType<typeof displayCurrencyControllerPut>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useDisplayCurrencyControllerPut<TData = Awaited<ReturnType<typeof displayCurrencyControllerPut>>, TError = unknown>(
+ orgId: string,
+    displayCurrencyControllerPutBody: DisplayCurrencyControllerPutBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof displayCurrencyControllerPut>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof displayCurrencyControllerPut>>,
+          TError,
+          Awaited<ReturnType<typeof displayCurrencyControllerPut>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useDisplayCurrencyControllerPut<TData = Awaited<ReturnType<typeof displayCurrencyControllerPut>>, TError = unknown>(
+ orgId: string,
+    displayCurrencyControllerPutBody: DisplayCurrencyControllerPutBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof displayCurrencyControllerPut>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useDisplayCurrencyControllerPut<TData = Awaited<ReturnType<typeof displayCurrencyControllerPut>>, TError = unknown>(
+ orgId: string,
+    displayCurrencyControllerPutBody: DisplayCurrencyControllerPutBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof displayCurrencyControllerPut>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getDisplayCurrencyControllerPutQueryOptions(orgId,displayCurrencyControllerPutBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type publicFxControllerRateResponse200 = {
+  data: PublicFxControllerRate200
+  status: 200
+}
+
+export type publicFxControllerRateResponseSuccess = (publicFxControllerRateResponse200) & {
+  headers: Headers;
+};
+;
+
+export type publicFxControllerRateResponse = (publicFxControllerRateResponseSuccess)
+
+export const getPublicFxControllerRateUrl = () => {
+
+
+
+
+  return `/api/v1/portal/fx-rate`
+}
+
+export const publicFxControllerRate = async ( options?: Parameters<typeof orvalFetch>[1]): Promise<publicFxControllerRateResponse> => {
+
+  return orvalFetch<publicFxControllerRateResponse>(getPublicFxControllerRateUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getPublicFxControllerRateMutationKey = () => ['publicFxControllerRate'] as const;
+
+export const getPublicFxControllerRateMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof publicFxControllerRate>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof publicFxControllerRate>>, TError,void, TContext> => {
+
+const mutationKey = getPublicFxControllerRateMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof publicFxControllerRate>>, void> = () => {
+
+
+          return  publicFxControllerRate(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PublicFxControllerRateMutationResult = NonNullable<Awaited<ReturnType<typeof publicFxControllerRate>>>
+
+    export type PublicFxControllerRateMutationError = unknown
+
+
+    export const usePublicFxControllerRate = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof publicFxControllerRate>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof publicFxControllerRate>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getPublicFxControllerRateMutationOptions(options), queryClient);
+    }
+
+export type fxAdminControllerStatusResponse200 = {
+  data: FxAdminControllerStatus200
+  status: 200
+}
+
+export type fxAdminControllerStatusResponseSuccess = (fxAdminControllerStatusResponse200) & {
+  headers: Headers;
+};
+;
+
+export type fxAdminControllerStatusResponse = (fxAdminControllerStatusResponseSuccess)
+
+export const getFxAdminControllerStatusUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/billing/fx-rate`
+}
+
+export const fxAdminControllerStatus = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<fxAdminControllerStatusResponse> => {
+
+  return orvalFetch<fxAdminControllerStatusResponse>(getFxAdminControllerStatusUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getFxAdminControllerStatusMutationKey = () => ['fxAdminControllerStatus'] as const;
+
+export const getFxAdminControllerStatusMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof fxAdminControllerStatus>>, TError,FxAdminControllerStatusMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof fxAdminControllerStatus>>, TError,FxAdminControllerStatusMutationVariables, TContext> => {
+
+const mutationKey = getFxAdminControllerStatusMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof fxAdminControllerStatus>>, FxAdminControllerStatusMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  fxAdminControllerStatus(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type FxAdminControllerStatusMutationResult = NonNullable<Awaited<ReturnType<typeof fxAdminControllerStatus>>>
+
+    export type FxAdminControllerStatusMutationError = unknown
+    export type FxAdminControllerStatusMutationVariables = {orgId: string}
+
+    export const useFxAdminControllerStatus = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof fxAdminControllerStatus>>, TError,FxAdminControllerStatusMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof fxAdminControllerStatus>>,
+        TError,
+        FxAdminControllerStatusMutationVariables,
+        TContext
+      > => {
+      return useMutation(getFxAdminControllerStatusMutationOptions(options), queryClient);
+    }
+
+export type fxAdminControllerRefreshResponse200 = {
+  data: FxAdminControllerRefresh200
+  status: 200
+}
+
+export type fxAdminControllerRefreshResponseSuccess = (fxAdminControllerRefreshResponse200) & {
+  headers: Headers;
+};
+;
+
+export type fxAdminControllerRefreshResponse = (fxAdminControllerRefreshResponseSuccess)
+
+export const getFxAdminControllerRefreshUrl = (orgId: string,
+    params?: FxAdminControllerRefreshParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/orgs/${orgId}/billing/fx-rate/refresh?${stringifiedParams}` : `/api/v1/orgs/${orgId}/billing/fx-rate/refresh`
+}
+
+export const fxAdminControllerRefresh = async (orgId: string,
+    params?: FxAdminControllerRefreshParams, options?: Parameters<typeof orvalFetch>[1]): Promise<fxAdminControllerRefreshResponse> => {
+
+  return orvalFetch<fxAdminControllerRefreshResponse>(getFxAdminControllerRefreshUrl(orgId,params),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getFxAdminControllerRefreshQueryKey = (orgId: string,
+    params?: FxAdminControllerRefreshParams,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/billing/fx-rate/refresh`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getFxAdminControllerRefreshQueryOptions = <TData = Awaited<ReturnType<typeof fxAdminControllerRefresh>>, TError = unknown>(orgId: string,
+    params?: FxAdminControllerRefreshParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof fxAdminControllerRefresh>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getFxAdminControllerRefreshQueryKey(orgId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof fxAdminControllerRefresh>>> = ({ signal }) => fxAdminControllerRefresh(orgId,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof fxAdminControllerRefresh>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type FxAdminControllerRefreshQueryResult = NonNullable<Awaited<ReturnType<typeof fxAdminControllerRefresh>>>
+export type FxAdminControllerRefreshQueryError = unknown
+
+
+export function useFxAdminControllerRefresh<TData = Awaited<ReturnType<typeof fxAdminControllerRefresh>>, TError = unknown>(
+ orgId: string,
+    params: undefined |  FxAdminControllerRefreshParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof fxAdminControllerRefresh>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof fxAdminControllerRefresh>>,
+          TError,
+          Awaited<ReturnType<typeof fxAdminControllerRefresh>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useFxAdminControllerRefresh<TData = Awaited<ReturnType<typeof fxAdminControllerRefresh>>, TError = unknown>(
+ orgId: string,
+    params?: FxAdminControllerRefreshParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof fxAdminControllerRefresh>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof fxAdminControllerRefresh>>,
+          TError,
+          Awaited<ReturnType<typeof fxAdminControllerRefresh>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useFxAdminControllerRefresh<TData = Awaited<ReturnType<typeof fxAdminControllerRefresh>>, TError = unknown>(
+ orgId: string,
+    params?: FxAdminControllerRefreshParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof fxAdminControllerRefresh>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useFxAdminControllerRefresh<TData = Awaited<ReturnType<typeof fxAdminControllerRefresh>>, TError = unknown>(
+ orgId: string,
+    params?: FxAdminControllerRefreshParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof fxAdminControllerRefresh>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getFxAdminControllerRefreshQueryOptions(orgId,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export type billingAdminControllerListResponse200 = {
   data: BillingAdminControllerList200Item[]
@@ -27009,6 +32888,95 @@ export function useSubscriptionControllerCancel<TData = Awaited<ReturnType<typeo
 
 
 
+export type subscriptionControllerChangeQuoteResponse200 = {
+  data: SubscriptionControllerChangeQuote200
+  status: 200
+}
+
+export type subscriptionControllerChangeQuoteResponseSuccess = (subscriptionControllerChangeQuoteResponse200) & {
+  headers: Headers;
+};
+;
+
+export type subscriptionControllerChangeQuoteResponse = (subscriptionControllerChangeQuoteResponseSuccess)
+
+export const getSubscriptionControllerChangeQuoteUrl = (orgId: string,
+    params: SubscriptionControllerChangeQuoteParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/orgs/${orgId}/wallet/subscription/change-quote?${stringifiedParams}` : `/api/v1/orgs/${orgId}/wallet/subscription/change-quote`
+}
+
+export const subscriptionControllerChangeQuote = async (orgId: string,
+    params: SubscriptionControllerChangeQuoteParams, options?: Parameters<typeof orvalFetch>[1]): Promise<subscriptionControllerChangeQuoteResponse> => {
+
+  return orvalFetch<subscriptionControllerChangeQuoteResponse>(getSubscriptionControllerChangeQuoteUrl(orgId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getSubscriptionControllerChangeQuoteMutationKey = () => ['subscriptionControllerChangeQuote'] as const;
+
+export const getSubscriptionControllerChangeQuoteMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof subscriptionControllerChangeQuote>>, TError,SubscriptionControllerChangeQuoteMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof subscriptionControllerChangeQuote>>, TError,SubscriptionControllerChangeQuoteMutationVariables, TContext> => {
+
+const mutationKey = getSubscriptionControllerChangeQuoteMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof subscriptionControllerChangeQuote>>, SubscriptionControllerChangeQuoteMutationVariables> = (props) => {
+          const {orgId,params} = props ?? {};
+
+          return  subscriptionControllerChangeQuote(orgId,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SubscriptionControllerChangeQuoteMutationResult = NonNullable<Awaited<ReturnType<typeof subscriptionControllerChangeQuote>>>
+
+    export type SubscriptionControllerChangeQuoteMutationError = unknown
+    export type SubscriptionControllerChangeQuoteMutationVariables = {orgId: string;params: SubscriptionControllerChangeQuoteParams}
+
+    export const useSubscriptionControllerChangeQuote = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof subscriptionControllerChangeQuote>>, TError,SubscriptionControllerChangeQuoteMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof subscriptionControllerChangeQuote>>,
+        TError,
+        SubscriptionControllerChangeQuoteMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSubscriptionControllerChangeQuoteMutationOptions(options), queryClient);
+    }
+
 export type invoicesControllerListResponse200 = {
   data: InvoicesControllerList200Item[]
   status: 200
@@ -27797,6 +33765,445 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       return useMutation(getInvoicesAdminControllerProfitMutationOptions(options), queryClient);
     }
 
+export type topupInvoicesControllerListResponse200 = {
+  data: TopupInvoicesControllerList200Item[]
+  status: 200
+}
+
+export type topupInvoicesControllerListResponseSuccess = (topupInvoicesControllerListResponse200) & {
+  headers: Headers;
+};
+;
+
+export type topupInvoicesControllerListResponse = (topupInvoicesControllerListResponseSuccess)
+
+export const getTopupInvoicesControllerListUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/official-invoices`
+}
+
+export const topupInvoicesControllerList = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<topupInvoicesControllerListResponse> => {
+
+  return orvalFetch<topupInvoicesControllerListResponse>(getTopupInvoicesControllerListUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getTopupInvoicesControllerListMutationKey = () => ['topupInvoicesControllerList'] as const;
+
+export const getTopupInvoicesControllerListMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof topupInvoicesControllerList>>, TError,TopupInvoicesControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof topupInvoicesControllerList>>, TError,TopupInvoicesControllerListMutationVariables, TContext> => {
+
+const mutationKey = getTopupInvoicesControllerListMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof topupInvoicesControllerList>>, TopupInvoicesControllerListMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  topupInvoicesControllerList(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type TopupInvoicesControllerListMutationResult = NonNullable<Awaited<ReturnType<typeof topupInvoicesControllerList>>>
+
+    export type TopupInvoicesControllerListMutationError = unknown
+    export type TopupInvoicesControllerListMutationVariables = {orgId: string}
+
+    export const useTopupInvoicesControllerList = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof topupInvoicesControllerList>>, TError,TopupInvoicesControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof topupInvoicesControllerList>>,
+        TError,
+        TopupInvoicesControllerListMutationVariables,
+        TContext
+      > => {
+      return useMutation(getTopupInvoicesControllerListMutationOptions(options), queryClient);
+    }
+
+export type topupInvoicesControllerRequestResponse200 = {
+  data: TopupInvoicesControllerRequest200
+  status: 200
+}
+
+export type topupInvoicesControllerRequestResponseSuccess = (topupInvoicesControllerRequestResponse200) & {
+  headers: Headers;
+};
+;
+
+export type topupInvoicesControllerRequestResponse = (topupInvoicesControllerRequestResponseSuccess)
+
+export const getTopupInvoicesControllerRequestUrl = (orgId: string,
+    paymentId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/wallet/payments/${paymentId}/official-invoice`
+}
+
+export const topupInvoicesControllerRequest = async (orgId: string,
+    paymentId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<topupInvoicesControllerRequestResponse> => {
+
+  return orvalFetch<topupInvoicesControllerRequestResponse>(getTopupInvoicesControllerRequestUrl(orgId,paymentId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getTopupInvoicesControllerRequestQueryKey = (orgId: string,
+    paymentId: string,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/wallet/payments/${paymentId}/official-invoice`
+    ] as const;
+    }
+
+
+export const getTopupInvoicesControllerRequestQueryOptions = <TData = Awaited<ReturnType<typeof topupInvoicesControllerRequest>>, TError = unknown>(orgId: string,
+    paymentId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof topupInvoicesControllerRequest>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getTopupInvoicesControllerRequestQueryKey(orgId,paymentId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof topupInvoicesControllerRequest>>> = ({ signal }) => topupInvoicesControllerRequest(orgId,paymentId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && paymentId !== null && paymentId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof topupInvoicesControllerRequest>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type TopupInvoicesControllerRequestQueryResult = NonNullable<Awaited<ReturnType<typeof topupInvoicesControllerRequest>>>
+export type TopupInvoicesControllerRequestQueryError = unknown
+
+
+export function useTopupInvoicesControllerRequest<TData = Awaited<ReturnType<typeof topupInvoicesControllerRequest>>, TError = unknown>(
+ orgId: string,
+    paymentId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof topupInvoicesControllerRequest>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof topupInvoicesControllerRequest>>,
+          TError,
+          Awaited<ReturnType<typeof topupInvoicesControllerRequest>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useTopupInvoicesControllerRequest<TData = Awaited<ReturnType<typeof topupInvoicesControllerRequest>>, TError = unknown>(
+ orgId: string,
+    paymentId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof topupInvoicesControllerRequest>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof topupInvoicesControllerRequest>>,
+          TError,
+          Awaited<ReturnType<typeof topupInvoicesControllerRequest>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useTopupInvoicesControllerRequest<TData = Awaited<ReturnType<typeof topupInvoicesControllerRequest>>, TError = unknown>(
+ orgId: string,
+    paymentId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof topupInvoicesControllerRequest>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useTopupInvoicesControllerRequest<TData = Awaited<ReturnType<typeof topupInvoicesControllerRequest>>, TError = unknown>(
+ orgId: string,
+    paymentId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof topupInvoicesControllerRequest>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getTopupInvoicesControllerRequestQueryOptions(orgId,paymentId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type topupInvoicesControllerPdfResponse200 = {
+  data: Blob
+  status: 200
+}
+
+export type topupInvoicesControllerPdfResponseSuccess = (topupInvoicesControllerPdfResponse200) & {
+  headers: Headers;
+};
+;
+
+export type topupInvoicesControllerPdfResponse = (topupInvoicesControllerPdfResponseSuccess)
+
+export const getTopupInvoicesControllerPdfUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/official-invoices/${id}/pdf`
+}
+
+export const topupInvoicesControllerPdf = async (orgId: string,
+    id: string, options?: Parameters<typeof orvalFetch>[1]): Promise<topupInvoicesControllerPdfResponse> => {
+
+  return orvalFetch<topupInvoicesControllerPdfResponse>(getTopupInvoicesControllerPdfUrl(orgId,id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getTopupInvoicesControllerPdfMutationKey = () => ['topupInvoicesControllerPdf'] as const;
+
+export const getTopupInvoicesControllerPdfMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof topupInvoicesControllerPdf>>, TError,TopupInvoicesControllerPdfMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof topupInvoicesControllerPdf>>, TError,TopupInvoicesControllerPdfMutationVariables, TContext> => {
+
+const mutationKey = getTopupInvoicesControllerPdfMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof topupInvoicesControllerPdf>>, TopupInvoicesControllerPdfMutationVariables> = (props) => {
+          const {orgId,id} = props ?? {};
+
+          return  topupInvoicesControllerPdf(orgId,id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type TopupInvoicesControllerPdfMutationResult = NonNullable<Awaited<ReturnType<typeof topupInvoicesControllerPdf>>>
+
+    export type TopupInvoicesControllerPdfMutationError = unknown
+    export type TopupInvoicesControllerPdfMutationVariables = {orgId: string;id: string}
+
+    export const useTopupInvoicesControllerPdf = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof topupInvoicesControllerPdf>>, TError,TopupInvoicesControllerPdfMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof topupInvoicesControllerPdf>>,
+        TError,
+        TopupInvoicesControllerPdfMutationVariables,
+        TContext
+      > => {
+      return useMutation(getTopupInvoicesControllerPdfMutationOptions(options), queryClient);
+    }
+
+export type topupInvoicesAdminControllerListResponse200 = {
+  data: TopupInvoicesAdminControllerList200Item[]
+  status: 200
+}
+
+export type topupInvoicesAdminControllerListResponseSuccess = (topupInvoicesAdminControllerListResponse200) & {
+  headers: Headers;
+};
+;
+
+export type topupInvoicesAdminControllerListResponse = (topupInvoicesAdminControllerListResponseSuccess)
+
+export const getTopupInvoicesAdminControllerListUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/billing/official-invoices`
+}
+
+export const topupInvoicesAdminControllerList = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<topupInvoicesAdminControllerListResponse> => {
+
+  return orvalFetch<topupInvoicesAdminControllerListResponse>(getTopupInvoicesAdminControllerListUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getTopupInvoicesAdminControllerListMutationKey = () => ['topupInvoicesAdminControllerList'] as const;
+
+export const getTopupInvoicesAdminControllerListMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof topupInvoicesAdminControllerList>>, TError,TopupInvoicesAdminControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof topupInvoicesAdminControllerList>>, TError,TopupInvoicesAdminControllerListMutationVariables, TContext> => {
+
+const mutationKey = getTopupInvoicesAdminControllerListMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof topupInvoicesAdminControllerList>>, TopupInvoicesAdminControllerListMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  topupInvoicesAdminControllerList(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type TopupInvoicesAdminControllerListMutationResult = NonNullable<Awaited<ReturnType<typeof topupInvoicesAdminControllerList>>>
+
+    export type TopupInvoicesAdminControllerListMutationError = unknown
+    export type TopupInvoicesAdminControllerListMutationVariables = {orgId: string}
+
+    export const useTopupInvoicesAdminControllerList = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof topupInvoicesAdminControllerList>>, TError,TopupInvoicesAdminControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof topupInvoicesAdminControllerList>>,
+        TError,
+        TopupInvoicesAdminControllerListMutationVariables,
+        TContext
+      > => {
+      return useMutation(getTopupInvoicesAdminControllerListMutationOptions(options), queryClient);
+    }
+
+export type topupInvoicesAdminControllerPdfResponse200 = {
+  data: Blob
+  status: 200
+}
+
+export type topupInvoicesAdminControllerPdfResponseSuccess = (topupInvoicesAdminControllerPdfResponse200) & {
+  headers: Headers;
+};
+;
+
+export type topupInvoicesAdminControllerPdfResponse = (topupInvoicesAdminControllerPdfResponseSuccess)
+
+export const getTopupInvoicesAdminControllerPdfUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/billing/official-invoices/${id}/pdf`
+}
+
+export const topupInvoicesAdminControllerPdf = async (orgId: string,
+    id: string, options?: Parameters<typeof orvalFetch>[1]): Promise<topupInvoicesAdminControllerPdfResponse> => {
+
+  return orvalFetch<topupInvoicesAdminControllerPdfResponse>(getTopupInvoicesAdminControllerPdfUrl(orgId,id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getTopupInvoicesAdminControllerPdfMutationKey = () => ['topupInvoicesAdminControllerPdf'] as const;
+
+export const getTopupInvoicesAdminControllerPdfMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof topupInvoicesAdminControllerPdf>>, TError,TopupInvoicesAdminControllerPdfMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof topupInvoicesAdminControllerPdf>>, TError,TopupInvoicesAdminControllerPdfMutationVariables, TContext> => {
+
+const mutationKey = getTopupInvoicesAdminControllerPdfMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof topupInvoicesAdminControllerPdf>>, TopupInvoicesAdminControllerPdfMutationVariables> = (props) => {
+          const {orgId,id} = props ?? {};
+
+          return  topupInvoicesAdminControllerPdf(orgId,id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type TopupInvoicesAdminControllerPdfMutationResult = NonNullable<Awaited<ReturnType<typeof topupInvoicesAdminControllerPdf>>>
+
+    export type TopupInvoicesAdminControllerPdfMutationError = unknown
+    export type TopupInvoicesAdminControllerPdfMutationVariables = {orgId: string;id: string}
+
+    export const useTopupInvoicesAdminControllerPdf = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof topupInvoicesAdminControllerPdf>>, TError,TopupInvoicesAdminControllerPdfMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof topupInvoicesAdminControllerPdf>>,
+        TError,
+        TopupInvoicesAdminControllerPdfMutationVariables,
+        TContext
+      > => {
+      return useMutation(getTopupInvoicesAdminControllerPdfMutationOptions(options), queryClient);
+    }
+
 export type billingProfileControllerGetResponse200 = {
   data: BillingProfileControllerGet200
   status: 200
@@ -28093,6 +34500,2729 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       > => {
       return useMutation(getUsageControllerGetMutationOptions(options), queryClient);
     }
+
+export type walletCreditsControllerGrantsResponse200 = {
+  data: WalletCreditsControllerGrants200Item[]
+  status: 200
+}
+
+export type walletCreditsControllerGrantsResponseSuccess = (walletCreditsControllerGrantsResponse200) & {
+  headers: Headers;
+};
+;
+
+export type walletCreditsControllerGrantsResponse = (walletCreditsControllerGrantsResponseSuccess)
+
+export const getWalletCreditsControllerGrantsUrl = (orgId: string,
+    params?: WalletCreditsControllerGrantsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/orgs/${orgId}/wallet/grants?${stringifiedParams}` : `/api/v1/orgs/${orgId}/wallet/grants`
+}
+
+export const walletCreditsControllerGrants = async (orgId: string,
+    params?: WalletCreditsControllerGrantsParams, options?: Parameters<typeof orvalFetch>[1]): Promise<walletCreditsControllerGrantsResponse> => {
+
+  return orvalFetch<walletCreditsControllerGrantsResponse>(getWalletCreditsControllerGrantsUrl(orgId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getWalletCreditsControllerGrantsMutationKey = () => ['walletCreditsControllerGrants'] as const;
+
+export const getWalletCreditsControllerGrantsMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof walletCreditsControllerGrants>>, TError,WalletCreditsControllerGrantsMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof walletCreditsControllerGrants>>, TError,WalletCreditsControllerGrantsMutationVariables, TContext> => {
+
+const mutationKey = getWalletCreditsControllerGrantsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof walletCreditsControllerGrants>>, WalletCreditsControllerGrantsMutationVariables> = (props) => {
+          const {orgId,params} = props ?? {};
+
+          return  walletCreditsControllerGrants(orgId,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type WalletCreditsControllerGrantsMutationResult = NonNullable<Awaited<ReturnType<typeof walletCreditsControllerGrants>>>
+
+    export type WalletCreditsControllerGrantsMutationError = unknown
+    export type WalletCreditsControllerGrantsMutationVariables = {orgId: string;params?: WalletCreditsControllerGrantsParams}
+
+    export const useWalletCreditsControllerGrants = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof walletCreditsControllerGrants>>, TError,WalletCreditsControllerGrantsMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof walletCreditsControllerGrants>>,
+        TError,
+        WalletCreditsControllerGrantsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getWalletCreditsControllerGrantsMutationOptions(options), queryClient);
+    }
+
+export type walletCreditsControllerPackagesResponse200 = {
+  data: WalletCreditsControllerPackages200Item[]
+  status: 200
+}
+
+export type walletCreditsControllerPackagesResponseSuccess = (walletCreditsControllerPackagesResponse200) & {
+  headers: Headers;
+};
+;
+
+export type walletCreditsControllerPackagesResponse = (walletCreditsControllerPackagesResponseSuccess)
+
+export const getWalletCreditsControllerPackagesUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/wallet/packages`
+}
+
+export const walletCreditsControllerPackages = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<walletCreditsControllerPackagesResponse> => {
+
+  return orvalFetch<walletCreditsControllerPackagesResponse>(getWalletCreditsControllerPackagesUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getWalletCreditsControllerPackagesMutationKey = () => ['walletCreditsControllerPackages'] as const;
+
+export const getWalletCreditsControllerPackagesMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof walletCreditsControllerPackages>>, TError,WalletCreditsControllerPackagesMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof walletCreditsControllerPackages>>, TError,WalletCreditsControllerPackagesMutationVariables, TContext> => {
+
+const mutationKey = getWalletCreditsControllerPackagesMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof walletCreditsControllerPackages>>, WalletCreditsControllerPackagesMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  walletCreditsControllerPackages(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type WalletCreditsControllerPackagesMutationResult = NonNullable<Awaited<ReturnType<typeof walletCreditsControllerPackages>>>
+
+    export type WalletCreditsControllerPackagesMutationError = unknown
+    export type WalletCreditsControllerPackagesMutationVariables = {orgId: string}
+
+    export const useWalletCreditsControllerPackages = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof walletCreditsControllerPackages>>, TError,WalletCreditsControllerPackagesMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof walletCreditsControllerPackages>>,
+        TError,
+        WalletCreditsControllerPackagesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getWalletCreditsControllerPackagesMutationOptions(options), queryClient);
+    }
+
+export type creditsAdminControllerPackagesResponse200 = {
+  data: CreditsAdminControllerPackages200Item[]
+  status: 200
+}
+
+export type creditsAdminControllerPackagesResponseSuccess = (creditsAdminControllerPackagesResponse200) & {
+  headers: Headers;
+};
+;
+
+export type creditsAdminControllerPackagesResponse = (creditsAdminControllerPackagesResponseSuccess)
+
+export const getCreditsAdminControllerPackagesUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/billing/packages`
+}
+
+export const creditsAdminControllerPackages = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<creditsAdminControllerPackagesResponse> => {
+
+  return orvalFetch<creditsAdminControllerPackagesResponse>(getCreditsAdminControllerPackagesUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getCreditsAdminControllerPackagesMutationKey = () => ['creditsAdminControllerPackages'] as const;
+
+export const getCreditsAdminControllerPackagesMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof creditsAdminControllerPackages>>, TError,CreditsAdminControllerPackagesMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof creditsAdminControllerPackages>>, TError,CreditsAdminControllerPackagesMutationVariables, TContext> => {
+
+const mutationKey = getCreditsAdminControllerPackagesMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof creditsAdminControllerPackages>>, CreditsAdminControllerPackagesMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  creditsAdminControllerPackages(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreditsAdminControllerPackagesMutationResult = NonNullable<Awaited<ReturnType<typeof creditsAdminControllerPackages>>>
+
+    export type CreditsAdminControllerPackagesMutationError = unknown
+    export type CreditsAdminControllerPackagesMutationVariables = {orgId: string}
+
+    export const useCreditsAdminControllerPackages = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof creditsAdminControllerPackages>>, TError,CreditsAdminControllerPackagesMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof creditsAdminControllerPackages>>,
+        TError,
+        CreditsAdminControllerPackagesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreditsAdminControllerPackagesMutationOptions(options), queryClient);
+    }
+
+export type creditsAdminControllerCreatePackageResponse200 = {
+  data: CreditsAdminControllerCreatePackage200
+  status: 200
+}
+
+export type creditsAdminControllerCreatePackageResponseSuccess = (creditsAdminControllerCreatePackageResponse200) & {
+  headers: Headers;
+};
+;
+
+export type creditsAdminControllerCreatePackageResponse = (creditsAdminControllerCreatePackageResponseSuccess)
+
+export const getCreditsAdminControllerCreatePackageUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/billing/packages`
+}
+
+export const creditsAdminControllerCreatePackage = async (orgId: string,
+    creditsAdminControllerCreatePackageBody: CreditsAdminControllerCreatePackageBody, options?: Parameters<typeof orvalFetch>[1]): Promise<creditsAdminControllerCreatePackageResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<creditsAdminControllerCreatePackageResponse>(getCreditsAdminControllerCreatePackageUrl(orgId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(creditsAdminControllerCreatePackageBody)
+  }
+);}
+
+
+
+
+
+export const getCreditsAdminControllerCreatePackageQueryKey = (orgId: string,
+    creditsAdminControllerCreatePackageBody?: CreditsAdminControllerCreatePackageBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/billing/packages`, creditsAdminControllerCreatePackageBody
+    ] as const;
+    }
+
+
+export const getCreditsAdminControllerCreatePackageQueryOptions = <TData = Awaited<ReturnType<typeof creditsAdminControllerCreatePackage>>, TError = unknown>(orgId: string,
+    creditsAdminControllerCreatePackageBody: CreditsAdminControllerCreatePackageBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerCreatePackage>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getCreditsAdminControllerCreatePackageQueryKey(orgId,creditsAdminControllerCreatePackageBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof creditsAdminControllerCreatePackage>>> = ({ signal }) => creditsAdminControllerCreatePackage(orgId,creditsAdminControllerCreatePackageBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerCreatePackage>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type CreditsAdminControllerCreatePackageQueryResult = NonNullable<Awaited<ReturnType<typeof creditsAdminControllerCreatePackage>>>
+export type CreditsAdminControllerCreatePackageQueryError = unknown
+
+
+export function useCreditsAdminControllerCreatePackage<TData = Awaited<ReturnType<typeof creditsAdminControllerCreatePackage>>, TError = unknown>(
+ orgId: string,
+    creditsAdminControllerCreatePackageBody: CreditsAdminControllerCreatePackageBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerCreatePackage>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof creditsAdminControllerCreatePackage>>,
+          TError,
+          Awaited<ReturnType<typeof creditsAdminControllerCreatePackage>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCreditsAdminControllerCreatePackage<TData = Awaited<ReturnType<typeof creditsAdminControllerCreatePackage>>, TError = unknown>(
+ orgId: string,
+    creditsAdminControllerCreatePackageBody: CreditsAdminControllerCreatePackageBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerCreatePackage>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof creditsAdminControllerCreatePackage>>,
+          TError,
+          Awaited<ReturnType<typeof creditsAdminControllerCreatePackage>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCreditsAdminControllerCreatePackage<TData = Awaited<ReturnType<typeof creditsAdminControllerCreatePackage>>, TError = unknown>(
+ orgId: string,
+    creditsAdminControllerCreatePackageBody: CreditsAdminControllerCreatePackageBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerCreatePackage>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useCreditsAdminControllerCreatePackage<TData = Awaited<ReturnType<typeof creditsAdminControllerCreatePackage>>, TError = unknown>(
+ orgId: string,
+    creditsAdminControllerCreatePackageBody: CreditsAdminControllerCreatePackageBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerCreatePackage>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getCreditsAdminControllerCreatePackageQueryOptions(orgId,creditsAdminControllerCreatePackageBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type creditsAdminControllerUpdatePackageResponse200 = {
+  data: CreditsAdminControllerUpdatePackage200
+  status: 200
+}
+
+export type creditsAdminControllerUpdatePackageResponseSuccess = (creditsAdminControllerUpdatePackageResponse200) & {
+  headers: Headers;
+};
+;
+
+export type creditsAdminControllerUpdatePackageResponse = (creditsAdminControllerUpdatePackageResponseSuccess)
+
+export const getCreditsAdminControllerUpdatePackageUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/billing/packages/${id}`
+}
+
+export const creditsAdminControllerUpdatePackage = async (orgId: string,
+    id: string,
+    creditsAdminControllerUpdatePackageBody: CreditsAdminControllerUpdatePackageBody, options?: Parameters<typeof orvalFetch>[1]): Promise<creditsAdminControllerUpdatePackageResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<creditsAdminControllerUpdatePackageResponse>(getCreditsAdminControllerUpdatePackageUrl(orgId,id),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(creditsAdminControllerUpdatePackageBody)
+  }
+);}
+
+
+
+
+
+export const getCreditsAdminControllerUpdatePackageQueryKey = (orgId: string,
+    id: string,
+    creditsAdminControllerUpdatePackageBody?: CreditsAdminControllerUpdatePackageBody,) => {
+    return [
+    'PATCH', `/api/v1/orgs/${orgId}/billing/packages/${id}`, creditsAdminControllerUpdatePackageBody
+    ] as const;
+    }
+
+
+export const getCreditsAdminControllerUpdatePackageQueryOptions = <TData = Awaited<ReturnType<typeof creditsAdminControllerUpdatePackage>>, TError = unknown>(orgId: string,
+    id: string,
+    creditsAdminControllerUpdatePackageBody: CreditsAdminControllerUpdatePackageBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerUpdatePackage>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getCreditsAdminControllerUpdatePackageQueryKey(orgId,id,creditsAdminControllerUpdatePackageBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof creditsAdminControllerUpdatePackage>>> = ({ signal }) => creditsAdminControllerUpdatePackage(orgId,id,creditsAdminControllerUpdatePackageBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerUpdatePackage>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type CreditsAdminControllerUpdatePackageQueryResult = NonNullable<Awaited<ReturnType<typeof creditsAdminControllerUpdatePackage>>>
+export type CreditsAdminControllerUpdatePackageQueryError = unknown
+
+
+export function useCreditsAdminControllerUpdatePackage<TData = Awaited<ReturnType<typeof creditsAdminControllerUpdatePackage>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    creditsAdminControllerUpdatePackageBody: CreditsAdminControllerUpdatePackageBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerUpdatePackage>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof creditsAdminControllerUpdatePackage>>,
+          TError,
+          Awaited<ReturnType<typeof creditsAdminControllerUpdatePackage>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCreditsAdminControllerUpdatePackage<TData = Awaited<ReturnType<typeof creditsAdminControllerUpdatePackage>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    creditsAdminControllerUpdatePackageBody: CreditsAdminControllerUpdatePackageBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerUpdatePackage>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof creditsAdminControllerUpdatePackage>>,
+          TError,
+          Awaited<ReturnType<typeof creditsAdminControllerUpdatePackage>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCreditsAdminControllerUpdatePackage<TData = Awaited<ReturnType<typeof creditsAdminControllerUpdatePackage>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    creditsAdminControllerUpdatePackageBody: CreditsAdminControllerUpdatePackageBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerUpdatePackage>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useCreditsAdminControllerUpdatePackage<TData = Awaited<ReturnType<typeof creditsAdminControllerUpdatePackage>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    creditsAdminControllerUpdatePackageBody: CreditsAdminControllerUpdatePackageBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerUpdatePackage>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getCreditsAdminControllerUpdatePackageQueryOptions(orgId,id,creditsAdminControllerUpdatePackageBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type creditsAdminControllerGrantsResponse200 = {
+  data: CreditsAdminControllerGrants200Item[]
+  status: 200
+}
+
+export type creditsAdminControllerGrantsResponseSuccess = (creditsAdminControllerGrantsResponse200) & {
+  headers: Headers;
+};
+;
+
+export type creditsAdminControllerGrantsResponse = (creditsAdminControllerGrantsResponseSuccess)
+
+export const getCreditsAdminControllerGrantsUrl = (orgId: string,
+    customerOrgId: string,
+    params?: CreditsAdminControllerGrantsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/orgs/${orgId}/billing/wallets/${customerOrgId}/grants?${stringifiedParams}` : `/api/v1/orgs/${orgId}/billing/wallets/${customerOrgId}/grants`
+}
+
+export const creditsAdminControllerGrants = async (orgId: string,
+    customerOrgId: string,
+    params?: CreditsAdminControllerGrantsParams, options?: Parameters<typeof orvalFetch>[1]): Promise<creditsAdminControllerGrantsResponse> => {
+
+  return orvalFetch<creditsAdminControllerGrantsResponse>(getCreditsAdminControllerGrantsUrl(orgId,customerOrgId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getCreditsAdminControllerGrantsMutationKey = () => ['creditsAdminControllerGrants'] as const;
+
+export const getCreditsAdminControllerGrantsMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof creditsAdminControllerGrants>>, TError,CreditsAdminControllerGrantsMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof creditsAdminControllerGrants>>, TError,CreditsAdminControllerGrantsMutationVariables, TContext> => {
+
+const mutationKey = getCreditsAdminControllerGrantsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof creditsAdminControllerGrants>>, CreditsAdminControllerGrantsMutationVariables> = (props) => {
+          const {orgId,customerOrgId,params} = props ?? {};
+
+          return  creditsAdminControllerGrants(orgId,customerOrgId,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreditsAdminControllerGrantsMutationResult = NonNullable<Awaited<ReturnType<typeof creditsAdminControllerGrants>>>
+
+    export type CreditsAdminControllerGrantsMutationError = unknown
+    export type CreditsAdminControllerGrantsMutationVariables = {orgId: string;customerOrgId: string;params?: CreditsAdminControllerGrantsParams}
+
+    export const useCreditsAdminControllerGrants = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof creditsAdminControllerGrants>>, TError,CreditsAdminControllerGrantsMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof creditsAdminControllerGrants>>,
+        TError,
+        CreditsAdminControllerGrantsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreditsAdminControllerGrantsMutationOptions(options), queryClient);
+    }
+
+export type creditsAdminControllerGrantResponse200 = {
+  data: CreditsAdminControllerGrant200
+  status: 200
+}
+
+export type creditsAdminControllerGrantResponseSuccess = (creditsAdminControllerGrantResponse200) & {
+  headers: Headers;
+};
+;
+
+export type creditsAdminControllerGrantResponse = (creditsAdminControllerGrantResponseSuccess)
+
+export const getCreditsAdminControllerGrantUrl = (orgId: string,
+    customerOrgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/billing/wallets/${customerOrgId}/grants`
+}
+
+export const creditsAdminControllerGrant = async (orgId: string,
+    customerOrgId: string,
+    creditsAdminControllerGrantBody: CreditsAdminControllerGrantBody, options?: Parameters<typeof orvalFetch>[1]): Promise<creditsAdminControllerGrantResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<creditsAdminControllerGrantResponse>(getCreditsAdminControllerGrantUrl(orgId,customerOrgId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(creditsAdminControllerGrantBody)
+  }
+);}
+
+
+
+
+
+export const getCreditsAdminControllerGrantQueryKey = (orgId: string,
+    customerOrgId: string,
+    creditsAdminControllerGrantBody?: CreditsAdminControllerGrantBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/billing/wallets/${customerOrgId}/grants`, creditsAdminControllerGrantBody
+    ] as const;
+    }
+
+
+export const getCreditsAdminControllerGrantQueryOptions = <TData = Awaited<ReturnType<typeof creditsAdminControllerGrant>>, TError = unknown>(orgId: string,
+    customerOrgId: string,
+    creditsAdminControllerGrantBody: CreditsAdminControllerGrantBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerGrant>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getCreditsAdminControllerGrantQueryKey(orgId,customerOrgId,creditsAdminControllerGrantBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof creditsAdminControllerGrant>>> = ({ signal }) => creditsAdminControllerGrant(orgId,customerOrgId,creditsAdminControllerGrantBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && customerOrgId !== null && customerOrgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerGrant>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type CreditsAdminControllerGrantQueryResult = NonNullable<Awaited<ReturnType<typeof creditsAdminControllerGrant>>>
+export type CreditsAdminControllerGrantQueryError = unknown
+
+
+export function useCreditsAdminControllerGrant<TData = Awaited<ReturnType<typeof creditsAdminControllerGrant>>, TError = unknown>(
+ orgId: string,
+    customerOrgId: string,
+    creditsAdminControllerGrantBody: CreditsAdminControllerGrantBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerGrant>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof creditsAdminControllerGrant>>,
+          TError,
+          Awaited<ReturnType<typeof creditsAdminControllerGrant>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCreditsAdminControllerGrant<TData = Awaited<ReturnType<typeof creditsAdminControllerGrant>>, TError = unknown>(
+ orgId: string,
+    customerOrgId: string,
+    creditsAdminControllerGrantBody: CreditsAdminControllerGrantBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerGrant>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof creditsAdminControllerGrant>>,
+          TError,
+          Awaited<ReturnType<typeof creditsAdminControllerGrant>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCreditsAdminControllerGrant<TData = Awaited<ReturnType<typeof creditsAdminControllerGrant>>, TError = unknown>(
+ orgId: string,
+    customerOrgId: string,
+    creditsAdminControllerGrantBody: CreditsAdminControllerGrantBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerGrant>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useCreditsAdminControllerGrant<TData = Awaited<ReturnType<typeof creditsAdminControllerGrant>>, TError = unknown>(
+ orgId: string,
+    customerOrgId: string,
+    creditsAdminControllerGrantBody: CreditsAdminControllerGrantBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerGrant>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getCreditsAdminControllerGrantQueryOptions(orgId,customerOrgId,creditsAdminControllerGrantBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type creditsAdminControllerExpireResponse200 = {
+  data: CreditsAdminControllerExpire200
+  status: 200
+}
+
+export type creditsAdminControllerExpireResponseSuccess = (creditsAdminControllerExpireResponse200) & {
+  headers: Headers;
+};
+;
+
+export type creditsAdminControllerExpireResponse = (creditsAdminControllerExpireResponseSuccess)
+
+export const getCreditsAdminControllerExpireUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/billing/grants/expire`
+}
+
+export const creditsAdminControllerExpire = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<creditsAdminControllerExpireResponse> => {
+
+  return orvalFetch<creditsAdminControllerExpireResponse>(getCreditsAdminControllerExpireUrl(orgId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getCreditsAdminControllerExpireQueryKey = (orgId: string,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/billing/grants/expire`
+    ] as const;
+    }
+
+
+export const getCreditsAdminControllerExpireQueryOptions = <TData = Awaited<ReturnType<typeof creditsAdminControllerExpire>>, TError = unknown>(orgId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerExpire>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getCreditsAdminControllerExpireQueryKey(orgId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof creditsAdminControllerExpire>>> = ({ signal }) => creditsAdminControllerExpire(orgId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerExpire>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type CreditsAdminControllerExpireQueryResult = NonNullable<Awaited<ReturnType<typeof creditsAdminControllerExpire>>>
+export type CreditsAdminControllerExpireQueryError = unknown
+
+
+export function useCreditsAdminControllerExpire<TData = Awaited<ReturnType<typeof creditsAdminControllerExpire>>, TError = unknown>(
+ orgId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerExpire>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof creditsAdminControllerExpire>>,
+          TError,
+          Awaited<ReturnType<typeof creditsAdminControllerExpire>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCreditsAdminControllerExpire<TData = Awaited<ReturnType<typeof creditsAdminControllerExpire>>, TError = unknown>(
+ orgId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerExpire>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof creditsAdminControllerExpire>>,
+          TError,
+          Awaited<ReturnType<typeof creditsAdminControllerExpire>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCreditsAdminControllerExpire<TData = Awaited<ReturnType<typeof creditsAdminControllerExpire>>, TError = unknown>(
+ orgId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerExpire>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useCreditsAdminControllerExpire<TData = Awaited<ReturnType<typeof creditsAdminControllerExpire>>, TError = unknown>(
+ orgId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof creditsAdminControllerExpire>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getCreditsAdminControllerExpireQueryOptions(orgId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type walletRefundsControllerQuoteResponse200 = {
+  data: WalletRefundsControllerQuote200
+  status: 200
+}
+
+export type walletRefundsControllerQuoteResponseSuccess = (walletRefundsControllerQuoteResponse200) & {
+  headers: Headers;
+};
+;
+
+export type walletRefundsControllerQuoteResponse = (walletRefundsControllerQuoteResponseSuccess)
+
+export const getWalletRefundsControllerQuoteUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/wallet/payments/${id}/refund-quote`
+}
+
+export const walletRefundsControllerQuote = async (orgId: string,
+    id: string, options?: Parameters<typeof orvalFetch>[1]): Promise<walletRefundsControllerQuoteResponse> => {
+
+  return orvalFetch<walletRefundsControllerQuoteResponse>(getWalletRefundsControllerQuoteUrl(orgId,id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getWalletRefundsControllerQuoteMutationKey = () => ['walletRefundsControllerQuote'] as const;
+
+export const getWalletRefundsControllerQuoteMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof walletRefundsControllerQuote>>, TError,WalletRefundsControllerQuoteMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof walletRefundsControllerQuote>>, TError,WalletRefundsControllerQuoteMutationVariables, TContext> => {
+
+const mutationKey = getWalletRefundsControllerQuoteMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof walletRefundsControllerQuote>>, WalletRefundsControllerQuoteMutationVariables> = (props) => {
+          const {orgId,id} = props ?? {};
+
+          return  walletRefundsControllerQuote(orgId,id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type WalletRefundsControllerQuoteMutationResult = NonNullable<Awaited<ReturnType<typeof walletRefundsControllerQuote>>>
+
+    export type WalletRefundsControllerQuoteMutationError = unknown
+    export type WalletRefundsControllerQuoteMutationVariables = {orgId: string;id: string}
+
+    export const useWalletRefundsControllerQuote = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof walletRefundsControllerQuote>>, TError,WalletRefundsControllerQuoteMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof walletRefundsControllerQuote>>,
+        TError,
+        WalletRefundsControllerQuoteMutationVariables,
+        TContext
+      > => {
+      return useMutation(getWalletRefundsControllerQuoteMutationOptions(options), queryClient);
+    }
+
+export type walletRefundsControllerRequestResponse200 = {
+  data: WalletRefundsControllerRequest200
+  status: 200
+}
+
+export type walletRefundsControllerRequestResponseSuccess = (walletRefundsControllerRequestResponse200) & {
+  headers: Headers;
+};
+;
+
+export type walletRefundsControllerRequestResponse = (walletRefundsControllerRequestResponseSuccess)
+
+export const getWalletRefundsControllerRequestUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/wallet/refunds`
+}
+
+export const walletRefundsControllerRequest = async (orgId: string,
+    walletRefundsControllerRequestBody: WalletRefundsControllerRequestBody, options?: Parameters<typeof orvalFetch>[1]): Promise<walletRefundsControllerRequestResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<walletRefundsControllerRequestResponse>(getWalletRefundsControllerRequestUrl(orgId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(walletRefundsControllerRequestBody)
+  }
+);}
+
+
+
+
+
+export const getWalletRefundsControllerRequestQueryKey = (orgId: string,
+    walletRefundsControllerRequestBody?: WalletRefundsControllerRequestBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/wallet/refunds`, walletRefundsControllerRequestBody
+    ] as const;
+    }
+
+
+export const getWalletRefundsControllerRequestQueryOptions = <TData = Awaited<ReturnType<typeof walletRefundsControllerRequest>>, TError = unknown>(orgId: string,
+    walletRefundsControllerRequestBody: WalletRefundsControllerRequestBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof walletRefundsControllerRequest>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getWalletRefundsControllerRequestQueryKey(orgId,walletRefundsControllerRequestBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof walletRefundsControllerRequest>>> = ({ signal }) => walletRefundsControllerRequest(orgId,walletRefundsControllerRequestBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof walletRefundsControllerRequest>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type WalletRefundsControllerRequestQueryResult = NonNullable<Awaited<ReturnType<typeof walletRefundsControllerRequest>>>
+export type WalletRefundsControllerRequestQueryError = unknown
+
+
+export function useWalletRefundsControllerRequest<TData = Awaited<ReturnType<typeof walletRefundsControllerRequest>>, TError = unknown>(
+ orgId: string,
+    walletRefundsControllerRequestBody: WalletRefundsControllerRequestBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof walletRefundsControllerRequest>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof walletRefundsControllerRequest>>,
+          TError,
+          Awaited<ReturnType<typeof walletRefundsControllerRequest>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useWalletRefundsControllerRequest<TData = Awaited<ReturnType<typeof walletRefundsControllerRequest>>, TError = unknown>(
+ orgId: string,
+    walletRefundsControllerRequestBody: WalletRefundsControllerRequestBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof walletRefundsControllerRequest>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof walletRefundsControllerRequest>>,
+          TError,
+          Awaited<ReturnType<typeof walletRefundsControllerRequest>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useWalletRefundsControllerRequest<TData = Awaited<ReturnType<typeof walletRefundsControllerRequest>>, TError = unknown>(
+ orgId: string,
+    walletRefundsControllerRequestBody: WalletRefundsControllerRequestBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof walletRefundsControllerRequest>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useWalletRefundsControllerRequest<TData = Awaited<ReturnType<typeof walletRefundsControllerRequest>>, TError = unknown>(
+ orgId: string,
+    walletRefundsControllerRequestBody: WalletRefundsControllerRequestBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof walletRefundsControllerRequest>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getWalletRefundsControllerRequestQueryOptions(orgId,walletRefundsControllerRequestBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type walletRefundsControllerListResponse200 = {
+  data: WalletRefundsControllerList200Item[]
+  status: 200
+}
+
+export type walletRefundsControllerListResponseSuccess = (walletRefundsControllerListResponse200) & {
+  headers: Headers;
+};
+;
+
+export type walletRefundsControllerListResponse = (walletRefundsControllerListResponseSuccess)
+
+export const getWalletRefundsControllerListUrl = (orgId: string,
+    params?: WalletRefundsControllerListParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/orgs/${orgId}/wallet/refunds?${stringifiedParams}` : `/api/v1/orgs/${orgId}/wallet/refunds`
+}
+
+export const walletRefundsControllerList = async (orgId: string,
+    params?: WalletRefundsControllerListParams, options?: Parameters<typeof orvalFetch>[1]): Promise<walletRefundsControllerListResponse> => {
+
+  return orvalFetch<walletRefundsControllerListResponse>(getWalletRefundsControllerListUrl(orgId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getWalletRefundsControllerListMutationKey = () => ['walletRefundsControllerList'] as const;
+
+export const getWalletRefundsControllerListMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof walletRefundsControllerList>>, TError,WalletRefundsControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof walletRefundsControllerList>>, TError,WalletRefundsControllerListMutationVariables, TContext> => {
+
+const mutationKey = getWalletRefundsControllerListMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof walletRefundsControllerList>>, WalletRefundsControllerListMutationVariables> = (props) => {
+          const {orgId,params} = props ?? {};
+
+          return  walletRefundsControllerList(orgId,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type WalletRefundsControllerListMutationResult = NonNullable<Awaited<ReturnType<typeof walletRefundsControllerList>>>
+
+    export type WalletRefundsControllerListMutationError = unknown
+    export type WalletRefundsControllerListMutationVariables = {orgId: string;params?: WalletRefundsControllerListParams}
+
+    export const useWalletRefundsControllerList = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof walletRefundsControllerList>>, TError,WalletRefundsControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof walletRefundsControllerList>>,
+        TError,
+        WalletRefundsControllerListMutationVariables,
+        TContext
+      > => {
+      return useMutation(getWalletRefundsControllerListMutationOptions(options), queryClient);
+    }
+
+export type walletRefundsControllerCreditNotesResponse200 = {
+  data: WalletRefundsControllerCreditNotes200Item[]
+  status: 200
+}
+
+export type walletRefundsControllerCreditNotesResponseSuccess = (walletRefundsControllerCreditNotesResponse200) & {
+  headers: Headers;
+};
+;
+
+export type walletRefundsControllerCreditNotesResponse = (walletRefundsControllerCreditNotesResponseSuccess)
+
+export const getWalletRefundsControllerCreditNotesUrl = (orgId: string,
+    params?: WalletRefundsControllerCreditNotesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/orgs/${orgId}/wallet/credit-notes?${stringifiedParams}` : `/api/v1/orgs/${orgId}/wallet/credit-notes`
+}
+
+export const walletRefundsControllerCreditNotes = async (orgId: string,
+    params?: WalletRefundsControllerCreditNotesParams, options?: Parameters<typeof orvalFetch>[1]): Promise<walletRefundsControllerCreditNotesResponse> => {
+
+  return orvalFetch<walletRefundsControllerCreditNotesResponse>(getWalletRefundsControllerCreditNotesUrl(orgId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getWalletRefundsControllerCreditNotesMutationKey = () => ['walletRefundsControllerCreditNotes'] as const;
+
+export const getWalletRefundsControllerCreditNotesMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof walletRefundsControllerCreditNotes>>, TError,WalletRefundsControllerCreditNotesMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof walletRefundsControllerCreditNotes>>, TError,WalletRefundsControllerCreditNotesMutationVariables, TContext> => {
+
+const mutationKey = getWalletRefundsControllerCreditNotesMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof walletRefundsControllerCreditNotes>>, WalletRefundsControllerCreditNotesMutationVariables> = (props) => {
+          const {orgId,params} = props ?? {};
+
+          return  walletRefundsControllerCreditNotes(orgId,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type WalletRefundsControllerCreditNotesMutationResult = NonNullable<Awaited<ReturnType<typeof walletRefundsControllerCreditNotes>>>
+
+    export type WalletRefundsControllerCreditNotesMutationError = unknown
+    export type WalletRefundsControllerCreditNotesMutationVariables = {orgId: string;params?: WalletRefundsControllerCreditNotesParams}
+
+    export const useWalletRefundsControllerCreditNotes = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof walletRefundsControllerCreditNotes>>, TError,WalletRefundsControllerCreditNotesMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof walletRefundsControllerCreditNotes>>,
+        TError,
+        WalletRefundsControllerCreditNotesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getWalletRefundsControllerCreditNotesMutationOptions(options), queryClient);
+    }
+
+export type refundsAdminControllerListResponse200 = {
+  data: RefundsAdminControllerList200Item[]
+  status: 200
+}
+
+export type refundsAdminControllerListResponseSuccess = (refundsAdminControllerListResponse200) & {
+  headers: Headers;
+};
+;
+
+export type refundsAdminControllerListResponse = (refundsAdminControllerListResponseSuccess)
+
+export const getRefundsAdminControllerListUrl = (orgId: string,
+    params?: RefundsAdminControllerListParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/orgs/${orgId}/billing/refunds?${stringifiedParams}` : `/api/v1/orgs/${orgId}/billing/refunds`
+}
+
+export const refundsAdminControllerList = async (orgId: string,
+    params?: RefundsAdminControllerListParams, options?: Parameters<typeof orvalFetch>[1]): Promise<refundsAdminControllerListResponse> => {
+
+  return orvalFetch<refundsAdminControllerListResponse>(getRefundsAdminControllerListUrl(orgId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getRefundsAdminControllerListMutationKey = () => ['refundsAdminControllerList'] as const;
+
+export const getRefundsAdminControllerListMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof refundsAdminControllerList>>, TError,RefundsAdminControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof refundsAdminControllerList>>, TError,RefundsAdminControllerListMutationVariables, TContext> => {
+
+const mutationKey = getRefundsAdminControllerListMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof refundsAdminControllerList>>, RefundsAdminControllerListMutationVariables> = (props) => {
+          const {orgId,params} = props ?? {};
+
+          return  refundsAdminControllerList(orgId,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RefundsAdminControllerListMutationResult = NonNullable<Awaited<ReturnType<typeof refundsAdminControllerList>>>
+
+    export type RefundsAdminControllerListMutationError = unknown
+    export type RefundsAdminControllerListMutationVariables = {orgId: string;params?: RefundsAdminControllerListParams}
+
+    export const useRefundsAdminControllerList = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof refundsAdminControllerList>>, TError,RefundsAdminControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof refundsAdminControllerList>>,
+        TError,
+        RefundsAdminControllerListMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRefundsAdminControllerListMutationOptions(options), queryClient);
+    }
+
+export type refundsAdminControllerCreateResponse200 = {
+  data: RefundsAdminControllerCreate200
+  status: 200
+}
+
+export type refundsAdminControllerCreateResponseSuccess = (refundsAdminControllerCreateResponse200) & {
+  headers: Headers;
+};
+;
+
+export type refundsAdminControllerCreateResponse = (refundsAdminControllerCreateResponseSuccess)
+
+export const getRefundsAdminControllerCreateUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/billing/refunds`
+}
+
+export const refundsAdminControllerCreate = async (orgId: string,
+    refundsAdminControllerCreateBody: RefundsAdminControllerCreateBody, options?: Parameters<typeof orvalFetch>[1]): Promise<refundsAdminControllerCreateResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<refundsAdminControllerCreateResponse>(getRefundsAdminControllerCreateUrl(orgId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(refundsAdminControllerCreateBody)
+  }
+);}
+
+
+
+
+
+export const getRefundsAdminControllerCreateQueryKey = (orgId: string,
+    refundsAdminControllerCreateBody?: RefundsAdminControllerCreateBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/billing/refunds`, refundsAdminControllerCreateBody
+    ] as const;
+    }
+
+
+export const getRefundsAdminControllerCreateQueryOptions = <TData = Awaited<ReturnType<typeof refundsAdminControllerCreate>>, TError = unknown>(orgId: string,
+    refundsAdminControllerCreateBody: RefundsAdminControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof refundsAdminControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getRefundsAdminControllerCreateQueryKey(orgId,refundsAdminControllerCreateBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof refundsAdminControllerCreate>>> = ({ signal }) => refundsAdminControllerCreate(orgId,refundsAdminControllerCreateBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof refundsAdminControllerCreate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type RefundsAdminControllerCreateQueryResult = NonNullable<Awaited<ReturnType<typeof refundsAdminControllerCreate>>>
+export type RefundsAdminControllerCreateQueryError = unknown
+
+
+export function useRefundsAdminControllerCreate<TData = Awaited<ReturnType<typeof refundsAdminControllerCreate>>, TError = unknown>(
+ orgId: string,
+    refundsAdminControllerCreateBody: RefundsAdminControllerCreateBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof refundsAdminControllerCreate>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof refundsAdminControllerCreate>>,
+          TError,
+          Awaited<ReturnType<typeof refundsAdminControllerCreate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useRefundsAdminControllerCreate<TData = Awaited<ReturnType<typeof refundsAdminControllerCreate>>, TError = unknown>(
+ orgId: string,
+    refundsAdminControllerCreateBody: RefundsAdminControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof refundsAdminControllerCreate>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof refundsAdminControllerCreate>>,
+          TError,
+          Awaited<ReturnType<typeof refundsAdminControllerCreate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useRefundsAdminControllerCreate<TData = Awaited<ReturnType<typeof refundsAdminControllerCreate>>, TError = unknown>(
+ orgId: string,
+    refundsAdminControllerCreateBody: RefundsAdminControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof refundsAdminControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useRefundsAdminControllerCreate<TData = Awaited<ReturnType<typeof refundsAdminControllerCreate>>, TError = unknown>(
+ orgId: string,
+    refundsAdminControllerCreateBody: RefundsAdminControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof refundsAdminControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getRefundsAdminControllerCreateQueryOptions(orgId,refundsAdminControllerCreateBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type refundsAdminControllerQuoteResponse200 = {
+  data: RefundsAdminControllerQuote200
+  status: 200
+}
+
+export type refundsAdminControllerQuoteResponseSuccess = (refundsAdminControllerQuoteResponse200) & {
+  headers: Headers;
+};
+;
+
+export type refundsAdminControllerQuoteResponse = (refundsAdminControllerQuoteResponseSuccess)
+
+export const getRefundsAdminControllerQuoteUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/billing/payments/${id}/refund-quote`
+}
+
+export const refundsAdminControllerQuote = async (orgId: string,
+    id: string, options?: Parameters<typeof orvalFetch>[1]): Promise<refundsAdminControllerQuoteResponse> => {
+
+  return orvalFetch<refundsAdminControllerQuoteResponse>(getRefundsAdminControllerQuoteUrl(orgId,id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getRefundsAdminControllerQuoteMutationKey = () => ['refundsAdminControllerQuote'] as const;
+
+export const getRefundsAdminControllerQuoteMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof refundsAdminControllerQuote>>, TError,RefundsAdminControllerQuoteMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof refundsAdminControllerQuote>>, TError,RefundsAdminControllerQuoteMutationVariables, TContext> => {
+
+const mutationKey = getRefundsAdminControllerQuoteMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof refundsAdminControllerQuote>>, RefundsAdminControllerQuoteMutationVariables> = (props) => {
+          const {orgId,id} = props ?? {};
+
+          return  refundsAdminControllerQuote(orgId,id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RefundsAdminControllerQuoteMutationResult = NonNullable<Awaited<ReturnType<typeof refundsAdminControllerQuote>>>
+
+    export type RefundsAdminControllerQuoteMutationError = unknown
+    export type RefundsAdminControllerQuoteMutationVariables = {orgId: string;id: string}
+
+    export const useRefundsAdminControllerQuote = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof refundsAdminControllerQuote>>, TError,RefundsAdminControllerQuoteMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof refundsAdminControllerQuote>>,
+        TError,
+        RefundsAdminControllerQuoteMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRefundsAdminControllerQuoteMutationOptions(options), queryClient);
+    }
+
+export type refundsAdminControllerApproveResponse200 = {
+  data: RefundsAdminControllerApprove200
+  status: 200
+}
+
+export type refundsAdminControllerApproveResponseSuccess = (refundsAdminControllerApproveResponse200) & {
+  headers: Headers;
+};
+;
+
+export type refundsAdminControllerApproveResponse = (refundsAdminControllerApproveResponseSuccess)
+
+export const getRefundsAdminControllerApproveUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/billing/refunds/${id}/approve`
+}
+
+export const refundsAdminControllerApprove = async (orgId: string,
+    id: string,
+    refundsAdminControllerApproveBody: RefundsAdminControllerApproveBody, options?: Parameters<typeof orvalFetch>[1]): Promise<refundsAdminControllerApproveResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<refundsAdminControllerApproveResponse>(getRefundsAdminControllerApproveUrl(orgId,id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(refundsAdminControllerApproveBody)
+  }
+);}
+
+
+
+
+
+export const getRefundsAdminControllerApproveQueryKey = (orgId: string,
+    id: string,
+    refundsAdminControllerApproveBody?: RefundsAdminControllerApproveBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/billing/refunds/${id}/approve`, refundsAdminControllerApproveBody
+    ] as const;
+    }
+
+
+export const getRefundsAdminControllerApproveQueryOptions = <TData = Awaited<ReturnType<typeof refundsAdminControllerApprove>>, TError = unknown>(orgId: string,
+    id: string,
+    refundsAdminControllerApproveBody: RefundsAdminControllerApproveBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof refundsAdminControllerApprove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getRefundsAdminControllerApproveQueryKey(orgId,id,refundsAdminControllerApproveBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof refundsAdminControllerApprove>>> = ({ signal }) => refundsAdminControllerApprove(orgId,id,refundsAdminControllerApproveBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof refundsAdminControllerApprove>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type RefundsAdminControllerApproveQueryResult = NonNullable<Awaited<ReturnType<typeof refundsAdminControllerApprove>>>
+export type RefundsAdminControllerApproveQueryError = unknown
+
+
+export function useRefundsAdminControllerApprove<TData = Awaited<ReturnType<typeof refundsAdminControllerApprove>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    refundsAdminControllerApproveBody: RefundsAdminControllerApproveBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof refundsAdminControllerApprove>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof refundsAdminControllerApprove>>,
+          TError,
+          Awaited<ReturnType<typeof refundsAdminControllerApprove>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useRefundsAdminControllerApprove<TData = Awaited<ReturnType<typeof refundsAdminControllerApprove>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    refundsAdminControllerApproveBody: RefundsAdminControllerApproveBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof refundsAdminControllerApprove>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof refundsAdminControllerApprove>>,
+          TError,
+          Awaited<ReturnType<typeof refundsAdminControllerApprove>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useRefundsAdminControllerApprove<TData = Awaited<ReturnType<typeof refundsAdminControllerApprove>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    refundsAdminControllerApproveBody: RefundsAdminControllerApproveBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof refundsAdminControllerApprove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useRefundsAdminControllerApprove<TData = Awaited<ReturnType<typeof refundsAdminControllerApprove>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    refundsAdminControllerApproveBody: RefundsAdminControllerApproveBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof refundsAdminControllerApprove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getRefundsAdminControllerApproveQueryOptions(orgId,id,refundsAdminControllerApproveBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type refundsAdminControllerRejectResponse200 = {
+  data: RefundsAdminControllerReject200
+  status: 200
+}
+
+export type refundsAdminControllerRejectResponseSuccess = (refundsAdminControllerRejectResponse200) & {
+  headers: Headers;
+};
+;
+
+export type refundsAdminControllerRejectResponse = (refundsAdminControllerRejectResponseSuccess)
+
+export const getRefundsAdminControllerRejectUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/billing/refunds/${id}/reject`
+}
+
+export const refundsAdminControllerReject = async (orgId: string,
+    id: string,
+    refundsAdminControllerRejectBody: RefundsAdminControllerRejectBody, options?: Parameters<typeof orvalFetch>[1]): Promise<refundsAdminControllerRejectResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<refundsAdminControllerRejectResponse>(getRefundsAdminControllerRejectUrl(orgId,id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(refundsAdminControllerRejectBody)
+  }
+);}
+
+
+
+
+
+export const getRefundsAdminControllerRejectQueryKey = (orgId: string,
+    id: string,
+    refundsAdminControllerRejectBody?: RefundsAdminControllerRejectBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/billing/refunds/${id}/reject`, refundsAdminControllerRejectBody
+    ] as const;
+    }
+
+
+export const getRefundsAdminControllerRejectQueryOptions = <TData = Awaited<ReturnType<typeof refundsAdminControllerReject>>, TError = unknown>(orgId: string,
+    id: string,
+    refundsAdminControllerRejectBody: RefundsAdminControllerRejectBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof refundsAdminControllerReject>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getRefundsAdminControllerRejectQueryKey(orgId,id,refundsAdminControllerRejectBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof refundsAdminControllerReject>>> = ({ signal }) => refundsAdminControllerReject(orgId,id,refundsAdminControllerRejectBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof refundsAdminControllerReject>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type RefundsAdminControllerRejectQueryResult = NonNullable<Awaited<ReturnType<typeof refundsAdminControllerReject>>>
+export type RefundsAdminControllerRejectQueryError = unknown
+
+
+export function useRefundsAdminControllerReject<TData = Awaited<ReturnType<typeof refundsAdminControllerReject>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    refundsAdminControllerRejectBody: RefundsAdminControllerRejectBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof refundsAdminControllerReject>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof refundsAdminControllerReject>>,
+          TError,
+          Awaited<ReturnType<typeof refundsAdminControllerReject>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useRefundsAdminControllerReject<TData = Awaited<ReturnType<typeof refundsAdminControllerReject>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    refundsAdminControllerRejectBody: RefundsAdminControllerRejectBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof refundsAdminControllerReject>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof refundsAdminControllerReject>>,
+          TError,
+          Awaited<ReturnType<typeof refundsAdminControllerReject>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useRefundsAdminControllerReject<TData = Awaited<ReturnType<typeof refundsAdminControllerReject>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    refundsAdminControllerRejectBody: RefundsAdminControllerRejectBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof refundsAdminControllerReject>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useRefundsAdminControllerReject<TData = Awaited<ReturnType<typeof refundsAdminControllerReject>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    refundsAdminControllerRejectBody: RefundsAdminControllerRejectBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof refundsAdminControllerReject>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getRefundsAdminControllerRejectQueryOptions(orgId,id,refundsAdminControllerRejectBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type refundsAdminControllerCreditNotesResponse200 = {
+  data: RefundsAdminControllerCreditNotes200Item[]
+  status: 200
+}
+
+export type refundsAdminControllerCreditNotesResponseSuccess = (refundsAdminControllerCreditNotesResponse200) & {
+  headers: Headers;
+};
+;
+
+export type refundsAdminControllerCreditNotesResponse = (refundsAdminControllerCreditNotesResponseSuccess)
+
+export const getRefundsAdminControllerCreditNotesUrl = (orgId: string,
+    params?: RefundsAdminControllerCreditNotesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/orgs/${orgId}/billing/credit-notes?${stringifiedParams}` : `/api/v1/orgs/${orgId}/billing/credit-notes`
+}
+
+export const refundsAdminControllerCreditNotes = async (orgId: string,
+    params?: RefundsAdminControllerCreditNotesParams, options?: Parameters<typeof orvalFetch>[1]): Promise<refundsAdminControllerCreditNotesResponse> => {
+
+  return orvalFetch<refundsAdminControllerCreditNotesResponse>(getRefundsAdminControllerCreditNotesUrl(orgId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getRefundsAdminControllerCreditNotesMutationKey = () => ['refundsAdminControllerCreditNotes'] as const;
+
+export const getRefundsAdminControllerCreditNotesMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof refundsAdminControllerCreditNotes>>, TError,RefundsAdminControllerCreditNotesMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof refundsAdminControllerCreditNotes>>, TError,RefundsAdminControllerCreditNotesMutationVariables, TContext> => {
+
+const mutationKey = getRefundsAdminControllerCreditNotesMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof refundsAdminControllerCreditNotes>>, RefundsAdminControllerCreditNotesMutationVariables> = (props) => {
+          const {orgId,params} = props ?? {};
+
+          return  refundsAdminControllerCreditNotes(orgId,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RefundsAdminControllerCreditNotesMutationResult = NonNullable<Awaited<ReturnType<typeof refundsAdminControllerCreditNotes>>>
+
+    export type RefundsAdminControllerCreditNotesMutationError = unknown
+    export type RefundsAdminControllerCreditNotesMutationVariables = {orgId: string;params?: RefundsAdminControllerCreditNotesParams}
+
+    export const useRefundsAdminControllerCreditNotes = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof refundsAdminControllerCreditNotes>>, TError,RefundsAdminControllerCreditNotesMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof refundsAdminControllerCreditNotes>>,
+        TError,
+        RefundsAdminControllerCreditNotesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRefundsAdminControllerCreditNotesMutationOptions(options), queryClient);
+    }
+
+export type walletGrowthControllerCheckResponse200 = {
+  data: WalletGrowthControllerCheck200
+  status: 200
+}
+
+export type walletGrowthControllerCheckResponseSuccess = (walletGrowthControllerCheckResponse200) & {
+  headers: Headers;
+};
+;
+
+export type walletGrowthControllerCheckResponse = (walletGrowthControllerCheckResponseSuccess)
+
+export const getWalletGrowthControllerCheckUrl = (orgId: string,
+    params: WalletGrowthControllerCheckParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/orgs/${orgId}/wallet/coupons/check?${stringifiedParams}` : `/api/v1/orgs/${orgId}/wallet/coupons/check`
+}
+
+export const walletGrowthControllerCheck = async (orgId: string,
+    params: WalletGrowthControllerCheckParams, options?: Parameters<typeof orvalFetch>[1]): Promise<walletGrowthControllerCheckResponse> => {
+
+  return orvalFetch<walletGrowthControllerCheckResponse>(getWalletGrowthControllerCheckUrl(orgId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getWalletGrowthControllerCheckMutationKey = () => ['walletGrowthControllerCheck'] as const;
+
+export const getWalletGrowthControllerCheckMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof walletGrowthControllerCheck>>, TError,WalletGrowthControllerCheckMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof walletGrowthControllerCheck>>, TError,WalletGrowthControllerCheckMutationVariables, TContext> => {
+
+const mutationKey = getWalletGrowthControllerCheckMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof walletGrowthControllerCheck>>, WalletGrowthControllerCheckMutationVariables> = (props) => {
+          const {orgId,params} = props ?? {};
+
+          return  walletGrowthControllerCheck(orgId,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type WalletGrowthControllerCheckMutationResult = NonNullable<Awaited<ReturnType<typeof walletGrowthControllerCheck>>>
+
+    export type WalletGrowthControllerCheckMutationError = unknown
+    export type WalletGrowthControllerCheckMutationVariables = {orgId: string;params: WalletGrowthControllerCheckParams}
+
+    export const useWalletGrowthControllerCheck = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof walletGrowthControllerCheck>>, TError,WalletGrowthControllerCheckMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof walletGrowthControllerCheck>>,
+        TError,
+        WalletGrowthControllerCheckMutationVariables,
+        TContext
+      > => {
+      return useMutation(getWalletGrowthControllerCheckMutationOptions(options), queryClient);
+    }
+
+export type walletGrowthControllerReferralResponse200 = {
+  data: WalletGrowthControllerReferral200
+  status: 200
+}
+
+export type walletGrowthControllerReferralResponseSuccess = (walletGrowthControllerReferralResponse200) & {
+  headers: Headers;
+};
+;
+
+export type walletGrowthControllerReferralResponse = (walletGrowthControllerReferralResponseSuccess)
+
+export const getWalletGrowthControllerReferralUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/wallet/referral`
+}
+
+export const walletGrowthControllerReferral = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<walletGrowthControllerReferralResponse> => {
+
+  return orvalFetch<walletGrowthControllerReferralResponse>(getWalletGrowthControllerReferralUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getWalletGrowthControllerReferralMutationKey = () => ['walletGrowthControllerReferral'] as const;
+
+export const getWalletGrowthControllerReferralMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof walletGrowthControllerReferral>>, TError,WalletGrowthControllerReferralMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof walletGrowthControllerReferral>>, TError,WalletGrowthControllerReferralMutationVariables, TContext> => {
+
+const mutationKey = getWalletGrowthControllerReferralMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof walletGrowthControllerReferral>>, WalletGrowthControllerReferralMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  walletGrowthControllerReferral(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type WalletGrowthControllerReferralMutationResult = NonNullable<Awaited<ReturnType<typeof walletGrowthControllerReferral>>>
+
+    export type WalletGrowthControllerReferralMutationError = unknown
+    export type WalletGrowthControllerReferralMutationVariables = {orgId: string}
+
+    export const useWalletGrowthControllerReferral = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof walletGrowthControllerReferral>>, TError,WalletGrowthControllerReferralMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof walletGrowthControllerReferral>>,
+        TError,
+        WalletGrowthControllerReferralMutationVariables,
+        TContext
+      > => {
+      return useMutation(getWalletGrowthControllerReferralMutationOptions(options), queryClient);
+    }
+
+export type walletGrowthControllerClaimResponse200 = {
+  data: WalletGrowthControllerClaim200
+  status: 200
+}
+
+export type walletGrowthControllerClaimResponseSuccess = (walletGrowthControllerClaimResponse200) & {
+  headers: Headers;
+};
+;
+
+export type walletGrowthControllerClaimResponse = (walletGrowthControllerClaimResponseSuccess)
+
+export const getWalletGrowthControllerClaimUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/wallet/referral/claim`
+}
+
+export const walletGrowthControllerClaim = async (orgId: string,
+    walletGrowthControllerClaimBody: WalletGrowthControllerClaimBody, options?: Parameters<typeof orvalFetch>[1]): Promise<walletGrowthControllerClaimResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<walletGrowthControllerClaimResponse>(getWalletGrowthControllerClaimUrl(orgId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(walletGrowthControllerClaimBody)
+  }
+);}
+
+
+
+
+
+export const getWalletGrowthControllerClaimQueryKey = (orgId: string,
+    walletGrowthControllerClaimBody?: WalletGrowthControllerClaimBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/wallet/referral/claim`, walletGrowthControllerClaimBody
+    ] as const;
+    }
+
+
+export const getWalletGrowthControllerClaimQueryOptions = <TData = Awaited<ReturnType<typeof walletGrowthControllerClaim>>, TError = unknown>(orgId: string,
+    walletGrowthControllerClaimBody: WalletGrowthControllerClaimBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof walletGrowthControllerClaim>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getWalletGrowthControllerClaimQueryKey(orgId,walletGrowthControllerClaimBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof walletGrowthControllerClaim>>> = ({ signal }) => walletGrowthControllerClaim(orgId,walletGrowthControllerClaimBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof walletGrowthControllerClaim>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type WalletGrowthControllerClaimQueryResult = NonNullable<Awaited<ReturnType<typeof walletGrowthControllerClaim>>>
+export type WalletGrowthControllerClaimQueryError = unknown
+
+
+export function useWalletGrowthControllerClaim<TData = Awaited<ReturnType<typeof walletGrowthControllerClaim>>, TError = unknown>(
+ orgId: string,
+    walletGrowthControllerClaimBody: WalletGrowthControllerClaimBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof walletGrowthControllerClaim>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof walletGrowthControllerClaim>>,
+          TError,
+          Awaited<ReturnType<typeof walletGrowthControllerClaim>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useWalletGrowthControllerClaim<TData = Awaited<ReturnType<typeof walletGrowthControllerClaim>>, TError = unknown>(
+ orgId: string,
+    walletGrowthControllerClaimBody: WalletGrowthControllerClaimBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof walletGrowthControllerClaim>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof walletGrowthControllerClaim>>,
+          TError,
+          Awaited<ReturnType<typeof walletGrowthControllerClaim>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useWalletGrowthControllerClaim<TData = Awaited<ReturnType<typeof walletGrowthControllerClaim>>, TError = unknown>(
+ orgId: string,
+    walletGrowthControllerClaimBody: WalletGrowthControllerClaimBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof walletGrowthControllerClaim>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useWalletGrowthControllerClaim<TData = Awaited<ReturnType<typeof walletGrowthControllerClaim>>, TError = unknown>(
+ orgId: string,
+    walletGrowthControllerClaimBody: WalletGrowthControllerClaimBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof walletGrowthControllerClaim>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getWalletGrowthControllerClaimQueryOptions(orgId,walletGrowthControllerClaimBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type growthAdminControllerCouponsResponse200 = {
+  data: GrowthAdminControllerCoupons200Item[]
+  status: 200
+}
+
+export type growthAdminControllerCouponsResponseSuccess = (growthAdminControllerCouponsResponse200) & {
+  headers: Headers;
+};
+;
+
+export type growthAdminControllerCouponsResponse = (growthAdminControllerCouponsResponseSuccess)
+
+export const getGrowthAdminControllerCouponsUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/billing/coupons`
+}
+
+export const growthAdminControllerCoupons = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<growthAdminControllerCouponsResponse> => {
+
+  return orvalFetch<growthAdminControllerCouponsResponse>(getGrowthAdminControllerCouponsUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGrowthAdminControllerCouponsMutationKey = () => ['growthAdminControllerCoupons'] as const;
+
+export const getGrowthAdminControllerCouponsMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof growthAdminControllerCoupons>>, TError,GrowthAdminControllerCouponsMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof growthAdminControllerCoupons>>, TError,GrowthAdminControllerCouponsMutationVariables, TContext> => {
+
+const mutationKey = getGrowthAdminControllerCouponsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof growthAdminControllerCoupons>>, GrowthAdminControllerCouponsMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  growthAdminControllerCoupons(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type GrowthAdminControllerCouponsMutationResult = NonNullable<Awaited<ReturnType<typeof growthAdminControllerCoupons>>>
+
+    export type GrowthAdminControllerCouponsMutationError = unknown
+    export type GrowthAdminControllerCouponsMutationVariables = {orgId: string}
+
+    export const useGrowthAdminControllerCoupons = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof growthAdminControllerCoupons>>, TError,GrowthAdminControllerCouponsMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof growthAdminControllerCoupons>>,
+        TError,
+        GrowthAdminControllerCouponsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getGrowthAdminControllerCouponsMutationOptions(options), queryClient);
+    }
+
+export type growthAdminControllerCreateCouponResponse200 = {
+  data: GrowthAdminControllerCreateCoupon200
+  status: 200
+}
+
+export type growthAdminControllerCreateCouponResponseSuccess = (growthAdminControllerCreateCouponResponse200) & {
+  headers: Headers;
+};
+;
+
+export type growthAdminControllerCreateCouponResponse = (growthAdminControllerCreateCouponResponseSuccess)
+
+export const getGrowthAdminControllerCreateCouponUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/billing/coupons`
+}
+
+export const growthAdminControllerCreateCoupon = async (orgId: string,
+    growthAdminControllerCreateCouponBody: GrowthAdminControllerCreateCouponBody, options?: Parameters<typeof orvalFetch>[1]): Promise<growthAdminControllerCreateCouponResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<growthAdminControllerCreateCouponResponse>(getGrowthAdminControllerCreateCouponUrl(orgId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(growthAdminControllerCreateCouponBody)
+  }
+);}
+
+
+
+
+
+export const getGrowthAdminControllerCreateCouponQueryKey = (orgId: string,
+    growthAdminControllerCreateCouponBody?: GrowthAdminControllerCreateCouponBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/billing/coupons`, growthAdminControllerCreateCouponBody
+    ] as const;
+    }
+
+
+export const getGrowthAdminControllerCreateCouponQueryOptions = <TData = Awaited<ReturnType<typeof growthAdminControllerCreateCoupon>>, TError = unknown>(orgId: string,
+    growthAdminControllerCreateCouponBody: GrowthAdminControllerCreateCouponBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof growthAdminControllerCreateCoupon>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGrowthAdminControllerCreateCouponQueryKey(orgId,growthAdminControllerCreateCouponBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof growthAdminControllerCreateCoupon>>> = ({ signal }) => growthAdminControllerCreateCoupon(orgId,growthAdminControllerCreateCouponBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof growthAdminControllerCreateCoupon>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GrowthAdminControllerCreateCouponQueryResult = NonNullable<Awaited<ReturnType<typeof growthAdminControllerCreateCoupon>>>
+export type GrowthAdminControllerCreateCouponQueryError = unknown
+
+
+export function useGrowthAdminControllerCreateCoupon<TData = Awaited<ReturnType<typeof growthAdminControllerCreateCoupon>>, TError = unknown>(
+ orgId: string,
+    growthAdminControllerCreateCouponBody: GrowthAdminControllerCreateCouponBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof growthAdminControllerCreateCoupon>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof growthAdminControllerCreateCoupon>>,
+          TError,
+          Awaited<ReturnType<typeof growthAdminControllerCreateCoupon>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGrowthAdminControllerCreateCoupon<TData = Awaited<ReturnType<typeof growthAdminControllerCreateCoupon>>, TError = unknown>(
+ orgId: string,
+    growthAdminControllerCreateCouponBody: GrowthAdminControllerCreateCouponBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof growthAdminControllerCreateCoupon>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof growthAdminControllerCreateCoupon>>,
+          TError,
+          Awaited<ReturnType<typeof growthAdminControllerCreateCoupon>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGrowthAdminControllerCreateCoupon<TData = Awaited<ReturnType<typeof growthAdminControllerCreateCoupon>>, TError = unknown>(
+ orgId: string,
+    growthAdminControllerCreateCouponBody: GrowthAdminControllerCreateCouponBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof growthAdminControllerCreateCoupon>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useGrowthAdminControllerCreateCoupon<TData = Awaited<ReturnType<typeof growthAdminControllerCreateCoupon>>, TError = unknown>(
+ orgId: string,
+    growthAdminControllerCreateCouponBody: GrowthAdminControllerCreateCouponBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof growthAdminControllerCreateCoupon>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGrowthAdminControllerCreateCouponQueryOptions(orgId,growthAdminControllerCreateCouponBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type growthAdminControllerUpdateCouponResponse200 = {
+  data: GrowthAdminControllerUpdateCoupon200
+  status: 200
+}
+
+export type growthAdminControllerUpdateCouponResponseSuccess = (growthAdminControllerUpdateCouponResponse200) & {
+  headers: Headers;
+};
+;
+
+export type growthAdminControllerUpdateCouponResponse = (growthAdminControllerUpdateCouponResponseSuccess)
+
+export const getGrowthAdminControllerUpdateCouponUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/billing/coupons/${id}`
+}
+
+export const growthAdminControllerUpdateCoupon = async (orgId: string,
+    id: string,
+    growthAdminControllerUpdateCouponBody: GrowthAdminControllerUpdateCouponBody, options?: Parameters<typeof orvalFetch>[1]): Promise<growthAdminControllerUpdateCouponResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<growthAdminControllerUpdateCouponResponse>(getGrowthAdminControllerUpdateCouponUrl(orgId,id),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(growthAdminControllerUpdateCouponBody)
+  }
+);}
+
+
+
+
+
+export const getGrowthAdminControllerUpdateCouponQueryKey = (orgId: string,
+    id: string,
+    growthAdminControllerUpdateCouponBody?: GrowthAdminControllerUpdateCouponBody,) => {
+    return [
+    'PATCH', `/api/v1/orgs/${orgId}/billing/coupons/${id}`, growthAdminControllerUpdateCouponBody
+    ] as const;
+    }
+
+
+export const getGrowthAdminControllerUpdateCouponQueryOptions = <TData = Awaited<ReturnType<typeof growthAdminControllerUpdateCoupon>>, TError = unknown>(orgId: string,
+    id: string,
+    growthAdminControllerUpdateCouponBody: GrowthAdminControllerUpdateCouponBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof growthAdminControllerUpdateCoupon>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGrowthAdminControllerUpdateCouponQueryKey(orgId,id,growthAdminControllerUpdateCouponBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof growthAdminControllerUpdateCoupon>>> = ({ signal }) => growthAdminControllerUpdateCoupon(orgId,id,growthAdminControllerUpdateCouponBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof growthAdminControllerUpdateCoupon>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GrowthAdminControllerUpdateCouponQueryResult = NonNullable<Awaited<ReturnType<typeof growthAdminControllerUpdateCoupon>>>
+export type GrowthAdminControllerUpdateCouponQueryError = unknown
+
+
+export function useGrowthAdminControllerUpdateCoupon<TData = Awaited<ReturnType<typeof growthAdminControllerUpdateCoupon>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    growthAdminControllerUpdateCouponBody: GrowthAdminControllerUpdateCouponBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof growthAdminControllerUpdateCoupon>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof growthAdminControllerUpdateCoupon>>,
+          TError,
+          Awaited<ReturnType<typeof growthAdminControllerUpdateCoupon>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGrowthAdminControllerUpdateCoupon<TData = Awaited<ReturnType<typeof growthAdminControllerUpdateCoupon>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    growthAdminControllerUpdateCouponBody: GrowthAdminControllerUpdateCouponBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof growthAdminControllerUpdateCoupon>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof growthAdminControllerUpdateCoupon>>,
+          TError,
+          Awaited<ReturnType<typeof growthAdminControllerUpdateCoupon>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGrowthAdminControllerUpdateCoupon<TData = Awaited<ReturnType<typeof growthAdminControllerUpdateCoupon>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    growthAdminControllerUpdateCouponBody: GrowthAdminControllerUpdateCouponBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof growthAdminControllerUpdateCoupon>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useGrowthAdminControllerUpdateCoupon<TData = Awaited<ReturnType<typeof growthAdminControllerUpdateCoupon>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    growthAdminControllerUpdateCouponBody: GrowthAdminControllerUpdateCouponBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof growthAdminControllerUpdateCoupon>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGrowthAdminControllerUpdateCouponQueryOptions(orgId,id,growthAdminControllerUpdateCouponBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type growthAdminControllerReferralsResponse200 = {
+  data: GrowthAdminControllerReferrals200Item[]
+  status: 200
+}
+
+export type growthAdminControllerReferralsResponseSuccess = (growthAdminControllerReferralsResponse200) & {
+  headers: Headers;
+};
+;
+
+export type growthAdminControllerReferralsResponse = (growthAdminControllerReferralsResponseSuccess)
+
+export const getGrowthAdminControllerReferralsUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/billing/referrals`
+}
+
+export const growthAdminControllerReferrals = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<growthAdminControllerReferralsResponse> => {
+
+  return orvalFetch<growthAdminControllerReferralsResponse>(getGrowthAdminControllerReferralsUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGrowthAdminControllerReferralsMutationKey = () => ['growthAdminControllerReferrals'] as const;
+
+export const getGrowthAdminControllerReferralsMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof growthAdminControllerReferrals>>, TError,GrowthAdminControllerReferralsMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof growthAdminControllerReferrals>>, TError,GrowthAdminControllerReferralsMutationVariables, TContext> => {
+
+const mutationKey = getGrowthAdminControllerReferralsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof growthAdminControllerReferrals>>, GrowthAdminControllerReferralsMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  growthAdminControllerReferrals(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type GrowthAdminControllerReferralsMutationResult = NonNullable<Awaited<ReturnType<typeof growthAdminControllerReferrals>>>
+
+    export type GrowthAdminControllerReferralsMutationError = unknown
+    export type GrowthAdminControllerReferralsMutationVariables = {orgId: string}
+
+    export const useGrowthAdminControllerReferrals = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof growthAdminControllerReferrals>>, TError,GrowthAdminControllerReferralsMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof growthAdminControllerReferrals>>,
+        TError,
+        GrowthAdminControllerReferralsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getGrowthAdminControllerReferralsMutationOptions(options), queryClient);
+    }
+
+export type growthAdminControllerSettleResponse200 = {
+  data: GrowthAdminControllerSettle200
+  status: 200
+}
+
+export type growthAdminControllerSettleResponseSuccess = (growthAdminControllerSettleResponse200) & {
+  headers: Headers;
+};
+;
+
+export type growthAdminControllerSettleResponse = (growthAdminControllerSettleResponseSuccess)
+
+export const getGrowthAdminControllerSettleUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/billing/referrals/settle`
+}
+
+export const growthAdminControllerSettle = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<growthAdminControllerSettleResponse> => {
+
+  return orvalFetch<growthAdminControllerSettleResponse>(getGrowthAdminControllerSettleUrl(orgId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getGrowthAdminControllerSettleQueryKey = (orgId: string,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/billing/referrals/settle`
+    ] as const;
+    }
+
+
+export const getGrowthAdminControllerSettleQueryOptions = <TData = Awaited<ReturnType<typeof growthAdminControllerSettle>>, TError = unknown>(orgId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof growthAdminControllerSettle>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGrowthAdminControllerSettleQueryKey(orgId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof growthAdminControllerSettle>>> = ({ signal }) => growthAdminControllerSettle(orgId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof growthAdminControllerSettle>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GrowthAdminControllerSettleQueryResult = NonNullable<Awaited<ReturnType<typeof growthAdminControllerSettle>>>
+export type GrowthAdminControllerSettleQueryError = unknown
+
+
+export function useGrowthAdminControllerSettle<TData = Awaited<ReturnType<typeof growthAdminControllerSettle>>, TError = unknown>(
+ orgId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof growthAdminControllerSettle>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof growthAdminControllerSettle>>,
+          TError,
+          Awaited<ReturnType<typeof growthAdminControllerSettle>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGrowthAdminControllerSettle<TData = Awaited<ReturnType<typeof growthAdminControllerSettle>>, TError = unknown>(
+ orgId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof growthAdminControllerSettle>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof growthAdminControllerSettle>>,
+          TError,
+          Awaited<ReturnType<typeof growthAdminControllerSettle>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGrowthAdminControllerSettle<TData = Awaited<ReturnType<typeof growthAdminControllerSettle>>, TError = unknown>(
+ orgId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof growthAdminControllerSettle>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useGrowthAdminControllerSettle<TData = Awaited<ReturnType<typeof growthAdminControllerSettle>>, TError = unknown>(
+ orgId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof growthAdminControllerSettle>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGrowthAdminControllerSettleQueryOptions(orgId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export type portalControllerConfigResponse200 = {
   data: PortalControllerConfig200
@@ -28795,6 +37925,1160 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPortalControllerOidcCallbackMutationOptions(options), queryClient);
+    }
+
+export type portalSigninControllerOauthStartResponse200 = {
+  data: PortalSigninControllerOauthStart200
+  status: 200
+}
+
+export type portalSigninControllerOauthStartResponseSuccess = (portalSigninControllerOauthStartResponse200) & {
+  headers: Headers;
+};
+;
+
+export type portalSigninControllerOauthStartResponse = (portalSigninControllerOauthStartResponseSuccess)
+
+export const getPortalSigninControllerOauthStartUrl = () => {
+
+
+
+
+  return `/api/v1/portal/oauth/start`
+}
+
+export const portalSigninControllerOauthStart = async (portalSigninControllerOauthStartBody: PortalSigninControllerOauthStartBody, options?: Parameters<typeof orvalFetch>[1]): Promise<portalSigninControllerOauthStartResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<portalSigninControllerOauthStartResponse>(getPortalSigninControllerOauthStartUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(portalSigninControllerOauthStartBody)
+  }
+);}
+
+
+
+
+
+export const getPortalSigninControllerOauthStartQueryKey = (portalSigninControllerOauthStartBody?: PortalSigninControllerOauthStartBody,) => {
+    return [
+    'POST', `/api/v1/portal/oauth/start`, portalSigninControllerOauthStartBody
+    ] as const;
+    }
+
+
+export const getPortalSigninControllerOauthStartQueryOptions = <TData = Awaited<ReturnType<typeof portalSigninControllerOauthStart>>, TError = unknown>(portalSigninControllerOauthStartBody: PortalSigninControllerOauthStartBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerOauthStart>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getPortalSigninControllerOauthStartQueryKey(portalSigninControllerOauthStartBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof portalSigninControllerOauthStart>>> = ({ signal }) => portalSigninControllerOauthStart(portalSigninControllerOauthStartBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerOauthStart>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type PortalSigninControllerOauthStartQueryResult = NonNullable<Awaited<ReturnType<typeof portalSigninControllerOauthStart>>>
+export type PortalSigninControllerOauthStartQueryError = unknown
+
+
+export function usePortalSigninControllerOauthStart<TData = Awaited<ReturnType<typeof portalSigninControllerOauthStart>>, TError = unknown>(
+ portalSigninControllerOauthStartBody: PortalSigninControllerOauthStartBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerOauthStart>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof portalSigninControllerOauthStart>>,
+          TError,
+          Awaited<ReturnType<typeof portalSigninControllerOauthStart>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePortalSigninControllerOauthStart<TData = Awaited<ReturnType<typeof portalSigninControllerOauthStart>>, TError = unknown>(
+ portalSigninControllerOauthStartBody: PortalSigninControllerOauthStartBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerOauthStart>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof portalSigninControllerOauthStart>>,
+          TError,
+          Awaited<ReturnType<typeof portalSigninControllerOauthStart>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePortalSigninControllerOauthStart<TData = Awaited<ReturnType<typeof portalSigninControllerOauthStart>>, TError = unknown>(
+ portalSigninControllerOauthStartBody: PortalSigninControllerOauthStartBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerOauthStart>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function usePortalSigninControllerOauthStart<TData = Awaited<ReturnType<typeof portalSigninControllerOauthStart>>, TError = unknown>(
+ portalSigninControllerOauthStartBody: PortalSigninControllerOauthStartBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerOauthStart>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getPortalSigninControllerOauthStartQueryOptions(portalSigninControllerOauthStartBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type portalSigninControllerOauthCallbackResponse200 = {
+  data: PortalSigninControllerOauthCallback200
+  status: 200
+}
+
+export type portalSigninControllerOauthCallbackResponseSuccess = (portalSigninControllerOauthCallbackResponse200) & {
+  headers: Headers;
+};
+;
+
+export type portalSigninControllerOauthCallbackResponse = (portalSigninControllerOauthCallbackResponseSuccess)
+
+export const getPortalSigninControllerOauthCallbackUrl = (params: PortalSigninControllerOauthCallbackParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/portal/oauth/callback?${stringifiedParams}` : `/api/v1/portal/oauth/callback`
+}
+
+export const portalSigninControllerOauthCallback = async (params: PortalSigninControllerOauthCallbackParams, options?: Parameters<typeof orvalFetch>[1]): Promise<portalSigninControllerOauthCallbackResponse> => {
+
+  return orvalFetch<portalSigninControllerOauthCallbackResponse>(getPortalSigninControllerOauthCallbackUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getPortalSigninControllerOauthCallbackMutationKey = () => ['portalSigninControllerOauthCallback'] as const;
+
+export const getPortalSigninControllerOauthCallbackMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>, TError,PortalSigninControllerOauthCallbackMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>, TError,PortalSigninControllerOauthCallbackMutationVariables, TContext> => {
+
+const mutationKey = getPortalSigninControllerOauthCallbackMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>, PortalSigninControllerOauthCallbackMutationVariables> = (props) => {
+          const {params} = props ?? {};
+
+          return  portalSigninControllerOauthCallback(params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PortalSigninControllerOauthCallbackMutationResult = NonNullable<Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>>
+
+    export type PortalSigninControllerOauthCallbackMutationError = unknown
+    export type PortalSigninControllerOauthCallbackMutationVariables = {params: PortalSigninControllerOauthCallbackParams}
+
+    export const usePortalSigninControllerOauthCallback = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>, TError,PortalSigninControllerOauthCallbackMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>,
+        TError,
+        PortalSigninControllerOauthCallbackMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPortalSigninControllerOauthCallbackMutationOptions(options), queryClient);
+    }
+
+export type portalSigninControllerTelegramResponse200 = {
+  data: PortalSigninControllerTelegram200
+  status: 200
+}
+
+export type portalSigninControllerTelegramResponseSuccess = (portalSigninControllerTelegramResponse200) & {
+  headers: Headers;
+};
+;
+
+export type portalSigninControllerTelegramResponse = (portalSigninControllerTelegramResponseSuccess)
+
+export const getPortalSigninControllerTelegramUrl = () => {
+
+
+
+
+  return `/api/v1/portal/telegram`
+}
+
+export const portalSigninControllerTelegram = async (portalSigninControllerTelegramBody: PortalSigninControllerTelegramBody, options?: Parameters<typeof orvalFetch>[1]): Promise<portalSigninControllerTelegramResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<portalSigninControllerTelegramResponse>(getPortalSigninControllerTelegramUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(portalSigninControllerTelegramBody)
+  }
+);}
+
+
+
+
+
+export const getPortalSigninControllerTelegramQueryKey = (portalSigninControllerTelegramBody?: PortalSigninControllerTelegramBody,) => {
+    return [
+    'POST', `/api/v1/portal/telegram`, portalSigninControllerTelegramBody
+    ] as const;
+    }
+
+
+export const getPortalSigninControllerTelegramQueryOptions = <TData = Awaited<ReturnType<typeof portalSigninControllerTelegram>>, TError = unknown>(portalSigninControllerTelegramBody: PortalSigninControllerTelegramBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerTelegram>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getPortalSigninControllerTelegramQueryKey(portalSigninControllerTelegramBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof portalSigninControllerTelegram>>> = ({ signal }) => portalSigninControllerTelegram(portalSigninControllerTelegramBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerTelegram>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type PortalSigninControllerTelegramQueryResult = NonNullable<Awaited<ReturnType<typeof portalSigninControllerTelegram>>>
+export type PortalSigninControllerTelegramQueryError = unknown
+
+
+export function usePortalSigninControllerTelegram<TData = Awaited<ReturnType<typeof portalSigninControllerTelegram>>, TError = unknown>(
+ portalSigninControllerTelegramBody: PortalSigninControllerTelegramBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerTelegram>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof portalSigninControllerTelegram>>,
+          TError,
+          Awaited<ReturnType<typeof portalSigninControllerTelegram>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePortalSigninControllerTelegram<TData = Awaited<ReturnType<typeof portalSigninControllerTelegram>>, TError = unknown>(
+ portalSigninControllerTelegramBody: PortalSigninControllerTelegramBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerTelegram>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof portalSigninControllerTelegram>>,
+          TError,
+          Awaited<ReturnType<typeof portalSigninControllerTelegram>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePortalSigninControllerTelegram<TData = Awaited<ReturnType<typeof portalSigninControllerTelegram>>, TError = unknown>(
+ portalSigninControllerTelegramBody: PortalSigninControllerTelegramBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerTelegram>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function usePortalSigninControllerTelegram<TData = Awaited<ReturnType<typeof portalSigninControllerTelegram>>, TError = unknown>(
+ portalSigninControllerTelegramBody: PortalSigninControllerTelegramBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerTelegram>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getPortalSigninControllerTelegramQueryOptions(portalSigninControllerTelegramBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type portalSigninControllerPhoneStartResponse200 = {
+  data: PortalSigninControllerPhoneStart200
+  status: 200
+}
+
+export type portalSigninControllerPhoneStartResponseSuccess = (portalSigninControllerPhoneStartResponse200) & {
+  headers: Headers;
+};
+;
+
+export type portalSigninControllerPhoneStartResponse = (portalSigninControllerPhoneStartResponseSuccess)
+
+export const getPortalSigninControllerPhoneStartUrl = () => {
+
+
+
+
+  return `/api/v1/portal/phone/start`
+}
+
+export const portalSigninControllerPhoneStart = async (portalSigninControllerPhoneStartBody: PortalSigninControllerPhoneStartBody, options?: Parameters<typeof orvalFetch>[1]): Promise<portalSigninControllerPhoneStartResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<portalSigninControllerPhoneStartResponse>(getPortalSigninControllerPhoneStartUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(portalSigninControllerPhoneStartBody)
+  }
+);}
+
+
+
+
+
+export const getPortalSigninControllerPhoneStartQueryKey = (portalSigninControllerPhoneStartBody?: PortalSigninControllerPhoneStartBody,) => {
+    return [
+    'POST', `/api/v1/portal/phone/start`, portalSigninControllerPhoneStartBody
+    ] as const;
+    }
+
+
+export const getPortalSigninControllerPhoneStartQueryOptions = <TData = Awaited<ReturnType<typeof portalSigninControllerPhoneStart>>, TError = unknown>(portalSigninControllerPhoneStartBody: PortalSigninControllerPhoneStartBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneStart>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getPortalSigninControllerPhoneStartQueryKey(portalSigninControllerPhoneStartBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof portalSigninControllerPhoneStart>>> = ({ signal }) => portalSigninControllerPhoneStart(portalSigninControllerPhoneStartBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneStart>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type PortalSigninControllerPhoneStartQueryResult = NonNullable<Awaited<ReturnType<typeof portalSigninControllerPhoneStart>>>
+export type PortalSigninControllerPhoneStartQueryError = unknown
+
+
+export function usePortalSigninControllerPhoneStart<TData = Awaited<ReturnType<typeof portalSigninControllerPhoneStart>>, TError = unknown>(
+ portalSigninControllerPhoneStartBody: PortalSigninControllerPhoneStartBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneStart>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof portalSigninControllerPhoneStart>>,
+          TError,
+          Awaited<ReturnType<typeof portalSigninControllerPhoneStart>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePortalSigninControllerPhoneStart<TData = Awaited<ReturnType<typeof portalSigninControllerPhoneStart>>, TError = unknown>(
+ portalSigninControllerPhoneStartBody: PortalSigninControllerPhoneStartBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneStart>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof portalSigninControllerPhoneStart>>,
+          TError,
+          Awaited<ReturnType<typeof portalSigninControllerPhoneStart>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePortalSigninControllerPhoneStart<TData = Awaited<ReturnType<typeof portalSigninControllerPhoneStart>>, TError = unknown>(
+ portalSigninControllerPhoneStartBody: PortalSigninControllerPhoneStartBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneStart>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function usePortalSigninControllerPhoneStart<TData = Awaited<ReturnType<typeof portalSigninControllerPhoneStart>>, TError = unknown>(
+ portalSigninControllerPhoneStartBody: PortalSigninControllerPhoneStartBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneStart>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getPortalSigninControllerPhoneStartQueryOptions(portalSigninControllerPhoneStartBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type portalSigninControllerPhoneVerifyResponse200 = {
+  data: PortalSigninControllerPhoneVerify200
+  status: 200
+}
+
+export type portalSigninControllerPhoneVerifyResponseSuccess = (portalSigninControllerPhoneVerifyResponse200) & {
+  headers: Headers;
+};
+;
+
+export type portalSigninControllerPhoneVerifyResponse = (portalSigninControllerPhoneVerifyResponseSuccess)
+
+export const getPortalSigninControllerPhoneVerifyUrl = () => {
+
+
+
+
+  return `/api/v1/portal/phone/verify`
+}
+
+export const portalSigninControllerPhoneVerify = async (portalSigninControllerPhoneVerifyBody: PortalSigninControllerPhoneVerifyBody, options?: Parameters<typeof orvalFetch>[1]): Promise<portalSigninControllerPhoneVerifyResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<portalSigninControllerPhoneVerifyResponse>(getPortalSigninControllerPhoneVerifyUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(portalSigninControllerPhoneVerifyBody)
+  }
+);}
+
+
+
+
+
+export const getPortalSigninControllerPhoneVerifyQueryKey = (portalSigninControllerPhoneVerifyBody?: PortalSigninControllerPhoneVerifyBody,) => {
+    return [
+    'POST', `/api/v1/portal/phone/verify`, portalSigninControllerPhoneVerifyBody
+    ] as const;
+    }
+
+
+export const getPortalSigninControllerPhoneVerifyQueryOptions = <TData = Awaited<ReturnType<typeof portalSigninControllerPhoneVerify>>, TError = unknown>(portalSigninControllerPhoneVerifyBody: PortalSigninControllerPhoneVerifyBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneVerify>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getPortalSigninControllerPhoneVerifyQueryKey(portalSigninControllerPhoneVerifyBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof portalSigninControllerPhoneVerify>>> = ({ signal }) => portalSigninControllerPhoneVerify(portalSigninControllerPhoneVerifyBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneVerify>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type PortalSigninControllerPhoneVerifyQueryResult = NonNullable<Awaited<ReturnType<typeof portalSigninControllerPhoneVerify>>>
+export type PortalSigninControllerPhoneVerifyQueryError = unknown
+
+
+export function usePortalSigninControllerPhoneVerify<TData = Awaited<ReturnType<typeof portalSigninControllerPhoneVerify>>, TError = unknown>(
+ portalSigninControllerPhoneVerifyBody: PortalSigninControllerPhoneVerifyBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneVerify>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof portalSigninControllerPhoneVerify>>,
+          TError,
+          Awaited<ReturnType<typeof portalSigninControllerPhoneVerify>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePortalSigninControllerPhoneVerify<TData = Awaited<ReturnType<typeof portalSigninControllerPhoneVerify>>, TError = unknown>(
+ portalSigninControllerPhoneVerifyBody: PortalSigninControllerPhoneVerifyBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneVerify>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof portalSigninControllerPhoneVerify>>,
+          TError,
+          Awaited<ReturnType<typeof portalSigninControllerPhoneVerify>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePortalSigninControllerPhoneVerify<TData = Awaited<ReturnType<typeof portalSigninControllerPhoneVerify>>, TError = unknown>(
+ portalSigninControllerPhoneVerifyBody: PortalSigninControllerPhoneVerifyBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneVerify>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function usePortalSigninControllerPhoneVerify<TData = Awaited<ReturnType<typeof portalSigninControllerPhoneVerify>>, TError = unknown>(
+ portalSigninControllerPhoneVerifyBody: PortalSigninControllerPhoneVerifyBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneVerify>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getPortalSigninControllerPhoneVerifyQueryOptions(portalSigninControllerPhoneVerifyBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type portalSigninControllerPhoneLinkStartResponse200 = {
+  data: PortalSigninControllerPhoneLinkStart200
+  status: 200
+}
+
+export type portalSigninControllerPhoneLinkStartResponseSuccess = (portalSigninControllerPhoneLinkStartResponse200) & {
+  headers: Headers;
+};
+;
+
+export type portalSigninControllerPhoneLinkStartResponse = (portalSigninControllerPhoneLinkStartResponseSuccess)
+
+export const getPortalSigninControllerPhoneLinkStartUrl = () => {
+
+
+
+
+  return `/api/v1/portal/phone/link/start`
+}
+
+export const portalSigninControllerPhoneLinkStart = async (portalSigninControllerPhoneLinkStartBody: PortalSigninControllerPhoneLinkStartBody, options?: Parameters<typeof orvalFetch>[1]): Promise<portalSigninControllerPhoneLinkStartResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<portalSigninControllerPhoneLinkStartResponse>(getPortalSigninControllerPhoneLinkStartUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(portalSigninControllerPhoneLinkStartBody)
+  }
+);}
+
+
+
+
+
+export const getPortalSigninControllerPhoneLinkStartQueryKey = (portalSigninControllerPhoneLinkStartBody?: PortalSigninControllerPhoneLinkStartBody,) => {
+    return [
+    'POST', `/api/v1/portal/phone/link/start`, portalSigninControllerPhoneLinkStartBody
+    ] as const;
+    }
+
+
+export const getPortalSigninControllerPhoneLinkStartQueryOptions = <TData = Awaited<ReturnType<typeof portalSigninControllerPhoneLinkStart>>, TError = unknown>(portalSigninControllerPhoneLinkStartBody: PortalSigninControllerPhoneLinkStartBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneLinkStart>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getPortalSigninControllerPhoneLinkStartQueryKey(portalSigninControllerPhoneLinkStartBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof portalSigninControllerPhoneLinkStart>>> = ({ signal }) => portalSigninControllerPhoneLinkStart(portalSigninControllerPhoneLinkStartBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneLinkStart>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type PortalSigninControllerPhoneLinkStartQueryResult = NonNullable<Awaited<ReturnType<typeof portalSigninControllerPhoneLinkStart>>>
+export type PortalSigninControllerPhoneLinkStartQueryError = unknown
+
+
+export function usePortalSigninControllerPhoneLinkStart<TData = Awaited<ReturnType<typeof portalSigninControllerPhoneLinkStart>>, TError = unknown>(
+ portalSigninControllerPhoneLinkStartBody: PortalSigninControllerPhoneLinkStartBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneLinkStart>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof portalSigninControllerPhoneLinkStart>>,
+          TError,
+          Awaited<ReturnType<typeof portalSigninControllerPhoneLinkStart>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePortalSigninControllerPhoneLinkStart<TData = Awaited<ReturnType<typeof portalSigninControllerPhoneLinkStart>>, TError = unknown>(
+ portalSigninControllerPhoneLinkStartBody: PortalSigninControllerPhoneLinkStartBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneLinkStart>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof portalSigninControllerPhoneLinkStart>>,
+          TError,
+          Awaited<ReturnType<typeof portalSigninControllerPhoneLinkStart>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePortalSigninControllerPhoneLinkStart<TData = Awaited<ReturnType<typeof portalSigninControllerPhoneLinkStart>>, TError = unknown>(
+ portalSigninControllerPhoneLinkStartBody: PortalSigninControllerPhoneLinkStartBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneLinkStart>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function usePortalSigninControllerPhoneLinkStart<TData = Awaited<ReturnType<typeof portalSigninControllerPhoneLinkStart>>, TError = unknown>(
+ portalSigninControllerPhoneLinkStartBody: PortalSigninControllerPhoneLinkStartBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneLinkStart>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getPortalSigninControllerPhoneLinkStartQueryOptions(portalSigninControllerPhoneLinkStartBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type portalSigninControllerPhoneLinkVerifyResponse200 = {
+  data: PortalSigninControllerPhoneLinkVerify200
+  status: 200
+}
+
+export type portalSigninControllerPhoneLinkVerifyResponseSuccess = (portalSigninControllerPhoneLinkVerifyResponse200) & {
+  headers: Headers;
+};
+;
+
+export type portalSigninControllerPhoneLinkVerifyResponse = (portalSigninControllerPhoneLinkVerifyResponseSuccess)
+
+export const getPortalSigninControllerPhoneLinkVerifyUrl = () => {
+
+
+
+
+  return `/api/v1/portal/phone/link/verify`
+}
+
+export const portalSigninControllerPhoneLinkVerify = async (portalSigninControllerPhoneLinkVerifyBody: PortalSigninControllerPhoneLinkVerifyBody, options?: Parameters<typeof orvalFetch>[1]): Promise<portalSigninControllerPhoneLinkVerifyResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<portalSigninControllerPhoneLinkVerifyResponse>(getPortalSigninControllerPhoneLinkVerifyUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(portalSigninControllerPhoneLinkVerifyBody)
+  }
+);}
+
+
+
+
+
+export const getPortalSigninControllerPhoneLinkVerifyQueryKey = (portalSigninControllerPhoneLinkVerifyBody?: PortalSigninControllerPhoneLinkVerifyBody,) => {
+    return [
+    'POST', `/api/v1/portal/phone/link/verify`, portalSigninControllerPhoneLinkVerifyBody
+    ] as const;
+    }
+
+
+export const getPortalSigninControllerPhoneLinkVerifyQueryOptions = <TData = Awaited<ReturnType<typeof portalSigninControllerPhoneLinkVerify>>, TError = unknown>(portalSigninControllerPhoneLinkVerifyBody: PortalSigninControllerPhoneLinkVerifyBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneLinkVerify>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getPortalSigninControllerPhoneLinkVerifyQueryKey(portalSigninControllerPhoneLinkVerifyBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof portalSigninControllerPhoneLinkVerify>>> = ({ signal }) => portalSigninControllerPhoneLinkVerify(portalSigninControllerPhoneLinkVerifyBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneLinkVerify>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type PortalSigninControllerPhoneLinkVerifyQueryResult = NonNullable<Awaited<ReturnType<typeof portalSigninControllerPhoneLinkVerify>>>
+export type PortalSigninControllerPhoneLinkVerifyQueryError = unknown
+
+
+export function usePortalSigninControllerPhoneLinkVerify<TData = Awaited<ReturnType<typeof portalSigninControllerPhoneLinkVerify>>, TError = unknown>(
+ portalSigninControllerPhoneLinkVerifyBody: PortalSigninControllerPhoneLinkVerifyBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneLinkVerify>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof portalSigninControllerPhoneLinkVerify>>,
+          TError,
+          Awaited<ReturnType<typeof portalSigninControllerPhoneLinkVerify>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePortalSigninControllerPhoneLinkVerify<TData = Awaited<ReturnType<typeof portalSigninControllerPhoneLinkVerify>>, TError = unknown>(
+ portalSigninControllerPhoneLinkVerifyBody: PortalSigninControllerPhoneLinkVerifyBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneLinkVerify>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof portalSigninControllerPhoneLinkVerify>>,
+          TError,
+          Awaited<ReturnType<typeof portalSigninControllerPhoneLinkVerify>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePortalSigninControllerPhoneLinkVerify<TData = Awaited<ReturnType<typeof portalSigninControllerPhoneLinkVerify>>, TError = unknown>(
+ portalSigninControllerPhoneLinkVerifyBody: PortalSigninControllerPhoneLinkVerifyBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneLinkVerify>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function usePortalSigninControllerPhoneLinkVerify<TData = Awaited<ReturnType<typeof portalSigninControllerPhoneLinkVerify>>, TError = unknown>(
+ portalSigninControllerPhoneLinkVerifyBody: PortalSigninControllerPhoneLinkVerifyBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerPhoneLinkVerify>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getPortalSigninControllerPhoneLinkVerifyQueryOptions(portalSigninControllerPhoneLinkVerifyBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type publicModelsControllerListResponse200 = {
+  data: PublicModelsControllerList200
+  status: 200
+}
+
+export type publicModelsControllerListResponseSuccess = (publicModelsControllerListResponse200) & {
+  headers: Headers;
+};
+;
+
+export type publicModelsControllerListResponse = (publicModelsControllerListResponseSuccess)
+
+export const getPublicModelsControllerListUrl = (params?: PublicModelsControllerListParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/portal/models?${stringifiedParams}` : `/api/v1/portal/models`
+}
+
+export const publicModelsControllerList = async (params?: PublicModelsControllerListParams, options?: Parameters<typeof orvalFetch>[1]): Promise<publicModelsControllerListResponse> => {
+
+  return orvalFetch<publicModelsControllerListResponse>(getPublicModelsControllerListUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getPublicModelsControllerListMutationKey = () => ['publicModelsControllerList'] as const;
+
+export const getPublicModelsControllerListMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof publicModelsControllerList>>, TError,PublicModelsControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof publicModelsControllerList>>, TError,PublicModelsControllerListMutationVariables, TContext> => {
+
+const mutationKey = getPublicModelsControllerListMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof publicModelsControllerList>>, PublicModelsControllerListMutationVariables> = (props) => {
+          const {params} = props ?? {};
+
+          return  publicModelsControllerList(params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PublicModelsControllerListMutationResult = NonNullable<Awaited<ReturnType<typeof publicModelsControllerList>>>
+
+    export type PublicModelsControllerListMutationError = unknown
+    export type PublicModelsControllerListMutationVariables = {params?: PublicModelsControllerListParams}
+
+    export const usePublicModelsControllerList = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof publicModelsControllerList>>, TError,PublicModelsControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof publicModelsControllerList>>,
+        TError,
+        PublicModelsControllerListMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPublicModelsControllerListMutationOptions(options), queryClient);
+    }
+
+export type publicModelsControllerCompareResponse200 = {
+  data: PublicModelsControllerCompare200
+  status: 200
+}
+
+export type publicModelsControllerCompareResponseSuccess = (publicModelsControllerCompareResponse200) & {
+  headers: Headers;
+};
+;
+
+export type publicModelsControllerCompareResponse = (publicModelsControllerCompareResponseSuccess)
+
+export const getPublicModelsControllerCompareUrl = (params: PublicModelsControllerCompareParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/portal/models/compare?${stringifiedParams}` : `/api/v1/portal/models/compare`
+}
+
+export const publicModelsControllerCompare = async (params: PublicModelsControllerCompareParams, options?: Parameters<typeof orvalFetch>[1]): Promise<publicModelsControllerCompareResponse> => {
+
+  return orvalFetch<publicModelsControllerCompareResponse>(getPublicModelsControllerCompareUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getPublicModelsControllerCompareMutationKey = () => ['publicModelsControllerCompare'] as const;
+
+export const getPublicModelsControllerCompareMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof publicModelsControllerCompare>>, TError,PublicModelsControllerCompareMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof publicModelsControllerCompare>>, TError,PublicModelsControllerCompareMutationVariables, TContext> => {
+
+const mutationKey = getPublicModelsControllerCompareMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof publicModelsControllerCompare>>, PublicModelsControllerCompareMutationVariables> = (props) => {
+          const {params} = props ?? {};
+
+          return  publicModelsControllerCompare(params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PublicModelsControllerCompareMutationResult = NonNullable<Awaited<ReturnType<typeof publicModelsControllerCompare>>>
+
+    export type PublicModelsControllerCompareMutationError = unknown
+    export type PublicModelsControllerCompareMutationVariables = {params: PublicModelsControllerCompareParams}
+
+    export const usePublicModelsControllerCompare = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof publicModelsControllerCompare>>, TError,PublicModelsControllerCompareMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof publicModelsControllerCompare>>,
+        TError,
+        PublicModelsControllerCompareMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPublicModelsControllerCompareMutationOptions(options), queryClient);
+    }
+
+export type publicModelsControllerDetailResponse200 = {
+  data: PublicModelsControllerDetail200
+  status: 200
+}
+
+export type publicModelsControllerDetailResponseSuccess = (publicModelsControllerDetailResponse200) & {
+  headers: Headers;
+};
+;
+
+export type publicModelsControllerDetailResponse = (publicModelsControllerDetailResponseSuccess)
+
+export const getPublicModelsControllerDetailUrl = (params: PublicModelsControllerDetailParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/portal/models/detail?${stringifiedParams}` : `/api/v1/portal/models/detail`
+}
+
+export const publicModelsControllerDetail = async (params: PublicModelsControllerDetailParams, options?: Parameters<typeof orvalFetch>[1]): Promise<publicModelsControllerDetailResponse> => {
+
+  return orvalFetch<publicModelsControllerDetailResponse>(getPublicModelsControllerDetailUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getPublicModelsControllerDetailMutationKey = () => ['publicModelsControllerDetail'] as const;
+
+export const getPublicModelsControllerDetailMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof publicModelsControllerDetail>>, TError,PublicModelsControllerDetailMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof publicModelsControllerDetail>>, TError,PublicModelsControllerDetailMutationVariables, TContext> => {
+
+const mutationKey = getPublicModelsControllerDetailMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof publicModelsControllerDetail>>, PublicModelsControllerDetailMutationVariables> = (props) => {
+          const {params} = props ?? {};
+
+          return  publicModelsControllerDetail(params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PublicModelsControllerDetailMutationResult = NonNullable<Awaited<ReturnType<typeof publicModelsControllerDetail>>>
+
+    export type PublicModelsControllerDetailMutationError = unknown
+    export type PublicModelsControllerDetailMutationVariables = {params: PublicModelsControllerDetailParams}
+
+    export const usePublicModelsControllerDetail = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof publicModelsControllerDetail>>, TError,PublicModelsControllerDetailMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof publicModelsControllerDetail>>,
+        TError,
+        PublicModelsControllerDetailMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPublicModelsControllerDetailMutationOptions(options), queryClient);
+    }
+
+export type publicModelsControllerSitemapResponse200 = {
+  data: string
+  status: 200
+}
+
+export type publicModelsControllerSitemapResponseSuccess = (publicModelsControllerSitemapResponse200) & {
+  headers: Headers;
+};
+;
+
+export type publicModelsControllerSitemapResponse = (publicModelsControllerSitemapResponseSuccess)
+
+export const getPublicModelsControllerSitemapUrl = () => {
+
+
+
+
+  return `/api/v1/portal/sitemap.xml`
+}
+
+export const publicModelsControllerSitemap = async ( options?: Parameters<typeof orvalFetch>[1]): Promise<publicModelsControllerSitemapResponse> => {
+
+  return orvalFetch<publicModelsControllerSitemapResponse>(getPublicModelsControllerSitemapUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getPublicModelsControllerSitemapMutationKey = () => ['publicModelsControllerSitemap'] as const;
+
+export const getPublicModelsControllerSitemapMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof publicModelsControllerSitemap>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof publicModelsControllerSitemap>>, TError,void, TContext> => {
+
+const mutationKey = getPublicModelsControllerSitemapMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof publicModelsControllerSitemap>>, void> = () => {
+
+
+          return  publicModelsControllerSitemap(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PublicModelsControllerSitemapMutationResult = NonNullable<Awaited<ReturnType<typeof publicModelsControllerSitemap>>>
+
+    export type PublicModelsControllerSitemapMutationError = unknown
+
+
+    export const usePublicModelsControllerSitemap = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof publicModelsControllerSitemap>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof publicModelsControllerSitemap>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getPublicModelsControllerSitemapMutationOptions(options), queryClient);
     }
 
 export type mcpControllerListResponse200 = {
@@ -38735,6 +49019,1686 @@ export function useAutoRoutingPoliciesControllerRemoveKey<TData = Awaited<Return
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getAutoRoutingPoliciesControllerRemoveKeyQueryOptions(orgId,keyId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type provisioningControllerListResponse200 = {
+  data: ProvisioningControllerList200Item[]
+  status: 200
+}
+
+export type provisioningControllerListResponseSuccess = (provisioningControllerListResponse200) & {
+  headers: Headers;
+};
+;
+
+export type provisioningControllerListResponse = (provisioningControllerListResponseSuccess)
+
+export const getProvisioningControllerListUrl = (params?: ProvisioningControllerListParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/provisioning/keys?${stringifiedParams}` : `/api/v1/provisioning/keys`
+}
+
+export const provisioningControllerList = async (params?: ProvisioningControllerListParams, options?: Parameters<typeof orvalFetch>[1]): Promise<provisioningControllerListResponse> => {
+
+  return orvalFetch<provisioningControllerListResponse>(getProvisioningControllerListUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getProvisioningControllerListMutationKey = () => ['provisioningControllerList'] as const;
+
+export const getProvisioningControllerListMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof provisioningControllerList>>, TError,ProvisioningControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof provisioningControllerList>>, TError,ProvisioningControllerListMutationVariables, TContext> => {
+
+const mutationKey = getProvisioningControllerListMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof provisioningControllerList>>, ProvisioningControllerListMutationVariables> = (props) => {
+          const {params} = props ?? {};
+
+          return  provisioningControllerList(params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ProvisioningControllerListMutationResult = NonNullable<Awaited<ReturnType<typeof provisioningControllerList>>>
+
+    export type ProvisioningControllerListMutationError = unknown
+    export type ProvisioningControllerListMutationVariables = {params?: ProvisioningControllerListParams}
+
+    export const useProvisioningControllerList = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof provisioningControllerList>>, TError,ProvisioningControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof provisioningControllerList>>,
+        TError,
+        ProvisioningControllerListMutationVariables,
+        TContext
+      > => {
+      return useMutation(getProvisioningControllerListMutationOptions(options), queryClient);
+    }
+
+export type provisioningControllerCreateResponse200 = {
+  data: ProvisioningControllerCreate200
+  status: 200
+}
+
+export type provisioningControllerCreateResponseSuccess = (provisioningControllerCreateResponse200) & {
+  headers: Headers;
+};
+;
+
+export type provisioningControllerCreateResponse = (provisioningControllerCreateResponseSuccess)
+
+export const getProvisioningControllerCreateUrl = () => {
+
+
+
+
+  return `/api/v1/provisioning/keys`
+}
+
+export const provisioningControllerCreate = async (provisioningControllerCreateBody: ProvisioningControllerCreateBody, options?: Parameters<typeof orvalFetch>[1]): Promise<provisioningControllerCreateResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<provisioningControllerCreateResponse>(getProvisioningControllerCreateUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(provisioningControllerCreateBody)
+  }
+);}
+
+
+
+
+
+export const getProvisioningControllerCreateQueryKey = (provisioningControllerCreateBody?: ProvisioningControllerCreateBody,) => {
+    return [
+    'POST', `/api/v1/provisioning/keys`, provisioningControllerCreateBody
+    ] as const;
+    }
+
+
+export const getProvisioningControllerCreateQueryOptions = <TData = Awaited<ReturnType<typeof provisioningControllerCreate>>, TError = unknown>(provisioningControllerCreateBody: ProvisioningControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof provisioningControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getProvisioningControllerCreateQueryKey(provisioningControllerCreateBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof provisioningControllerCreate>>> = ({ signal }) => provisioningControllerCreate(provisioningControllerCreateBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof provisioningControllerCreate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ProvisioningControllerCreateQueryResult = NonNullable<Awaited<ReturnType<typeof provisioningControllerCreate>>>
+export type ProvisioningControllerCreateQueryError = unknown
+
+
+export function useProvisioningControllerCreate<TData = Awaited<ReturnType<typeof provisioningControllerCreate>>, TError = unknown>(
+ provisioningControllerCreateBody: ProvisioningControllerCreateBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof provisioningControllerCreate>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof provisioningControllerCreate>>,
+          TError,
+          Awaited<ReturnType<typeof provisioningControllerCreate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useProvisioningControllerCreate<TData = Awaited<ReturnType<typeof provisioningControllerCreate>>, TError = unknown>(
+ provisioningControllerCreateBody: ProvisioningControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof provisioningControllerCreate>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof provisioningControllerCreate>>,
+          TError,
+          Awaited<ReturnType<typeof provisioningControllerCreate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useProvisioningControllerCreate<TData = Awaited<ReturnType<typeof provisioningControllerCreate>>, TError = unknown>(
+ provisioningControllerCreateBody: ProvisioningControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof provisioningControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useProvisioningControllerCreate<TData = Awaited<ReturnType<typeof provisioningControllerCreate>>, TError = unknown>(
+ provisioningControllerCreateBody: ProvisioningControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof provisioningControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getProvisioningControllerCreateQueryOptions(provisioningControllerCreateBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type provisioningControllerGetResponse200 = {
+  data: ProvisioningControllerGet200
+  status: 200
+}
+
+export type provisioningControllerGetResponseSuccess = (provisioningControllerGetResponse200) & {
+  headers: Headers;
+};
+;
+
+export type provisioningControllerGetResponse = (provisioningControllerGetResponseSuccess)
+
+export const getProvisioningControllerGetUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/provisioning/keys/${id}`
+}
+
+export const provisioningControllerGet = async (id: string, options?: Parameters<typeof orvalFetch>[1]): Promise<provisioningControllerGetResponse> => {
+
+  return orvalFetch<provisioningControllerGetResponse>(getProvisioningControllerGetUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getProvisioningControllerGetMutationKey = () => ['provisioningControllerGet'] as const;
+
+export const getProvisioningControllerGetMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof provisioningControllerGet>>, TError,ProvisioningControllerGetMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof provisioningControllerGet>>, TError,ProvisioningControllerGetMutationVariables, TContext> => {
+
+const mutationKey = getProvisioningControllerGetMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof provisioningControllerGet>>, ProvisioningControllerGetMutationVariables> = (props) => {
+          const {id} = props ?? {};
+
+          return  provisioningControllerGet(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ProvisioningControllerGetMutationResult = NonNullable<Awaited<ReturnType<typeof provisioningControllerGet>>>
+
+    export type ProvisioningControllerGetMutationError = unknown
+    export type ProvisioningControllerGetMutationVariables = {id: string}
+
+    export const useProvisioningControllerGet = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof provisioningControllerGet>>, TError,ProvisioningControllerGetMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof provisioningControllerGet>>,
+        TError,
+        ProvisioningControllerGetMutationVariables,
+        TContext
+      > => {
+      return useMutation(getProvisioningControllerGetMutationOptions(options), queryClient);
+    }
+
+export type provisioningControllerUpdateResponse200 = {
+  data: ProvisioningControllerUpdate200
+  status: 200
+}
+
+export type provisioningControllerUpdateResponseSuccess = (provisioningControllerUpdateResponse200) & {
+  headers: Headers;
+};
+;
+
+export type provisioningControllerUpdateResponse = (provisioningControllerUpdateResponseSuccess)
+
+export const getProvisioningControllerUpdateUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/provisioning/keys/${id}`
+}
+
+export const provisioningControllerUpdate = async (id: string,
+    provisioningControllerUpdateBody: ProvisioningControllerUpdateBody, options?: Parameters<typeof orvalFetch>[1]): Promise<provisioningControllerUpdateResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<provisioningControllerUpdateResponse>(getProvisioningControllerUpdateUrl(id),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(provisioningControllerUpdateBody)
+  }
+);}
+
+
+
+
+
+export const getProvisioningControllerUpdateQueryKey = (id: string,
+    provisioningControllerUpdateBody?: ProvisioningControllerUpdateBody,) => {
+    return [
+    'PATCH', `/api/v1/provisioning/keys/${id}`, provisioningControllerUpdateBody
+    ] as const;
+    }
+
+
+export const getProvisioningControllerUpdateQueryOptions = <TData = Awaited<ReturnType<typeof provisioningControllerUpdate>>, TError = unknown>(id: string,
+    provisioningControllerUpdateBody: ProvisioningControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof provisioningControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getProvisioningControllerUpdateQueryKey(id,provisioningControllerUpdateBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof provisioningControllerUpdate>>> = ({ signal }) => provisioningControllerUpdate(id,provisioningControllerUpdateBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof provisioningControllerUpdate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ProvisioningControllerUpdateQueryResult = NonNullable<Awaited<ReturnType<typeof provisioningControllerUpdate>>>
+export type ProvisioningControllerUpdateQueryError = unknown
+
+
+export function useProvisioningControllerUpdate<TData = Awaited<ReturnType<typeof provisioningControllerUpdate>>, TError = unknown>(
+ id: string,
+    provisioningControllerUpdateBody: ProvisioningControllerUpdateBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof provisioningControllerUpdate>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof provisioningControllerUpdate>>,
+          TError,
+          Awaited<ReturnType<typeof provisioningControllerUpdate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useProvisioningControllerUpdate<TData = Awaited<ReturnType<typeof provisioningControllerUpdate>>, TError = unknown>(
+ id: string,
+    provisioningControllerUpdateBody: ProvisioningControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof provisioningControllerUpdate>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof provisioningControllerUpdate>>,
+          TError,
+          Awaited<ReturnType<typeof provisioningControllerUpdate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useProvisioningControllerUpdate<TData = Awaited<ReturnType<typeof provisioningControllerUpdate>>, TError = unknown>(
+ id: string,
+    provisioningControllerUpdateBody: ProvisioningControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof provisioningControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useProvisioningControllerUpdate<TData = Awaited<ReturnType<typeof provisioningControllerUpdate>>, TError = unknown>(
+ id: string,
+    provisioningControllerUpdateBody: ProvisioningControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof provisioningControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getProvisioningControllerUpdateQueryOptions(id,provisioningControllerUpdateBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type provisioningControllerRevokeResponse200 = {
+  data: ProvisioningControllerRevoke200
+  status: 200
+}
+
+export type provisioningControllerRevokeResponseSuccess = (provisioningControllerRevokeResponse200) & {
+  headers: Headers;
+};
+;
+
+export type provisioningControllerRevokeResponse = (provisioningControllerRevokeResponseSuccess)
+
+export const getProvisioningControllerRevokeUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/provisioning/keys/${id}`
+}
+
+export const provisioningControllerRevoke = async (id: string, options?: Parameters<typeof orvalFetch>[1]): Promise<provisioningControllerRevokeResponse> => {
+
+  return orvalFetch<provisioningControllerRevokeResponse>(getProvisioningControllerRevokeUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getProvisioningControllerRevokeQueryKey = (id: string,) => {
+    return [
+    'DELETE', `/api/v1/provisioning/keys/${id}`
+    ] as const;
+    }
+
+
+export const getProvisioningControllerRevokeQueryOptions = <TData = Awaited<ReturnType<typeof provisioningControllerRevoke>>, TError = unknown>(id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof provisioningControllerRevoke>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getProvisioningControllerRevokeQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof provisioningControllerRevoke>>> = ({ signal }) => provisioningControllerRevoke(id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof provisioningControllerRevoke>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ProvisioningControllerRevokeQueryResult = NonNullable<Awaited<ReturnType<typeof provisioningControllerRevoke>>>
+export type ProvisioningControllerRevokeQueryError = unknown
+
+
+export function useProvisioningControllerRevoke<TData = Awaited<ReturnType<typeof provisioningControllerRevoke>>, TError = unknown>(
+ id: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof provisioningControllerRevoke>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof provisioningControllerRevoke>>,
+          TError,
+          Awaited<ReturnType<typeof provisioningControllerRevoke>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useProvisioningControllerRevoke<TData = Awaited<ReturnType<typeof provisioningControllerRevoke>>, TError = unknown>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof provisioningControllerRevoke>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof provisioningControllerRevoke>>,
+          TError,
+          Awaited<ReturnType<typeof provisioningControllerRevoke>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useProvisioningControllerRevoke<TData = Awaited<ReturnType<typeof provisioningControllerRevoke>>, TError = unknown>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof provisioningControllerRevoke>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useProvisioningControllerRevoke<TData = Awaited<ReturnType<typeof provisioningControllerRevoke>>, TError = unknown>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof provisioningControllerRevoke>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getProvisioningControllerRevokeQueryOptions(id,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type provisioningControllerBalanceResponse200 = {
+  data: ProvisioningControllerBalance200
+  status: 200
+}
+
+export type provisioningControllerBalanceResponseSuccess = (provisioningControllerBalanceResponse200) & {
+  headers: Headers;
+};
+;
+
+export type provisioningControllerBalanceResponse = (provisioningControllerBalanceResponseSuccess)
+
+export const getProvisioningControllerBalanceUrl = () => {
+
+
+
+
+  return `/api/v1/provisioning/balance`
+}
+
+export const provisioningControllerBalance = async ( options?: Parameters<typeof orvalFetch>[1]): Promise<provisioningControllerBalanceResponse> => {
+
+  return orvalFetch<provisioningControllerBalanceResponse>(getProvisioningControllerBalanceUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getProvisioningControllerBalanceMutationKey = () => ['provisioningControllerBalance'] as const;
+
+export const getProvisioningControllerBalanceMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof provisioningControllerBalance>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof provisioningControllerBalance>>, TError,void, TContext> => {
+
+const mutationKey = getProvisioningControllerBalanceMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof provisioningControllerBalance>>, void> = () => {
+
+
+          return  provisioningControllerBalance(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ProvisioningControllerBalanceMutationResult = NonNullable<Awaited<ReturnType<typeof provisioningControllerBalance>>>
+
+    export type ProvisioningControllerBalanceMutationError = unknown
+
+
+    export const useProvisioningControllerBalance = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof provisioningControllerBalance>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof provisioningControllerBalance>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getProvisioningControllerBalanceMutationOptions(options), queryClient);
+    }
+
+export type provisioningControllerUsageReportResponse200 = {
+  data: ProvisioningControllerUsageReport200
+  status: 200
+}
+
+export type provisioningControllerUsageReportResponseSuccess = (provisioningControllerUsageReportResponse200) & {
+  headers: Headers;
+};
+;
+
+export type provisioningControllerUsageReportResponse = (provisioningControllerUsageReportResponseSuccess)
+
+export const getProvisioningControllerUsageReportUrl = (params?: ProvisioningControllerUsageReportParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/provisioning/usage?${stringifiedParams}` : `/api/v1/provisioning/usage`
+}
+
+export const provisioningControllerUsageReport = async (params?: ProvisioningControllerUsageReportParams, options?: Parameters<typeof orvalFetch>[1]): Promise<provisioningControllerUsageReportResponse> => {
+
+  return orvalFetch<provisioningControllerUsageReportResponse>(getProvisioningControllerUsageReportUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getProvisioningControllerUsageReportMutationKey = () => ['provisioningControllerUsageReport'] as const;
+
+export const getProvisioningControllerUsageReportMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof provisioningControllerUsageReport>>, TError,ProvisioningControllerUsageReportMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof provisioningControllerUsageReport>>, TError,ProvisioningControllerUsageReportMutationVariables, TContext> => {
+
+const mutationKey = getProvisioningControllerUsageReportMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof provisioningControllerUsageReport>>, ProvisioningControllerUsageReportMutationVariables> = (props) => {
+          const {params} = props ?? {};
+
+          return  provisioningControllerUsageReport(params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ProvisioningControllerUsageReportMutationResult = NonNullable<Awaited<ReturnType<typeof provisioningControllerUsageReport>>>
+
+    export type ProvisioningControllerUsageReportMutationError = unknown
+    export type ProvisioningControllerUsageReportMutationVariables = {params?: ProvisioningControllerUsageReportParams}
+
+    export const useProvisioningControllerUsageReport = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof provisioningControllerUsageReport>>, TError,ProvisioningControllerUsageReportMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof provisioningControllerUsageReport>>,
+        TError,
+        ProvisioningControllerUsageReportMutationVariables,
+        TContext
+      > => {
+      return useMutation(getProvisioningControllerUsageReportMutationOptions(options), queryClient);
+    }
+
+export type managementKeysControllerListResponse200 = {
+  data: ManagementKeysControllerList200Item[]
+  status: 200
+}
+
+export type managementKeysControllerListResponseSuccess = (managementKeysControllerListResponse200) & {
+  headers: Headers;
+};
+;
+
+export type managementKeysControllerListResponse = (managementKeysControllerListResponseSuccess)
+
+export const getManagementKeysControllerListUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/management-keys`
+}
+
+export const managementKeysControllerList = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<managementKeysControllerListResponse> => {
+
+  return orvalFetch<managementKeysControllerListResponse>(getManagementKeysControllerListUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getManagementKeysControllerListMutationKey = () => ['managementKeysControllerList'] as const;
+
+export const getManagementKeysControllerListMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof managementKeysControllerList>>, TError,ManagementKeysControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof managementKeysControllerList>>, TError,ManagementKeysControllerListMutationVariables, TContext> => {
+
+const mutationKey = getManagementKeysControllerListMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof managementKeysControllerList>>, ManagementKeysControllerListMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  managementKeysControllerList(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ManagementKeysControllerListMutationResult = NonNullable<Awaited<ReturnType<typeof managementKeysControllerList>>>
+
+    export type ManagementKeysControllerListMutationError = unknown
+    export type ManagementKeysControllerListMutationVariables = {orgId: string}
+
+    export const useManagementKeysControllerList = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof managementKeysControllerList>>, TError,ManagementKeysControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof managementKeysControllerList>>,
+        TError,
+        ManagementKeysControllerListMutationVariables,
+        TContext
+      > => {
+      return useMutation(getManagementKeysControllerListMutationOptions(options), queryClient);
+    }
+
+export type managementKeysControllerCreateResponse200 = {
+  data: ManagementKeysControllerCreate200
+  status: 200
+}
+
+export type managementKeysControllerCreateResponseSuccess = (managementKeysControllerCreateResponse200) & {
+  headers: Headers;
+};
+;
+
+export type managementKeysControllerCreateResponse = (managementKeysControllerCreateResponseSuccess)
+
+export const getManagementKeysControllerCreateUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/management-keys`
+}
+
+export const managementKeysControllerCreate = async (orgId: string,
+    managementKeysControllerCreateBody: ManagementKeysControllerCreateBody, options?: Parameters<typeof orvalFetch>[1]): Promise<managementKeysControllerCreateResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<managementKeysControllerCreateResponse>(getManagementKeysControllerCreateUrl(orgId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(managementKeysControllerCreateBody)
+  }
+);}
+
+
+
+
+
+export const getManagementKeysControllerCreateQueryKey = (orgId: string,
+    managementKeysControllerCreateBody?: ManagementKeysControllerCreateBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/management-keys`, managementKeysControllerCreateBody
+    ] as const;
+    }
+
+
+export const getManagementKeysControllerCreateQueryOptions = <TData = Awaited<ReturnType<typeof managementKeysControllerCreate>>, TError = unknown>(orgId: string,
+    managementKeysControllerCreateBody: ManagementKeysControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof managementKeysControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getManagementKeysControllerCreateQueryKey(orgId,managementKeysControllerCreateBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof managementKeysControllerCreate>>> = ({ signal }) => managementKeysControllerCreate(orgId,managementKeysControllerCreateBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof managementKeysControllerCreate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ManagementKeysControllerCreateQueryResult = NonNullable<Awaited<ReturnType<typeof managementKeysControllerCreate>>>
+export type ManagementKeysControllerCreateQueryError = unknown
+
+
+export function useManagementKeysControllerCreate<TData = Awaited<ReturnType<typeof managementKeysControllerCreate>>, TError = unknown>(
+ orgId: string,
+    managementKeysControllerCreateBody: ManagementKeysControllerCreateBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof managementKeysControllerCreate>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof managementKeysControllerCreate>>,
+          TError,
+          Awaited<ReturnType<typeof managementKeysControllerCreate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useManagementKeysControllerCreate<TData = Awaited<ReturnType<typeof managementKeysControllerCreate>>, TError = unknown>(
+ orgId: string,
+    managementKeysControllerCreateBody: ManagementKeysControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof managementKeysControllerCreate>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof managementKeysControllerCreate>>,
+          TError,
+          Awaited<ReturnType<typeof managementKeysControllerCreate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useManagementKeysControllerCreate<TData = Awaited<ReturnType<typeof managementKeysControllerCreate>>, TError = unknown>(
+ orgId: string,
+    managementKeysControllerCreateBody: ManagementKeysControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof managementKeysControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useManagementKeysControllerCreate<TData = Awaited<ReturnType<typeof managementKeysControllerCreate>>, TError = unknown>(
+ orgId: string,
+    managementKeysControllerCreateBody: ManagementKeysControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof managementKeysControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getManagementKeysControllerCreateQueryOptions(orgId,managementKeysControllerCreateBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type managementKeysControllerRevokeResponse204 = {
+  data: void
+  status: 204
+}
+
+export type managementKeysControllerRevokeResponseSuccess = (managementKeysControllerRevokeResponse204) & {
+  headers: Headers;
+};
+;
+
+export type managementKeysControllerRevokeResponse = (managementKeysControllerRevokeResponseSuccess)
+
+export const getManagementKeysControllerRevokeUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/management-keys/${id}`
+}
+
+export const managementKeysControllerRevoke = async (orgId: string,
+    id: string, options?: Parameters<typeof orvalFetch>[1]): Promise<managementKeysControllerRevokeResponse> => {
+
+  return orvalFetch<managementKeysControllerRevokeResponse>(getManagementKeysControllerRevokeUrl(orgId,id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getManagementKeysControllerRevokeQueryKey = (orgId: string,
+    id: string,) => {
+    return [
+    'DELETE', `/api/v1/orgs/${orgId}/management-keys/${id}`
+    ] as const;
+    }
+
+
+export const getManagementKeysControllerRevokeQueryOptions = <TData = Awaited<ReturnType<typeof managementKeysControllerRevoke>>, TError = unknown>(orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof managementKeysControllerRevoke>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getManagementKeysControllerRevokeQueryKey(orgId,id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof managementKeysControllerRevoke>>> = ({ signal }) => managementKeysControllerRevoke(orgId,id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof managementKeysControllerRevoke>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ManagementKeysControllerRevokeQueryResult = NonNullable<Awaited<ReturnType<typeof managementKeysControllerRevoke>>>
+export type ManagementKeysControllerRevokeQueryError = unknown
+
+
+export function useManagementKeysControllerRevoke<TData = Awaited<ReturnType<typeof managementKeysControllerRevoke>>, TError = unknown>(
+ orgId: string,
+    id: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof managementKeysControllerRevoke>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof managementKeysControllerRevoke>>,
+          TError,
+          Awaited<ReturnType<typeof managementKeysControllerRevoke>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useManagementKeysControllerRevoke<TData = Awaited<ReturnType<typeof managementKeysControllerRevoke>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof managementKeysControllerRevoke>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof managementKeysControllerRevoke>>,
+          TError,
+          Awaited<ReturnType<typeof managementKeysControllerRevoke>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useManagementKeysControllerRevoke<TData = Awaited<ReturnType<typeof managementKeysControllerRevoke>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof managementKeysControllerRevoke>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useManagementKeysControllerRevoke<TData = Awaited<ReturnType<typeof managementKeysControllerRevoke>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof managementKeysControllerRevoke>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getManagementKeysControllerRevokeQueryOptions(orgId,id,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type byokControllerOverviewResponse200 = {
+  data: ByokControllerOverview200
+  status: 200
+}
+
+export type byokControllerOverviewResponseSuccess = (byokControllerOverviewResponse200) & {
+  headers: Headers;
+};
+;
+
+export type byokControllerOverviewResponse = (byokControllerOverviewResponseSuccess)
+
+export const getByokControllerOverviewUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/byok`
+}
+
+export const byokControllerOverview = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<byokControllerOverviewResponse> => {
+
+  return orvalFetch<byokControllerOverviewResponse>(getByokControllerOverviewUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getByokControllerOverviewMutationKey = () => ['byokControllerOverview'] as const;
+
+export const getByokControllerOverviewMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof byokControllerOverview>>, TError,ByokControllerOverviewMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof byokControllerOverview>>, TError,ByokControllerOverviewMutationVariables, TContext> => {
+
+const mutationKey = getByokControllerOverviewMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof byokControllerOverview>>, ByokControllerOverviewMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  byokControllerOverview(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ByokControllerOverviewMutationResult = NonNullable<Awaited<ReturnType<typeof byokControllerOverview>>>
+
+    export type ByokControllerOverviewMutationError = unknown
+    export type ByokControllerOverviewMutationVariables = {orgId: string}
+
+    export const useByokControllerOverview = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof byokControllerOverview>>, TError,ByokControllerOverviewMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof byokControllerOverview>>,
+        TError,
+        ByokControllerOverviewMutationVariables,
+        TContext
+      > => {
+      return useMutation(getByokControllerOverviewMutationOptions(options), queryClient);
+    }
+
+export type byokControllerCreateResponse200 = {
+  data: ByokControllerCreate200
+  status: 200
+}
+
+export type byokControllerCreateResponseSuccess = (byokControllerCreateResponse200) & {
+  headers: Headers;
+};
+;
+
+export type byokControllerCreateResponse = (byokControllerCreateResponseSuccess)
+
+export const getByokControllerCreateUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/byok/keys`
+}
+
+export const byokControllerCreate = async (orgId: string,
+    byokControllerCreateBody: ByokControllerCreateBody, options?: Parameters<typeof orvalFetch>[1]): Promise<byokControllerCreateResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<byokControllerCreateResponse>(getByokControllerCreateUrl(orgId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(byokControllerCreateBody)
+  }
+);}
+
+
+
+
+
+export const getByokControllerCreateQueryKey = (orgId: string,
+    byokControllerCreateBody?: ByokControllerCreateBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/byok/keys`, byokControllerCreateBody
+    ] as const;
+    }
+
+
+export const getByokControllerCreateQueryOptions = <TData = Awaited<ReturnType<typeof byokControllerCreate>>, TError = unknown>(orgId: string,
+    byokControllerCreateBody: ByokControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof byokControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getByokControllerCreateQueryKey(orgId,byokControllerCreateBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof byokControllerCreate>>> = ({ signal }) => byokControllerCreate(orgId,byokControllerCreateBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof byokControllerCreate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ByokControllerCreateQueryResult = NonNullable<Awaited<ReturnType<typeof byokControllerCreate>>>
+export type ByokControllerCreateQueryError = unknown
+
+
+export function useByokControllerCreate<TData = Awaited<ReturnType<typeof byokControllerCreate>>, TError = unknown>(
+ orgId: string,
+    byokControllerCreateBody: ByokControllerCreateBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof byokControllerCreate>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof byokControllerCreate>>,
+          TError,
+          Awaited<ReturnType<typeof byokControllerCreate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useByokControllerCreate<TData = Awaited<ReturnType<typeof byokControllerCreate>>, TError = unknown>(
+ orgId: string,
+    byokControllerCreateBody: ByokControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof byokControllerCreate>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof byokControllerCreate>>,
+          TError,
+          Awaited<ReturnType<typeof byokControllerCreate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useByokControllerCreate<TData = Awaited<ReturnType<typeof byokControllerCreate>>, TError = unknown>(
+ orgId: string,
+    byokControllerCreateBody: ByokControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof byokControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useByokControllerCreate<TData = Awaited<ReturnType<typeof byokControllerCreate>>, TError = unknown>(
+ orgId: string,
+    byokControllerCreateBody: ByokControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof byokControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getByokControllerCreateQueryOptions(orgId,byokControllerCreateBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type byokControllerUpdateResponse200 = {
+  data: ByokControllerUpdate200
+  status: 200
+}
+
+export type byokControllerUpdateResponseSuccess = (byokControllerUpdateResponse200) & {
+  headers: Headers;
+};
+;
+
+export type byokControllerUpdateResponse = (byokControllerUpdateResponseSuccess)
+
+export const getByokControllerUpdateUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/byok/keys/${id}`
+}
+
+export const byokControllerUpdate = async (orgId: string,
+    id: string,
+    byokControllerUpdateBody: ByokControllerUpdateBody, options?: Parameters<typeof orvalFetch>[1]): Promise<byokControllerUpdateResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<byokControllerUpdateResponse>(getByokControllerUpdateUrl(orgId,id),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(byokControllerUpdateBody)
+  }
+);}
+
+
+
+
+
+export const getByokControllerUpdateQueryKey = (orgId: string,
+    id: string,
+    byokControllerUpdateBody?: ByokControllerUpdateBody,) => {
+    return [
+    'PATCH', `/api/v1/orgs/${orgId}/byok/keys/${id}`, byokControllerUpdateBody
+    ] as const;
+    }
+
+
+export const getByokControllerUpdateQueryOptions = <TData = Awaited<ReturnType<typeof byokControllerUpdate>>, TError = unknown>(orgId: string,
+    id: string,
+    byokControllerUpdateBody: ByokControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof byokControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getByokControllerUpdateQueryKey(orgId,id,byokControllerUpdateBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof byokControllerUpdate>>> = ({ signal }) => byokControllerUpdate(orgId,id,byokControllerUpdateBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof byokControllerUpdate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ByokControllerUpdateQueryResult = NonNullable<Awaited<ReturnType<typeof byokControllerUpdate>>>
+export type ByokControllerUpdateQueryError = unknown
+
+
+export function useByokControllerUpdate<TData = Awaited<ReturnType<typeof byokControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    byokControllerUpdateBody: ByokControllerUpdateBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof byokControllerUpdate>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof byokControllerUpdate>>,
+          TError,
+          Awaited<ReturnType<typeof byokControllerUpdate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useByokControllerUpdate<TData = Awaited<ReturnType<typeof byokControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    byokControllerUpdateBody: ByokControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof byokControllerUpdate>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof byokControllerUpdate>>,
+          TError,
+          Awaited<ReturnType<typeof byokControllerUpdate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useByokControllerUpdate<TData = Awaited<ReturnType<typeof byokControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    byokControllerUpdateBody: ByokControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof byokControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useByokControllerUpdate<TData = Awaited<ReturnType<typeof byokControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    byokControllerUpdateBody: ByokControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof byokControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getByokControllerUpdateQueryOptions(orgId,id,byokControllerUpdateBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type byokControllerRemoveResponse204 = {
+  data: void
+  status: 204
+}
+
+export type byokControllerRemoveResponseSuccess = (byokControllerRemoveResponse204) & {
+  headers: Headers;
+};
+;
+
+export type byokControllerRemoveResponse = (byokControllerRemoveResponseSuccess)
+
+export const getByokControllerRemoveUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/byok/keys/${id}`
+}
+
+export const byokControllerRemove = async (orgId: string,
+    id: string, options?: Parameters<typeof orvalFetch>[1]): Promise<byokControllerRemoveResponse> => {
+
+  return orvalFetch<byokControllerRemoveResponse>(getByokControllerRemoveUrl(orgId,id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getByokControllerRemoveQueryKey = (orgId: string,
+    id: string,) => {
+    return [
+    'DELETE', `/api/v1/orgs/${orgId}/byok/keys/${id}`
+    ] as const;
+    }
+
+
+export const getByokControllerRemoveQueryOptions = <TData = Awaited<ReturnType<typeof byokControllerRemove>>, TError = unknown>(orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof byokControllerRemove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getByokControllerRemoveQueryKey(orgId,id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof byokControllerRemove>>> = ({ signal }) => byokControllerRemove(orgId,id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof byokControllerRemove>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ByokControllerRemoveQueryResult = NonNullable<Awaited<ReturnType<typeof byokControllerRemove>>>
+export type ByokControllerRemoveQueryError = unknown
+
+
+export function useByokControllerRemove<TData = Awaited<ReturnType<typeof byokControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof byokControllerRemove>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof byokControllerRemove>>,
+          TError,
+          Awaited<ReturnType<typeof byokControllerRemove>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useByokControllerRemove<TData = Awaited<ReturnType<typeof byokControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof byokControllerRemove>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof byokControllerRemove>>,
+          TError,
+          Awaited<ReturnType<typeof byokControllerRemove>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useByokControllerRemove<TData = Awaited<ReturnType<typeof byokControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof byokControllerRemove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useByokControllerRemove<TData = Awaited<ReturnType<typeof byokControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof byokControllerRemove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getByokControllerRemoveQueryOptions(orgId,id,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type byokAdminControllerGetResponse200 = {
+  data: ByokAdminControllerGet200
+  status: 200
+}
+
+export type byokAdminControllerGetResponseSuccess = (byokAdminControllerGetResponse200) & {
+  headers: Headers;
+};
+;
+
+export type byokAdminControllerGetResponse = (byokAdminControllerGetResponseSuccess)
+
+export const getByokAdminControllerGetUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/billing/byok`
+}
+
+export const byokAdminControllerGet = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<byokAdminControllerGetResponse> => {
+
+  return orvalFetch<byokAdminControllerGetResponse>(getByokAdminControllerGetUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getByokAdminControllerGetMutationKey = () => ['byokAdminControllerGet'] as const;
+
+export const getByokAdminControllerGetMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof byokAdminControllerGet>>, TError,ByokAdminControllerGetMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof byokAdminControllerGet>>, TError,ByokAdminControllerGetMutationVariables, TContext> => {
+
+const mutationKey = getByokAdminControllerGetMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof byokAdminControllerGet>>, ByokAdminControllerGetMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  byokAdminControllerGet(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ByokAdminControllerGetMutationResult = NonNullable<Awaited<ReturnType<typeof byokAdminControllerGet>>>
+
+    export type ByokAdminControllerGetMutationError = unknown
+    export type ByokAdminControllerGetMutationVariables = {orgId: string}
+
+    export const useByokAdminControllerGet = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof byokAdminControllerGet>>, TError,ByokAdminControllerGetMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof byokAdminControllerGet>>,
+        TError,
+        ByokAdminControllerGetMutationVariables,
+        TContext
+      > => {
+      return useMutation(getByokAdminControllerGetMutationOptions(options), queryClient);
+    }
+
+export type byokAdminControllerPutResponse200 = {
+  data: ByokAdminControllerPut200
+  status: 200
+}
+
+export type byokAdminControllerPutResponseSuccess = (byokAdminControllerPutResponse200) & {
+  headers: Headers;
+};
+;
+
+export type byokAdminControllerPutResponse = (byokAdminControllerPutResponseSuccess)
+
+export const getByokAdminControllerPutUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/billing/byok`
+}
+
+export const byokAdminControllerPut = async (orgId: string,
+    byokAdminControllerPutBody: ByokAdminControllerPutBody, options?: Parameters<typeof orvalFetch>[1]): Promise<byokAdminControllerPutResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<byokAdminControllerPutResponse>(getByokAdminControllerPutUrl(orgId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(byokAdminControllerPutBody)
+  }
+);}
+
+
+
+
+
+export const getByokAdminControllerPutQueryKey = (orgId: string,
+    byokAdminControllerPutBody?: ByokAdminControllerPutBody,) => {
+    return [
+    'PUT', `/api/v1/orgs/${orgId}/billing/byok`, byokAdminControllerPutBody
+    ] as const;
+    }
+
+
+export const getByokAdminControllerPutQueryOptions = <TData = Awaited<ReturnType<typeof byokAdminControllerPut>>, TError = unknown>(orgId: string,
+    byokAdminControllerPutBody: ByokAdminControllerPutBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof byokAdminControllerPut>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getByokAdminControllerPutQueryKey(orgId,byokAdminControllerPutBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof byokAdminControllerPut>>> = ({ signal }) => byokAdminControllerPut(orgId,byokAdminControllerPutBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof byokAdminControllerPut>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ByokAdminControllerPutQueryResult = NonNullable<Awaited<ReturnType<typeof byokAdminControllerPut>>>
+export type ByokAdminControllerPutQueryError = unknown
+
+
+export function useByokAdminControllerPut<TData = Awaited<ReturnType<typeof byokAdminControllerPut>>, TError = unknown>(
+ orgId: string,
+    byokAdminControllerPutBody: ByokAdminControllerPutBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof byokAdminControllerPut>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof byokAdminControllerPut>>,
+          TError,
+          Awaited<ReturnType<typeof byokAdminControllerPut>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useByokAdminControllerPut<TData = Awaited<ReturnType<typeof byokAdminControllerPut>>, TError = unknown>(
+ orgId: string,
+    byokAdminControllerPutBody: ByokAdminControllerPutBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof byokAdminControllerPut>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof byokAdminControllerPut>>,
+          TError,
+          Awaited<ReturnType<typeof byokAdminControllerPut>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useByokAdminControllerPut<TData = Awaited<ReturnType<typeof byokAdminControllerPut>>, TError = unknown>(
+ orgId: string,
+    byokAdminControllerPutBody: ByokAdminControllerPutBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof byokAdminControllerPut>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useByokAdminControllerPut<TData = Awaited<ReturnType<typeof byokAdminControllerPut>>, TError = unknown>(
+ orgId: string,
+    byokAdminControllerPutBody: ByokAdminControllerPutBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof byokAdminControllerPut>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getByokAdminControllerPutQueryOptions(orgId,byokAdminControllerPutBody,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
