@@ -163,6 +163,10 @@ services:
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       STRIPE_BASE_URL: ${STRIPE_BASE_URL:-}
+      FX_RATE_URL: ${FX_RATE_URL:-}
+      FX_RATE_JSON_PATH: ${FX_RATE_JSON_PATH:-}
+      FX_RATE_UNIT: ${FX_RATE_UNIT:-}
+      FX_RATE_REFRESH_MS: ${FX_RATE_REFRESH_MS:-}
     networks: [edge, internal]
     volumes:
       - ${PLUGINS_PATH:-./plugins}:/plugins:ro

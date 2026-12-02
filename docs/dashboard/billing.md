@@ -32,6 +32,7 @@ Amounts on these pages are shown rounded for reading; hover an amount to see the
 
 - **Payment gateways**: switch Zarinpal, Zibal, NextPay, Vandar and Stripe on or off. A gateway is offered to customers only when it is on here **and** its keys are configured in the control-api environment (`ZARINPAL_MERCHANT_ID`, `ZIBAL_MERCHANT_ID`, `NEXTPAY_API_KEY`, `VANDAR_API_KEY`, `STRIPE_SECRET_KEY`); the status next to each one says which it is. Customers see the gateways in the order they were switched on, which is also the order tried when the chosen gateway is down.
 - **Exchange rates**: units of each currency per USD. The Iranian gateways charge in rials and need an **IRR** rate; the page refuses to turn one on without it.
+- **Rial exchange rate** (card 35.3): the manual IRR rate above, or the automatic rate source with a margin. The panel shows the rate in force, where it came from, the source's last error and a warning once the source has stopped answering and the last valid rate is being used; **Read the rate from the source** reads it at once. See [exchange rates](../exchange-rates.md).
 - **Top-up limits** (smallest and largest online top-up in USD) and the **customer portal** (open sign-up, welcome credit).
 - Settings are one record; a save applies at once, without a deploy.
 
@@ -60,6 +61,7 @@ Amounts on these pages are shown rounded for reading; hover an amount to see the
 - Every customer's monthly invoice, optionally for one month: number, customer, prepaid or postpaid, opening balance, usage, closing balance.
 - **Verify** recomputes the stored invoice from the ledger and compares every figure; the result shows "Matches the ledger" or the figures that differ.
 - **PDF** downloads the invoice document (`INV-<year>-<n>.pdf`).
+- Official invoices that customers requested for their top-ups (card 36.7) are separate documents, numbered `TOP-<year>-<n>`; the operator reads them with `GET billing/official-invoices` and `GET billing/official-invoices/:id/pdf` (no dashboard page yet). See [official invoices](../official-invoices.md).
 - **Issue a month's invoices** runs the monthly job for a finished month (the worker also runs it on schedule). It is idempotent: an issued invoice never changes and a second run creates nothing.
 
 ## Profit report — `/billing/profit`
@@ -78,7 +80,7 @@ All paths are under `/api/v1/orgs/:orgId/` where `:orgId` is the platform organi
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Customers and wallets   | `GET billing/wallets`, `GET billing/wallets/:id`, `GET billing/wallets/:id/statement`, `PATCH billing/wallets/:id`, `POST billing/wallets/:id/adjustments`, `GET billing/ledger/check` |
 | Payments                | `GET billing/payments?status=`, `POST billing/payments/reconcile`                                                                                                                      |
-| Gateways and rates      | `GET billing/settings`, `PUT billing/settings`                                                                                                                                         |
+| Gateways and rates      | `GET billing/settings`, `PUT billing/settings`, `GET billing/fx-rate`, `POST billing/fx-rate/refresh`                                                                                  |
 | Gift codes              | `GET/POST billing/gift-batches`, `GET billing/gift-batches/:id/redemptions`, `POST billing/gift-batches/:id/revoke`                                                                    |
 | Pricing                 | `GET models`, `PATCH models/:id` (`isPublic`, `sale`), `GET/POST billing/groups`, `PATCH/DELETE billing/groups/:id`, `PUT billing/wallets/:id/group`                                   |
 | Plans and subscriptions | `GET/POST billing/plans`, `PATCH billing/plans/:id`, `GET billing/subscriptions`                                                                                                       |

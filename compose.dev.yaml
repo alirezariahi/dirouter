@@ -139,6 +139,8 @@ services:
       STRIPE_SECRET_KEY: sk_test_dev
       STRIPE_WEBHOOK_SECRET: whsec_dev
       STRIPE_BASE_URL: http://mock-provider:8090/stripe
+      FX_RATE_URL: http://mock-provider:8090/fx/latest
+      FX_RATE_JSON_PATH: usd.sell
     command: ['pnpm', '--filter', '@dirouter/control-api', 'dev']
     labels:
       # In dev the router takes HTTPS only; a separate router handles plain HTTP.
