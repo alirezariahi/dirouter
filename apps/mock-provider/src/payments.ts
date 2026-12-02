@@ -12,6 +12,13 @@
  *   Stored cards (card 35.1): a session created with `customer_creation=always` keeps a customer
  *   and a payment method; POST /stripe/v1/payment_intents charges it off-session, GET
  *   /stripe/v1/payment_intents/:id and /stripe/v1/payment_methods/:id read them back.
+ * Zibal (card 35.4): POST /zibal/v1/{request,verify,inquiry} and the payer's page
+ *   GET /zibal/start/:trackId?result=OK|NOK.
+ * NextPay: POST /nextpay/nx/gateway/{token,verify} (form-encoded, tomans) and the payer's page
+ *   GET /nextpay/nx/gateway/payment/:transId?result=OK|NOK.
+ * Vandar: POST /vandar/api/v3/{send,verify} and the payer's page GET /vandar/v3/:token?result=OK|NOK.
+ * Outage: POST /__payments/outage `{ "provider": "zibal", "down": true }` makes every endpoint of
+ *   that gateway (zarinpal, zibal, nextpay, vandar or stripe) answer 503 until switched back.
  * Test hooks: POST /__payments/stripe/:id/expire, POST /__payments/stripe/customers/:id/decline
  *   (`{ "declined": true }` makes the customer's card refuse every later charge), GET /__payments.
  */
@@ -78,6 +85,210 @@ export function registerPayments(app: FastifyInstance, options: PaymentMockOptio
         done(null, Object.fromEntries(new URLSearchParams(String(body))));
       },
     );
+
+  // ───────────── Outage switch ─────────────
+
+  const down = new Set<string>();
+  app.addHook('onRequest', async (req, reply) => {
+    const gateway = /^\/(zarinpal|zibal|nextpay|vandar|stripe)\//.exec(req.url)?.[1];
+    if (gateway && down.has(gateway))
+      await reply.status(503).type('text/html').send('<h1>503 Service Unavailable</h1>');
+  });
+  app.post<{ Body: { provider?: string; down?: boolean } }>('/__payments/outage', (req) => {
+    const provider = req.body.provider ?? '';
+    if (req.body.down === false) down.delete(provider);
+    else down.add(provider);
+    return { down: [...down] };
+  });
+
+  // ───────────── Zibal ─────────────
+
+  interface RedirectPayment {
+    amount: number;
+    callbackUrl: string;
+    orderId: string;
+    paid: boolean;
+    cancelled: boolean;
+    verified: boolean;
+    ref: number;
+  }
+  const blank = (amount: number, callbackUrl: string, orderId: string): RedirectPayment => ({
+    amount,
+    callbackUrl,
+    orderId,
+    paid: false,
+    cancelled: false,
+    verified: false,
+    ref: 0,
+  });
+  /** The payer's page of a redirect gateway: pays (or not) and goes back to the callback. */
+  const visit = (payment: RedirectPayment, result: string | undefined) => {
+    if ((result ?? 'OK') === 'OK') {
+      payment.paid = true;
+      payment.ref = ++refId;
+    } else payment.cancelled = true;
+    return new URL(payment.callbackUrl);
+  };
+
+  const zibal = new Map<string, RedirectPayment>();
+  let zibalTrack = 3_000_000_000;
+
+  app.post<{
+    Body: { merchant?: string; amount?: number; callbackUrl?: string; orderId?: string };
+  }>('/zibal/v1/request', (req) => {
+    const { merchant, amount, callbackUrl, orderId } = req.body;
+    if (!merchant) return { result: 102, message: 'merchant not found' };
+    if (!amount || amount < 1_000) return { result: 105, message: 'amount must be at least 1000' };
+    if (!callbackUrl) return { result: 106, message: 'callbackUrl is invalid' };
+    const trackId = ++zibalTrack;
+    zibal.set(String(trackId), blank(amount, callbackUrl, orderId ?? ''));
+    return { result: 100, message: 'success', trackId };
+  });
+
+  app.get<{ Params: { trackId: string }; Querystring: { result?: string } }>(
+    '/zibal/start/:trackId',
+    (req, reply) => {
+      const payment = zibal.get(req.params.trackId);
+      if (!payment) return reply.status(404).send({ error: 'unknown trackId' });
+      const target = visit(payment, req.query.result);
+      target.searchParams.set('success', payment.paid ? '1' : '0');
+      target.searchParams.set('status', payment.paid ? '2' : '3');
+      target.searchParams.set('trackId', req.params.trackId);
+      target.searchParams.set('orderId', payment.orderId);
+      return reply.redirect(target.toString(), 302);
+    },
+  );
+
+  app.post<{ Body: { merchant?: string; trackId?: number } }>('/zibal/v1/verify', (req) => {
+    const payment = zibal.get(String(req.body.trackId ?? ''));
+    if (!payment) return { result: 203, message: 'trackId is invalid' };
+    if (!payment.paid) return { result: 202, message: 'the order is not paid or has failed' };
+    const result = payment.verified ? 201 : 100;
+    payment.verified = true;
+    return {
+      result,
+      message: result === 100 ? 'success' : 'already verified',
+      amount: payment.amount,
+      status: 1,
+      refNumber: payment.ref,
+      orderId: payment.orderId,
+    };
+  });
+
+  app.post<{ Body: { merchant?: string; trackId?: number } }>('/zibal/v1/inquiry', (req) => {
+    const payment = zibal.get(String(req.body.trackId ?? ''));
+    if (!payment) return { result: 203, message: 'trackId is invalid' };
+    return {
+      result: 100,
+      message: 'success',
+      amount: payment.amount,
+      // 1 paid and verified, 2 paid and not verified, 3 cancelled by the payer, -1 waiting.
+      status: payment.verified ? 1 : payment.paid ? 2 : payment.cancelled ? 3 : -1,
+      refNumber: payment.paid ? payment.ref : null,
+      orderId: payment.orderId,
+    };
+  });
+
+  // ───────────── NextPay ─────────────
+
+  const nextpay = new Map<string, RedirectPayment>();
+
+  app.post<{ Body: Record<string, string> }>('/nextpay/nx/gateway/token', (req) => {
+    const { api_key: apiKey, amount, callback_uri: callbackUrl, order_id: orderId } = req.body;
+    if (!apiKey) return { code: -20 };
+    if (!orderId) return { code: -36 };
+    if (!callbackUrl) return { code: -23 };
+    // Tomans (`currency=IRT`, the default).
+    if (!/^\d+$/.test(amount ?? '') || Number(amount) < 100) return { code: -24 };
+    const transId = `${token('')}-np`;
+    nextpay.set(transId, blank(Number(amount), callbackUrl, orderId));
+    return { code: -1, trans_id: transId };
+  });
+
+  app.get<{ Params: { transId: string }; Querystring: { result?: string } }>(
+    '/nextpay/nx/gateway/payment/:transId',
+    (req, reply) => {
+      const payment = nextpay.get(req.params.transId);
+      if (!payment) return reply.status(404).send({ error: 'unknown trans_id' });
+      // NextPay sends the payer back the same way whatever happened; only verify tells.
+      const target = visit(payment, req.query.result);
+      target.searchParams.set('trans_id', req.params.transId);
+      target.searchParams.set('order_id', payment.orderId);
+      target.searchParams.set('amount', String(payment.amount));
+      return reply.redirect(target.toString(), 302);
+    },
+  );
+
+  app.post<{ Body: Record<string, string> }>('/nextpay/nx/gateway/verify', (req) => {
+    const payment = nextpay.get(req.body.trans_id ?? '');
+    if (!req.body.api_key) return { code: -20 };
+    if (!payment) return { code: -37 };
+    if (Number(req.body.amount) !== payment.amount) return { code: -24 };
+    if (payment.cancelled) return { code: -4 };
+    if (!payment.paid) return { code: -1 };
+    // A second verify of the same transaction is refused as a duplicate.
+    if (payment.verified) return { code: -49 };
+    payment.verified = true;
+    return {
+      code: 0,
+      amount: payment.amount,
+      order_id: payment.orderId,
+      card_holder: '5022-29**-****-5020',
+      Shaparak_Ref_Id: String(payment.ref),
+    };
+  });
+
+  // ───────────── Vandar ─────────────
+
+  const vandar = new Map<string, RedirectPayment>();
+
+  app.post<{
+    Body: { api_key?: string; amount?: number; callback_url?: string; factorNumber?: string };
+  }>('/vandar/api/v3/send', (req, reply) => {
+    const { api_key: apiKey, amount, callback_url: callbackUrl, factorNumber } = req.body;
+    if (!apiKey) return reply.status(422).send({ status: 0, errors: ['api_key is required'] });
+    if (!amount || amount < 10_000)
+      return reply.status(422).send({ status: 0, errors: ['amount must be at least 10000'] });
+    if (!callbackUrl)
+      return reply.status(422).send({ status: 0, errors: ['callback_url is required'] });
+    const id = token('');
+    vandar.set(id, blank(amount, callbackUrl, factorNumber ?? ''));
+    return { status: 1, token: id };
+  });
+
+  app.get<{ Params: { token: string }; Querystring: { result?: string } }>(
+    '/vandar/v3/:token',
+    (req, reply) => {
+      const payment = vandar.get(req.params.token);
+      if (!payment) return reply.status(404).send({ error: 'unknown token' });
+      const target = visit(payment, req.query.result);
+      target.searchParams.set('token', req.params.token);
+      target.searchParams.set('payment_status', payment.paid ? 'OK' : 'FAILED');
+      return reply.redirect(target.toString(), 302);
+    },
+  );
+
+  app.post<{ Body: { api_key?: string; token?: string } }>(
+    '/vandar/api/v3/verify',
+    (req, reply) => {
+      const payment = vandar.get(req.body.token ?? '');
+      if (!payment) return reply.status(422).send({ status: 0, errors: ['token is invalid'] });
+      if (!payment.paid)
+        return reply.status(422).send({ status: 0, errors: ['the transaction is not paid'] });
+      if (payment.verified)
+        return reply
+          .status(422)
+          .send({ status: 0, errors: ['the transaction is already verified'] });
+      payment.verified = true;
+      return {
+        status: 1,
+        amount: `${String(payment.amount)}.00`,
+        transId: payment.ref,
+        factorNumber: payment.orderId,
+        message: 'ok',
+      };
+    },
+  );
 
   // ───────────── Zarinpal ─────────────
 
@@ -336,6 +547,9 @@ export function registerPayments(app: FastifyInstance, options: PaymentMockOptio
 
   app.get('/__payments', () => ({
     zarinpal: Object.fromEntries(zarinpal),
+    zibal: Object.fromEntries(zibal),
+    nextpay: Object.fromEntries(nextpay),
+    vandar: Object.fromEntries(vandar),
     stripe: Object.fromEntries([...stripe].map(([id, s]) => [id, sessionView(s)])),
     stripeRefunded: Object.fromEntries(refunded),
   }));
