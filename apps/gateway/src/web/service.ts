@@ -193,6 +193,8 @@ export class WebServices {
     }
     const walletId = key.walletId;
     if (walletId && deps.wallets) {
+      // No model: the usage event has none (`resolvedModelId` null), so credit limited to some
+      // models (card 35.2) never pays a web call and is not reserved against either.
       const reservation = await deps.wallets.reserve(walletId, requestId, formatUsd(listCharge));
       if (!reservation.ok) {
         admission.cancel();

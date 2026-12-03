@@ -99,6 +99,32 @@ describe('job admission', () => {
     );
   });
 
+  it('holds the wallet for the models the job may run on, so model-limited credit can pay', async () => {
+    const { deps } = depsWith(() => ({ ok: true }));
+    const holds: unknown[][] = [];
+    (deps as { wallets?: unknown }).wallets = {
+      reserve: (...args: unknown[]) => {
+        holds.push(args);
+        return Promise.resolve({ ok: true, reserved: true });
+      },
+    };
+    await admitJob(
+      deps,
+      config(),
+      { ...key, walletId: 'w' },
+      {
+        ...input,
+        candidates: [candidate('a', false), candidate('b', false), candidate('a', false)],
+      },
+    );
+    await admitJob(deps, config(), { ...key, walletId: 'w' }, { ...input, id: 'job-2' });
+    expect(holds).toEqual([
+      ['w', 'job-1', '0', 1_000, ['m-a', 'm-b']],
+      // No candidates, no model: such credit is never counted.
+      ['w', 'job-2', '0', 1_000, []],
+    ]);
+  });
+
   it('keeps the old call shape (no candidates) working', async () => {
     const { deps } = depsWith(() => ({ ok: true }));
     await expect(admitJob(deps, config(), key, input)).resolves.toEqual([]);

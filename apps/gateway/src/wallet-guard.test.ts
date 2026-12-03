@@ -137,8 +137,113 @@ describe.skipIf(!VALKEY_URL)('wallet reservations on real Valkey', () => {
     expect((await guard.reserve(walletId, 'mixed', '1.5', undefined, ['a', 'c'])).ok).toBe(false);
     expect((await guard.reserve(walletId, 'none', '1.5')).ok).toBe(false);
     expect((await guard.reserve(walletId, 'listed', '2.5', undefined, ['a', 'b'])).ok).toBe(true);
-    // What is left (0.5) is less than the package holds, so nothing remains for other models.
-    expect((await guard.reserve(walletId, 'other-2', '0.1', undefined, ['c'])).ok).toBe(false);
+    // The package pays 2 of it and the plain credit 0.5: 0.5 plain is left for other models.
+    expect(await guard.reserve(walletId, 'other-2', '0.6', undefined, ['c'])).toMatchObject({
+      ok: false,
+      availableUsd: '0.50000000',
+    });
+    expect((await guard.reserve(walletId, 'other-3', '0.5', undefined, ['c'])).ok).toBe(true);
+    expect((await guard.reserve(walletId, 'other-4', '0.00000001', undefined, ['a'])).ok).toBe(
+      false,
+    );
+  });
+
+  it("a hold on one model's credit does not use up another model's credit", async () => {
+    const redis = conn();
+    const walletId = `w-${randomUUID()}`;
+    // Nothing plain: 10 for model A and 10 for model C.
+    await fund(redis, walletId, '20');
+    await redis.hset(
+      walletKey(walletId),
+      'grants',
+      JSON.stringify([
+        [usdToUnits('10'), 0, ['A']],
+        [usdToUnits('10'), 0, ['C']],
+      ]),
+    );
+    const guard = new WalletGuard({ redis, logger, failMode: () => 'open' });
+    expect((await guard.reserve(walletId, 'on-a', '10', undefined, ['A'])).ok).toBe(true);
+    // The worker pays this one from grant(C): it is not refused for lack of credit.
+    expect((await guard.reserve(walletId, 'on-c', '10', undefined, ['C'])).ok).toBe(true);
+    // Every unit is now held: nothing more, whatever the model.
+    for (const models of [['A'], ['C'], []])
+      expect(
+        await guard.reserve(walletId, `more-${models.join()}`, '0.00000001', undefined, models),
+      ).toMatchObject({ ok: false, availableUsd: '0.00000000' });
+    expect(await redis.hget(walletKey(walletId), 'held')).toBe(String(usdToUnits('20')));
+    // A settled hold keeps its models: settling A's hold lower frees credit for model A only.
+    guard.settle(walletId, 'on-a', '4');
+    await expect
+      .poll(() => redis.hget(walletKey(walletId), 'held'), { timeout: 5_000 })
+      .toBe(String(usdToUnits('14')));
+    expect((await guard.reserve(walletId, 'c-again', '0.01', undefined, ['C'])).ok).toBe(false);
+    expect((await guard.reserve(walletId, 'a-again', '6', undefined, ['A'])).ok).toBe(true);
+  });
+
+  it('total holds never exceed the spendable credit, nor what each pool can pay', async () => {
+    const redis = conn();
+    const walletId = `w-${randomUUID()}`;
+    const now = 1_800_000_000_000;
+    // Plain 3, model packages, one dated grant and one already expired (it pays nobody).
+    const grants: [number, number, string[]][] = [
+      [usdToUnits('4'), 0, ['a']],
+      [usdToUnits('2'), 0, ['a', 'b']],
+      [usdToUnits('3'), 0, ['c']],
+      [usdToUnits('1'), now + 60_000, []],
+      [usdToUnits('5'), now - 1, []],
+    ];
+    const plain = usdToUnits('3');
+    await fund(redis, walletId, '18');
+    await redis.hset(walletKey(walletId), 'grants', JSON.stringify(grants));
+    const guards = [1, 2, 3].map(
+      () => new WalletGuard({ redis: conn(), logger, failMode: () => 'open', clock: () => now }),
+    );
+    // A fixed pseudo-random mix of model sets and amounts, from several replicas at once.
+    const sets = [['a'], ['b'], ['c'], ['a', 'b'], ['a', 'c'], [], ['d']];
+    let seed = 7;
+    const next = () => (seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648);
+    const asks = Array.from({ length: 120 }, (_, i) => ({
+      id: `r-${String(i)}`,
+      models: sets[next() % sets.length] ?? [],
+      units: 1 + (next() % 90_000_000),
+    }));
+    const results = await Promise.all(
+      asks.map((a, i) =>
+        (guards[i % 3] ?? guards[0])!.reserve(
+          walletId,
+          a.id,
+          (a.units / 1e8).toFixed(8),
+          undefined,
+          a.models,
+        ),
+      ),
+    );
+    const holds = asks.filter((_, i) => results[i]?.ok);
+    expect(holds.length).toBeGreaterThan(0);
+    expect(holds.length).toBeLessThan(asks.length);
+    const held = holds.reduce((sum, h) => sum + h.units, 0);
+    expect(await redis.hget(walletKey(walletId), 'held')).toBe(String(held));
+    // Spendable: everything but the expired grant.
+    expect(held).toBeLessThanOrEqual(usdToUnits('13'));
+    // Pools: plain (with the dated grant, which anybody may use) and the model packages. Hall's
+    // condition: the holds that can only use a set of pools never exceed what those pools hold.
+    const pools = [
+      { units: plain + usdToUnits('1'), pays: () => true },
+      { units: usdToUnits('4'), pays: (m: string[]) => m.length > 0 && m.every((x) => x === 'a') },
+      {
+        units: usdToUnits('2'),
+        pays: (m: string[]) => m.length > 0 && m.every((x) => x === 'a' || x === 'b'),
+      },
+      { units: usdToUnits('3'), pays: (m: string[]) => m.length > 0 && m.every((x) => x === 'c') },
+    ];
+    for (let mask = 1; mask < 1 << pools.length; mask++) {
+      const inside = pools.filter((_, i) => mask & (1 << i));
+      const capacity = inside.reduce((sum, p) => sum + p.units, 0);
+      const bound = holds
+        .filter((h) => pools.every((p, i) => mask & (1 << i) || !p.pays(h.models)))
+        .reduce((sum, h) => sum + h.units, 0);
+      expect(bound).toBeLessThanOrEqual(capacity);
+    }
   });
 
   it('expired credit is not reserved against, even before the worker has posted the expiry', async () => {

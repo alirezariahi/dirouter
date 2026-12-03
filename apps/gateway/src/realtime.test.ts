@@ -847,6 +847,36 @@ describe.skipIf(!VALKEY_URL)('realtime budgets and wallets on real Valkey', () =
     }
   });
 
+  it("credit limited to the session's model pays its headroom and its responses", async () => {
+    const admin = conn();
+    const walletId = `w-${randomUUID()}`;
+    // All the credit is a package for model rt (card 35.2): nothing plain.
+    await admin.hset(walletKey(walletId), 'balance', usdToUnits('2'), 'version', 1, 'held', 0);
+    await admin.hset(walletKey(walletId), 'grants', JSON.stringify([[usdToUnits('2'), 0, ['rt']]]));
+    const gw = await startGateway({ limiterRedis: conn() }, walletId);
+    try {
+      const session = client(`${gw.ws}/v1/realtime?model=rt`, {
+        headers: { authorization: `Bearer ${WALLET_KEY}` },
+      });
+      expect(await session.status).toBe(101);
+      await session.next('session.created');
+      session.send({ type: 'input_audio_buffer.append', audio: SECOND_OF_AUDIO });
+      session.send({ type: 'input_audio_buffer.commit' });
+      session.send({ type: 'response.create' });
+      await session.next('response.done');
+      // The response's charge and the next headroom are both held against the package.
+      const event = gw.usage.at(-1);
+      await expect
+        .poll(() => admin.hget(walletKey(walletId), 'held'))
+        .toBe(String(usdToUnits(event?.chargeUsd ?? '0') + usdToUnits('0.524288')));
+      expect(gw.gw.realtime.size).toBe(1);
+      session.socket.close();
+      await expect.poll(() => gw.gw.realtime.size).toBe(0);
+    } finally {
+      await gw.gw.app.close();
+    }
+  });
+
   it('a prepaid session is charged per response and closed when it cannot afford another', async () => {
     const admin = conn();
     const walletId = `w-${randomUUID()}`;

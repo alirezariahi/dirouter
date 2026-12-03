@@ -845,7 +845,14 @@ export class RealtimeGateway {
     const walletId = key.walletId;
     const headroom = walletId ? this.#headroom(candidates, key) : '0';
     if (walletId && deps.wallets) {
-      const reservation = await deps.wallets.reserve(walletId, holdId(sessionId), headroom);
+      // Credit limited to some models (card 35.2) only counts when it allows every candidate.
+      const reservation = await deps.wallets.reserve(
+        walletId,
+        holdId(sessionId),
+        headroom,
+        undefined,
+        [...new Set(candidates.map((c) => c.model.id))],
+      );
       if (!reservation.ok) {
         deps.metrics?.reject('wallet', reservation.unavailable ? 'unavailable' : 'insufficient');
         refuse(
@@ -1133,11 +1140,15 @@ export class RealtimeGateway {
     if (walletId && deps.wallets) {
       // The headroom gives way to the response's real charge, then must fit again.
       deps.wallets.settle(walletId, holdId(ctx.id), '0');
-      await deps.wallets.reserve(walletId, requestId, bill.charged);
+      // The session is bound to one model: credit for that model may pay it.
+      const modelIds = [ctx.candidate.model.id];
+      await deps.wallets.reserve(walletId, requestId, bill.charged, undefined, modelIds);
       const again = await deps.wallets.reserve(
         walletId,
         holdId(ctx.id),
         this.#headroom([ctx.candidate], key),
+        undefined,
+        modelIds,
       );
       if (!again.ok) {
         deps.metrics?.reject('wallet', again.unavailable ? 'unavailable' : 'insufficient');

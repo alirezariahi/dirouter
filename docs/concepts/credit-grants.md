@@ -40,12 +40,15 @@ A request is charged once. The charge takes the wallet's row lock first and then
 
 ## At the gateway
 
-The gateway reserves credit in Valkey before it calls a provider (see `packages/contracts/src/wallet.ts`). The wallet hash carries a `grants` field next to `balance`: a JSON array of `[units, expiresAtMs or 0, [modelId, …]]`, one entry per grant with a condition. The reservation script leaves out of the available balance:
+The gateway reserves credit in Valkey before it calls a provider (see `packages/contracts/src/wallet.ts`). The wallet hash carries a `grants` field next to `balance`: a JSON array of `[units, expiresAtMs or 0, [modelId, …]]`, one entry per grant with a condition. For the reservation:
 
-- every grant whose expiry time has passed, even if the worker has not posted the expiry yet;
-- every grant whose model list does not contain **all** models the request may land on (its routing candidates). A request with fallbacks to a model outside the list cannot count on that credit.
+- a grant whose expiry time has passed pays nobody, even if the worker has not posted the expiry yet;
+- a grant with a model list pays a request only when the list contains **all** models the request may land on (its routing candidates). A request with fallbacks to a model outside the list cannot count on that credit;
+- everything else (plain credit, the allowance, grants limited only by a date) pays any request.
 
-The chat, Responses and Messages pipeline and the shared metered pipeline pass their candidate models. Reservations that pass no models (batches, video tasks, Realtime sessions, web search) never count model-limited credit; credit limited only by an expiry date counts everywhere.
+Each hold remembers the models it was reserved for (`<units>:<expiresAtMs>:<modelIds>`). A request is reserved only when all holds, its own included, can be paid at once: their total stays within the spendable credit, and, when the wallet has conditional grants, a max-flow over the holds and the credit pools they may draw on covers every hold. So with 10 for model A, 10 for model C and nothing plain, a hold of 10 on model A leaves the 10 for model C to a request on C, and the holds together never exceed what the wallet can pay.
+
+The chat, Responses and Messages pipeline, the shared metered pipeline, batches, video tasks and Realtime sessions pass their candidate models. Web search and web fetch have no model and pass none, so model-limited credit never pays them; credit limited only by an expiry date counts everywhere.
 
 The field is written by the same scripts that copy the balance (after every posting, by the worker's `wallet-sync` every minute, and after an expiry run), so a gateway that has not been upgraded simply ignores it.
 
@@ -109,8 +112,9 @@ Model lists hold model ids; an unknown id is refused. Responses also carry `allo
 
 ## Tests
 
-| What                                                                  | Test                                                       |
-| --------------------------------------------------------------------- | ---------------------------------------------------------- |
-| Spending order, model limits, expiry postings, the audit after expiry | `apps/worker/src/credit-grants.integration.test.ts`        |
-| The gateway does not reserve against expired or model-limited credit  | `apps/gateway/src/wallet-guard.test.ts`                    |
-| Packages, gift credit, gift codes with a validity, the expiry route   | `apps/control-api/src/billing/credits.integration.test.ts` |
+| What                                                                                         | Test                                                       |
+| -------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Spending order, model limits, expiry postings, the audit after expiry                        | `apps/worker/src/credit-grants.integration.test.ts`        |
+| The gateway does not reserve against expired or model-limited credit                         | `apps/gateway/src/wallet-guard.test.ts`                    |
+| One model's hold does not use up another model's credit; holds never exceed spendable credit | `apps/gateway/src/wallet-guard.test.ts`                    |
+| Packages, gift credit, gift codes with a validity, the expiry route                          | `apps/control-api/src/billing/credits.integration.test.ts` |

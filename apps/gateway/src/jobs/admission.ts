@@ -60,7 +60,11 @@ export async function admitJob(
   const worstUsd =
     typeof input.worstUsd === 'function' ? input.worstUsd(candidates) : input.worstUsd;
   if (key.walletId && deps.wallets) {
-    const hold = await deps.wallets.reserve(key.walletId, input.id, worstUsd, input.holdMs);
+    // Credit limited to some models (card 35.2) only counts when it allows every candidate; a
+    // job without candidates (no model) is never paid by such credit.
+    const hold = await deps.wallets.reserve(key.walletId, input.id, worstUsd, input.holdMs, [
+      ...new Set(candidates.map((c) => c.model.id)),
+    ]);
     if (!hold.ok) {
       deps.metrics?.reject('wallet', hold.unavailable ? 'unavailable' : 'insufficient');
       throw new DiRouterError('insufficient_credit', {

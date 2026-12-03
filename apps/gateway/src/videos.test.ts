@@ -14,7 +14,13 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { ConfigSnapshotInput, UsageEvent } from '@dirouter/contracts';
+import {
+  type ConfigSnapshotInput,
+  type UsageEvent,
+  usdToUnits,
+  walletHoldsKey,
+  walletKey,
+} from '@dirouter/contracts';
 import { buildServer as buildMock } from '@dirouter/mock-provider/server';
 import { createLogger, encrypt, generateKey, hashApiKey, parseKeyring } from '@dirouter/shared';
 import { Redis } from 'ioredis';
@@ -31,6 +37,8 @@ const KEY = 'dr-video-key-00001';
 const OTHER = 'dr-video-other-0001';
 const ZDR_KEY = 'dr-video-zdr-key-001';
 const MODEL_BUDGET_KEY = 'dr-video-mbudget-001';
+const WALLET_KEY = 'dr-video-wallet-0001';
+const WALLET_ID = `w-video-${randomUUID()}`;
 const VALKEY_URL = process.env.INTEGRATION_VALKEY_URL;
 const MP4_HEAD = '0000001c66747970';
 
@@ -108,7 +116,7 @@ describe('video tasks', () => {
       pricing: { inputPerMTok: '0', outputPerMTok: '0', ...pricing },
       capabilities: { ...caps, video },
     });
-    const key = (id: string, raw: string, organizationId: string) => ({
+    const key = (id: string, raw: string, organizationId: string, extra = {}) => ({
       id,
       hash: hashApiKey(raw, pepper),
       prefix: id,
@@ -118,6 +126,7 @@ describe('video tasks', () => {
       enabled: true,
       expiresAt: null,
       allowedModels: [],
+      ...extra,
     });
     const snapshot: ConfigSnapshotInput = {
       schemaVersion: 1,
@@ -142,6 +151,7 @@ describe('video tasks', () => {
         key('vk-other', OTHER, 'org-b'),
         key('vk-zdr', ZDR_KEY, 'org'),
         key('vk-mbudget', MODEL_BUDGET_KEY, 'org'),
+        key('vk-wallet', WALLET_KEY, 'org', { walletId: WALLET_ID }),
       ],
       // A "ZDR only" key (card 32.5); none of the video providers offers zero data retention.
       routingPolicies: [
@@ -254,6 +264,32 @@ describe('video tasks', () => {
     });
     await expect(client.videos.retrieve(created.id)).rejects.toMatchObject({ status: 404 });
   });
+
+  it.skipIf(!VALKEY_URL)(
+    'a prepaid video is held against credit limited to its model (card 35.2)',
+    async () => {
+      const redis = limiterRedis;
+      if (!redis) throw new Error('no Valkey');
+      // All the credit is a package for sora-2: nothing plain.
+      await redis.del(walletKey(WALLET_ID), walletHoldsKey(WALLET_ID));
+      await redis.hset(walletKey(WALLET_ID), 'balance', usdToUnits('2'), 'version', 1, 'held', 0);
+      await redis.hset(
+        walletKey(WALLET_ID),
+        'grants',
+        JSON.stringify([[usdToUnits('2'), 0, ['m-sora-2']]]),
+      );
+      const res = await create({ model: 'sora-2', prompt: 'a lighthouse', seconds: 4 }, WALLET_KEY);
+      expect(res.status).toBe(200);
+      const { id } = (await res.json()) as { id: string };
+      // 4 s × 0.1 + 0.05, held until the task ends.
+      expect((await redis.hget(walletHoldsKey(WALLET_ID), id))?.split(':')[0]).toBe(
+        String(usdToUnits('0.45')),
+      );
+      // Another model gets nothing from the package.
+      const veo = await create({ model: 'veo', prompt: 'waves', seconds: 1 }, WALLET_KEY);
+      expect(veo.status).toBe(402);
+    },
+  );
 
   it('runs on the fal queue too; the video is fetched from the CDN without the key', async () => {
     const res = await create({ model: 'veo', prompt: 'waves', seconds: 6 });
