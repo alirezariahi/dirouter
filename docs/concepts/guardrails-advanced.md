@@ -56,6 +56,8 @@ What counts as a hit:
 
 With `block` a hit rejects the text. With `redact`, a service that rewrites the text (Presidio, Bedrock masking) replaces it, and a service that only judges records the hit like `flag`.
 
+**Model Armor tokens.** An access token obtained with a service account key is cached per policy and organization, under a hash of the whole credential (private key included) and the Model Armor endpoint. Another policy or another organization that names the same service account, with a key of its own, never gets that token, and a token is only sent to the endpoint it was obtained for.
+
 **Cache.** A verdict is reused for `cacheTtlSeconds` when the same policy (same configuration) sees the same text at the same stage. The cache is in Valkey (`guardrail:verdict:<sha256>`), shared by every replica, or in memory without Valkey. Failures are never cached.
 
 **Cost.** Each call that reaches the service adds `costPerCallUsd` to the policy's statistics (`costMicros`), so what an organization spends on its service can be read next to what the policy did. A cache hit costs nothing. Calls to the gateway's own models (moderation, classifier, judge, topic) are billed through usage like any request instead.

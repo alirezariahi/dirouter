@@ -40,6 +40,11 @@ export interface ExternalCheckInput {
   fetch: FetchLike;
   signal: AbortSignal;
   now?: () => number;
+  /**
+   * Whose credential this is: the policy id and its organization. Anything derived from the
+   * credential (a Google access token) is cached under this scope and never shared outside it.
+   */
+  scope?: string;
 }
 
 export interface ExternalGuardrailAdapter {
@@ -160,8 +165,14 @@ const b64url = (value: string | Buffer) => Buffer.from(value).toString('base64ur
  * The bearer token for Model Armor: the credential itself, or, for a service account key (JSON),
  * an access token from its `token_uri` with a signed JWT (OAuth 2.0 JWT bearer grant), reused
  * until a minute before it expires.
+ *
+ * A cached token is reused only by the same policy of the same organization, with exactly the same
+ * credential (private key included) and for the same Model Armor endpoint: the cache key is a hash
+ * of all of them. Anyone else who names the same service account (another tenant who knows the
+ * address, with a key of its own) gets a token of its own or none, never this one, and a token is
+ * only ever sent to the endpoint it was obtained for.
  */
-async function googleAccessToken(input: ExternalCheckInput): Promise<string> {
+async function googleAccessToken(input: ExternalCheckInput, endpoint: string): Promise<string> {
   const secret = need(input.secret, 'model_armor').trim();
   if (!secret.startsWith('{')) return secret;
   let account: ServiceAccount;
@@ -174,7 +185,9 @@ async function googleAccessToken(input: ExternalCheckInput): Promise<string> {
     throw new GuardrailServiceError('model_armor: the service account key is incomplete');
   const tokenUri = account.token_uri ?? 'https://oauth2.googleapis.com/token';
   const now = input.now?.() ?? Date.now();
-  const cacheKey = `${account.client_email}|${tokenUri}`;
+  const cacheKey = createHash('sha256')
+    .update(JSON.stringify([input.scope ?? '', secret, tokenUri, endpoint]))
+    .digest('hex');
   const cached = googleTokens.get(cacheKey);
   if (cached && cached.until > now) return cached.token;
   const iat = Math.floor(now / 1000);
@@ -235,8 +248,8 @@ export const modelArmor: ExternalGuardrailAdapter = {
     const { projectId, location, templateId } = input.config;
     if (!projectId || !location || !templateId)
       throw new GuardrailServiceError('model_armor: projectId, location and templateId are needed');
-    const token = await googleAccessToken(input);
     const base = input.config.endpoint ?? `https://modelarmor.${location}.rep.googleapis.com`;
+    const token = await googleAccessToken(input, base);
     const prompt = isInput(input.stage);
     const url = `${base}/v1/projects/${encodeURIComponent(projectId)}/locations/${encodeURIComponent(
       location,

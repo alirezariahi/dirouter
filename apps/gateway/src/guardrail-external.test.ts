@@ -118,6 +118,65 @@ describe('adapter contracts against the simulators (card 39.1)', () => {
     expect(await check(modelArmor, config, 'ya29.static', ['hello'])).toEqual({ flagged: false });
   });
 
+  it("Model Armor: another tenant naming the same service account never gets the first tenant's token", async () => {
+    const pem = () =>
+      generateKeyPairSync('rsa', { modulusLength: 2048 })
+        .privateKey.export({ type: 'pkcs8', format: 'pem' })
+        .toString();
+    const account = (privateKey: string) =>
+      JSON.stringify({
+        client_email: 'guard@victim.iam.gserviceaccount.com',
+        private_key: privateKey,
+        token_uri: `${mock}/google/token`,
+      });
+    const victimKey = pem();
+    const parsed = (endpoint: string) => {
+      const config = externalServiceConfig({
+        provider: 'model_armor',
+        endpoint,
+        projectId: 'proj',
+        location: 'us-central1',
+        templateId: 'tpl',
+      });
+      if (!config) throw new Error('bad config');
+      return config;
+    };
+    // Every bearer token sent to a Model Armor endpoint, by endpoint.
+    const sent: { url: string; token: string }[] = [];
+    const recording = (url: string, init?: RequestInit) => {
+      const auth = new Headers(init?.headers).get('authorization');
+      if (auth && !url.includes('/google/token'))
+        sent.push({ url, token: auth.replace(/^Bearer /, '') });
+      return fetch(url, init);
+    };
+    const run = (secret: string, scope: string, endpoint: string) =>
+      modelArmor.check({
+        config: parsed(endpoint),
+        secret,
+        segments: ['good morning'],
+        stage: 'request',
+        fetch: recording,
+        signal: AbortSignal.timeout(5_000),
+        scope,
+      });
+    await run(account(victimKey), 'org-a|grd-a', `${mock}/modelarmor`);
+    const victimToken = sent[0]?.token;
+    expect(victimToken).toMatch(/^ya29\./);
+    // Tenant B: the victim's address, a key of its own and an endpoint of its own.
+    await run(account(pem()), 'org-b|grd-b', `${mock}/modelarmor/attacker`).catch(() => undefined);
+    expect(sent.filter((s) => s.token === victimToken).map((s) => s.url)).toEqual([
+      expect.stringContaining('/modelarmor/v1/'),
+    ]);
+    expect((await kit.serviceCalls()).calls.google_token).toBe(2);
+    // The same credential under another policy or organization gets a token of its own too.
+    await run(account(victimKey), 'org-b|grd-a', `${mock}/modelarmor`);
+    expect((await kit.serviceCalls()).calls.google_token).toBe(3);
+    // The victim's own policy keeps reusing its token.
+    await run(account(victimKey), 'org-a|grd-a', `${mock}/modelarmor`);
+    expect((await kit.serviceCalls()).calls.google_token).toBe(3);
+    expect(sent.at(-1)?.token).toBe(victimToken);
+  });
+
   it('Bedrock Guardrails: SigV4-signed ApplyGuardrail, block and masking', async () => {
     const config = {
       provider: 'bedrock',

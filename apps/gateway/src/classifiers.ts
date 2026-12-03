@@ -357,6 +357,8 @@ export async function externalVerdicts(
                 stage,
                 fetch: fetchFor(),
                 signal: controller.signal,
+                // A token derived from the credential stays with this policy of this organization.
+                scope: `${policy.organizationId}|${policy.id}`,
               });
             if (webhook)
               return callWebhook({
