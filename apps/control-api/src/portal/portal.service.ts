@@ -704,9 +704,62 @@ export class PortalService {
   }
 
   /**
+   * Takes an account away from whoever created it without proving its email address (card 36.4).
+   * Anyone can sign up with somebody else's address and wait for the real owner to arrive through
+   * Google or GitHub; the account would then be shared with a stranger who knows its password.
+   * So before the provider's identity is attached, everything the earlier owner could sign in or
+   * call the API with is removed: the password, every session, the pending verification links,
+   * the second factor, passkeys, other identities, the mobile number and the API keys they made.
+   * Access tokens already issued run out by themselves within minutes.
+   */
+  async #evictEarlierOwner(userId: string, client: ClientInfo) {
+    const now = new Date();
+    const unusable = await hashPassword(randomBytes(32).toString('hex'));
+    const organizationId = await this.portalOrganization(userId);
+    await this.db.$transaction([
+      this.db.user.update({
+        where: { id: userId },
+        data: { passwordHash: unusable, phone: null, phoneVerifiedAt: null },
+      }),
+      this.db.refreshToken.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: now },
+      }),
+      this.db.emailVerification.updateMany({
+        where: { userId, usedAt: null, expiresAt: { gt: now } },
+        data: { expiresAt: now },
+      }),
+      this.db.userMfa.deleteMany({ where: { userId } }),
+      this.db.webAuthnCredential.deleteMany({ where: { userId } }),
+      this.db.userIdentity.deleteMany({ where: { userId } }),
+      this.db.apiKey.updateMany({
+        where: { createdById: userId, status: 'ACTIVE' },
+        data: { status: 'REVOKED', revokedAt: now },
+      }),
+      ...(organizationId
+        ? [
+            this.db.auditLog.create({
+              data: {
+                id: prefixedId('aud'),
+                organizationId,
+                actorUserId: userId,
+                action: 'portal.unverified_account_claimed',
+                targetType: 'user',
+                targetId: userId,
+                ip: client.ip,
+              },
+            }),
+          ]
+        : []),
+    ]);
+  }
+
+  /**
    * Signs in the account of a social identity, or signs it up. An identity that was used before
    * finds its account directly; otherwise a verified address finds the account with that address
    * and the identity is attached to it. Telegram has no address, so it only ever matches itself.
+   * An account found by address that never verified it changes hands (`#evictEarlierOwner`); one
+   * that did verify it keeps its password, since both ways in belong to the same person.
    */
   async #signInSocial(
     provider: OAuthProvider | 'telegram',
@@ -724,6 +777,9 @@ export class PortalService {
     if (existing) {
       // A verified email from a provider identifies the person; Telegram proves a device only.
       await this.assertPortalAccount(existing, provider === 'telegram');
+      // Found by its address alone, and nobody ever proved that address: whoever made the account
+      // is not known to be the person the provider vouches for, and must not keep a way in.
+      if (!linked && !existing.emailVerifiedAt) await this.#evictEarlierOwner(existing.id, client);
       await this.db.user.update({ where: { id: existing.id }, data: { lastLoginAt: new Date() } });
       if (!linked)
         await this.db.userIdentity.createMany({

@@ -666,6 +666,101 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)(
       ).toBe(404);
     });
 
+    /** A Google sign-in of `identity`, start to callback. */
+    const googleSignIn = async (identity: Record<string, unknown>, ip: string, extra = '') => {
+      const flow = await oauthStart('google');
+      const code = `g-${String(Math.random())}`;
+      codes.set(code, { nonce: flow.url.searchParams.get('nonce') ?? '' });
+      nextIdentity = identity;
+      const state = flow.url.searchParams.get('state') ?? '';
+      const res = await inject('GET', `portal/oauth/callback?code=${code}&state=${state}${extra}`, {
+        cookie: flow.cookie,
+        ip,
+      });
+      return { res, code, state, cookie: flow.cookie };
+    };
+    const passwordLogin = (email: string, ip: string, mfaCode?: string) =>
+      inject('POST', 'auth/login', {
+        ip,
+        body: { email, password: PW, captchaToken: CAPTCHA, ...(mfaCode ? { mfaCode } : {}) },
+      });
+
+    it('an unverified sign-up with somebody else’s address loses the account to the real owner', async () => {
+      // The attacker registers the victim's address first and never opens the emailed link.
+      const squat = await inject('POST', 'portal/signup', {
+        ip: '10.36.8.1',
+        body: {
+          name: 'Squatter',
+          email: 'victim@example.com',
+          password: PW,
+          captchaToken: CAPTCHA,
+        },
+      });
+      expect(squat.statusCode, squat.body).toBe(201);
+      const squatter = squat.json<SessionBody>();
+      const refreshCookie = String(squat.headers['set-cookie']).split(';')[0] ?? '';
+      expect(refreshCookie).toContain('dr_refresh=');
+      const link =
+        /verify-email\?token=([A-Za-z0-9_-]+)/.exec(
+          decodeBody(smtp.to('victim@example.com').at(-1)?.raw ?? ''),
+        )?.[1] ?? '';
+      expect(link).not.toBe('');
+      await db().userMfa.create({
+        data: { id: 'mfa_squatter', userId: squatter.user.id, secretEnc: 'x', enabled: true },
+      });
+
+      // The victim arrives with Google, which vouches for the address.
+      const { res } = await googleSignIn(
+        { sub: 'g-victim', email: 'victim@example.com', email_verified: true, name: 'Victim' },
+        '10.36.8.2',
+      );
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json<SessionBody>().user.id).toBe(squatter.user.id);
+      const stored = await db().user.findUnique({
+        where: { id: squatter.user.id },
+        include: { identities: true, mfa: true },
+      });
+      expect(stored?.emailVerifiedAt).toBeInstanceOf(Date);
+      expect(stored?.identities).toEqual([
+        expect.objectContaining({ provider: 'google', subject: 'g-victim' }),
+      ]);
+      expect(stored?.mfa).toBeNull();
+
+      // Nothing the attacker holds opens the account any more.
+      expect((await passwordLogin('victim@example.com', '10.36.8.1')).statusCode).toBe(401);
+      expect(
+        (await inject('POST', 'auth/refresh', { cookie: refreshCookie, ip: '10.36.8.1' }))
+          .statusCode,
+      ).toBe(401);
+      expect(
+        await db().refreshToken.count({ where: { userId: squatter.user.id, revokedAt: null } }),
+      ).toBe(1);
+      expect(
+        (await inject('POST', 'portal/verify-email', { body: { token: link } })).statusCode,
+      ).toBe(400);
+      expect(
+        await db().auditLog.count({
+          where: { action: 'portal.unverified_account_claimed', targetId: squatter.user.id },
+        }),
+      ).toBe(1);
+    });
+
+    it('an account that verified its address keeps its password when Google is attached', async () => {
+      const mail = await emailUser('kept@example.com', '10.36.8.3');
+      const { res } = await googleSignIn(
+        { sub: 'g-kept', email: 'kept@example.com', email_verified: true },
+        '10.36.8.4',
+      );
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json<SessionBody>().user.id).toBe(mail.user.id);
+      expect((await passwordLogin('kept@example.com', '10.36.8.3')).statusCode).toBe(200);
+      expect(
+        await db().auditLog.count({
+          where: { action: 'portal.unverified_account_claimed', targetId: mail.user.id },
+        }),
+      ).toBe(0);
+    });
+
     it('GitHub: PKCE is enforced by the provider and only a verified primary address counts', async () => {
       const setAccount = (account: Record<string, unknown>) =>
         fetch(`${mockUrl}/__mock/github`, {
