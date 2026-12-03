@@ -29,7 +29,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { authenticate, extractApiKey } from './auth.js';
 import { guardBodies } from './body-guardrails.js';
 import { type MeteredResult, runMetered } from './metered.js';
-import type { ProxyDeps } from './proxy.js';
+import type { ProxyDeps } from './proxy-deps.js';
 
 /** OpenAI's default when `max_tokens` is left out. */
 const DEFAULT_MAX_TOKENS = 16;

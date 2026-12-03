@@ -31,7 +31,9 @@ import { z } from 'zod';
 
 import { type Attribution, attributionFields, requestAttribution } from '../attribution.js';
 import { authenticate, extractApiKey } from '../auth.js';
-import { errorPayload, handleProxy, type ProxyDeps } from '../proxy.js';
+import { handleProxy } from '../proxy.js';
+import { errorPayload } from '../proxy-errors.js';
+import type { ProxyDeps } from '../proxy-deps.js';
 import { INNER_REQUEST_ID_HEADER, sealInnerRequestId } from '../request-id.js';
 import { admitRequest } from '../spend-guard.js';
 import type { WebSearchExtension } from '../web-search.js';

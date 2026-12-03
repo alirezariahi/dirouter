@@ -9,7 +9,7 @@ import { DiRouterError, ValidationError } from '@dirouter/shared';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import { runMetered } from './metered.js';
-import type { ProxyDeps } from './proxy.js';
+import type { ProxyDeps } from './proxy-deps.js';
 
 interface EmbedOutcome {
   vectors: number[][];

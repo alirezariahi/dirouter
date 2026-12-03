@@ -1,7 +1,7 @@
 /** Prompt-prefix session identity for sticky combos without a session header (card 12.4). */
 import { describe, expect, it } from 'vitest';
 
-import { promptPrefixSessionKey } from './proxy.js';
+import { promptPrefixSessionKey } from './proxy-session.js';
 
 const text = (value: string) => ({ type: 'text', text: value });
 const user = (value: string) => ({ role: 'user', content: [text(value)] });

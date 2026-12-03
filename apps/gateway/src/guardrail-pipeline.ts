@@ -40,7 +40,7 @@ import { externalVerdicts } from './classifiers.js';
 import type { LoadedConfig } from './config-store.js';
 import { hitCounts, recordGuardrailStats } from './guardrail-stats.js';
 import { MAX_HELD_ANSWER } from './guardrails.js';
-import type { ProxyDeps } from './proxy.js';
+import type { ProxyDeps } from './proxy-deps.js';
 
 export interface GuardContext {
   req: FastifyRequest;

@@ -57,7 +57,7 @@ import { type GuardrailStatEntry, recordGuardrailStats } from './guardrail-stats
 import { callWebhook } from './guardrail-webhook.js';
 import { capable, type MeteredResult, runMetered } from './metered.js';
 import type { GuardrailCallOutcome } from './metrics.js';
-import type { ProxyDeps } from './proxy.js';
+import type { ProxyDeps } from './proxy-deps.js';
 import { tenantFetch } from './upstream.js';
 
 const roughTokens = (texts: readonly string[]) =>

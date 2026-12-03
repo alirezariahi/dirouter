@@ -15,7 +15,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { authenticate, extractApiKey } from '../auth.js';
 import type { LoadedConfig } from '../config-store.js';
 import { resolveCredentialKey } from '../credential-tokens.js';
-import type { ProxyDeps } from '../proxy.js';
+import type { ProxyDeps } from '../proxy-deps.js';
 import { callUpstream, mergeTimeouts } from '../upstream.js';
 import type { BlobStorage } from './blobs.js';
 import type { JobStore } from './store.js';

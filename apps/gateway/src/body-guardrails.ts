@@ -15,7 +15,7 @@ import type { FastifyRequest } from 'fastify';
 import type { LoadedConfig } from './config-store.js';
 import { guardChatRequest, guardContext } from './guardrail-pipeline.js';
 import { policiesFor } from './guardrails.js';
-import type { ProxyDeps } from './proxy.js';
+import type { ProxyDeps } from './proxy-deps.js';
 
 /** One piece of prompt text in a request body, readable and writable in place. */
 interface TextSlot {

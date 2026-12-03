@@ -49,7 +49,8 @@ import {
   withSuffixes,
 } from './route-request.js';
 import { balanceForProbe } from './balance.js';
-import { handleCountTokens, handleProxy, type SummaryCarry } from './proxy.js';
+import { handleCountTokens, handleProxy } from './proxy.js';
+import type { SummaryCarry } from './proxy-deps.js';
 import { RecentRequests, requestDetails, RequestLogClient } from './request-cost.js';
 import {
   clientRequestIdOf,

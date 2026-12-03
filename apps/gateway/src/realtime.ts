@@ -73,7 +73,8 @@ import {
   realtimePolicies,
   realtimeUncheckable,
 } from './realtime-guardrails.js';
-import { type ProxyDeps, toClientError } from './proxy.js';
+import { toClientError } from './proxy-errors.js';
+import type { ProxyDeps } from './proxy-deps.js';
 import { type Attribution, attributionFields, requestAttribution } from './attribution.js';
 import { planErrorToClient, routingFromRequest } from './route-request.js';
 import {

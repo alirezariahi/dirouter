@@ -53,7 +53,8 @@ import {
 import { chargeUnits } from './pricing.js';
 import { COST_HEADER, wantsCost } from './request-cost.js';
 import { clientRequestIdField } from './request-id.js';
-import { type ProxyDeps, toClientError } from './proxy.js';
+import { toClientError } from './proxy-errors.js';
+import type { ProxyDeps } from './proxy-deps.js';
 import { admitRequest, type Spent } from './spend-guard.js';
 import { attributionFields, requestAttribution } from './attribution.js';
 import { planErrorToClient, routingFromRequest } from './route-request.js';

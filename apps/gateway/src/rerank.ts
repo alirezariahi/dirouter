@@ -14,7 +14,7 @@ import { DiRouterError, ValidationError } from '@dirouter/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 import { capable, runMetered } from './metered.js';
-import type { ProxyDeps } from './proxy.js';
+import type { ProxyDeps } from './proxy-deps.js';
 
 export const MAX_RERANK_DOCUMENTS = 1_000;
 /** Cohere counts one search unit per query and up to 100 documents. */

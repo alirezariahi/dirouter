@@ -21,7 +21,7 @@ import { DiRouterError, ValidationError } from '@dirouter/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 import { capable, type MeteredResult, runMetered } from './metered.js';
-import type { ProxyDeps } from './proxy.js';
+import type { ProxyDeps } from './proxy-deps.js';
 
 /** OpenAI's limits: 25 MB of audio, 4,096 characters of speech, 10 images per request. */
 export const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
