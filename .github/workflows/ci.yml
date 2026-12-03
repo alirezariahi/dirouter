@@ -92,6 +92,17 @@ jobs:
               done
             exit 1
           fi
+      - name: Check the dashboard API client matches the control-api routes
+        # The committed OpenAPI document and the Orval client must be what the current routes
+        # produce; a changed field in a response then shows up in review, not in production.
+        run: |
+          pnpm exec turbo run build --filter='@dirouter/control-api^...'
+          pnpm --filter @dirouter/control-api openapi:export
+          pnpm --filter @dirouter/dashboard api:generate
+          if ! git diff --exit-code -- apps/dashboard/openapi.json apps/dashboard/src/api/generated.ts; then
+            echo '::error title=Stale API client::Run pnpm --filter @dirouter/control-api openapi:export && pnpm --filter @dirouter/dashboard api:generate and commit the result.'
+            exit 1
+          fi
       - name: Detect Vitest coverage reports
         id: coverage
         run: |
