@@ -185,6 +185,11 @@ export interface McpGatewayOptions {
   emitUsage?: ((event: UsageEvent) => void) | undefined;
   /** The token vault of per-user connections (card 38.1); without it such servers are unusable. */
   userTokens?: McpUserTokens | undefined;
+  /**
+   * Browser origins allowed to call the endpoint. The MCP transport spec requires servers to
+   * check `Origin` against DNS rebinding: a request that has one must name an allowed origin.
+   */
+  allowedOrigins?: readonly string[] | undefined;
 }
 
 export class McpGateway {
@@ -201,7 +206,15 @@ export class McpGateway {
   /** Gate passes of tool calls waiting for a modern client's next round (card 38.3). */
   readonly #passes = new Map<string, HeldPass>();
 
+  readonly #origins: Set<string>;
+
   constructor(private readonly options: McpGatewayOptions) {
+    this.#origins = new Set(
+      (options.allowedOrigins ?? []).flatMap((value) => {
+        const origin = normalizedOrigin(value);
+        return origin ? [origin] : [];
+      }),
+    );
     this.#relay = new InputRelay({
       instance: options.instance,
       logger: options.logger,
@@ -266,7 +279,23 @@ export class McpGateway {
     held.pass.finish('denied');
   }
 
+  /**
+   * Refuses (403) a browser request from an origin that is not allowed (DNS rebinding); returns
+   * whether it did. A request without `Origin` does not come from a browser page and passes.
+   */
+  async refuseOrigin(req: FastifyRequest, reply: FastifyReply): Promise<boolean> {
+    const origin = req.headers.origin;
+    if (origin === undefined) return false;
+    const normalized = normalizedOrigin(origin);
+    if (normalized && this.#origins.has(normalized)) return false;
+    await reply
+      .status(403)
+      .send(rpcError(null, -32001, `Origin ${origin.slice(0, 200)} is not allowed`));
+    return true;
+  }
+
   async handle(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+    if (await this.refuseOrigin(req, reply)) return;
     if (req.method !== 'POST') {
       // Stateless: no server-initiated stream (GET) and no session to end (DELETE).
       await reply.status(405).header('allow', 'POST').send({ error: 'Method not allowed' });
@@ -1123,6 +1152,16 @@ export class McpGateway {
       record('error', error instanceof Error ? error.message : String(error));
       throw error;
     }
+  }
+}
+
+/** The serialized origin of a URL or an `Origin` header (`scheme://host[:port]`), or undefined. */
+function normalizedOrigin(value: string): string | undefined {
+  try {
+    const origin = new URL(value.trim()).origin;
+    return origin === 'null' ? undefined : origin;
+  } catch {
+    return undefined;
   }
 }
 

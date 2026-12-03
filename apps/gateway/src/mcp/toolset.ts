@@ -194,9 +194,12 @@ export function toolsetOnly(
 export function virtualServerHandler(options: {
   store: ConfigStore;
   pepper: string;
+  /** Answers a request the gateway refuses before anything else (a foreign Origin); true if so. */
+  refuse?: (req: FastifyRequest, reply: FastifyReply) => Promise<boolean>;
   handle: (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
 }) {
   return async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
+    if (await options.refuse?.(req, reply)) return;
     const config = options.store.current;
     if (req.method === 'POST' && config) {
       let key: VirtualKeyConfig | undefined;

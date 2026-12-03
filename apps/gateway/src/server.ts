@@ -119,6 +119,11 @@ export interface GatewayOptions {
   /** How often a tool call waiting for approval polls it; only shortened for tests. */
   mcpApprovalPollMs?: number;
   /**
+   * Browser origins that may call /mcp (DNS rebinding protection of the MCP transport): a request
+   * with any other `Origin` is refused with 403; one without `Origin` is not a browser's.
+   */
+  mcpAllowedOrigins?: readonly string[];
+  /**
    * Token vault of per-user MCP connections (card 38.1); by default the control API's, reached
    * with `controlApiUrl` and `internalToken`.
    */
@@ -666,6 +671,7 @@ export function buildGateway(opts: GatewayOptions) {
     guardTools: mcpToolGuard(deps),
     ...(opts.recordMcpApproval ? { recordApproval: opts.recordMcpApproval } : {}),
     ...(opts.mcpApprovalPollMs ? { approvalPollMs: opts.mcpApprovalPollMs } : {}),
+    allowedOrigins: opts.mcpAllowedOrigins ?? [],
     // Per-tool limits, budgets and prices (card 38.6).
     limiter: deps.limiter,
     budgets: deps.budgets,
@@ -693,6 +699,7 @@ export function buildGateway(opts: GatewayOptions) {
     handler: virtualServerHandler({
       store,
       pepper: opts.pepper,
+      refuse: (req, reply) => mcp.refuseOrigin(req, reply),
       handle: (req, reply) => mcp.handle(req, reply),
     }),
   });

@@ -37,6 +37,13 @@ const env = loadEnvOrExit(
     KEY_PEPPER: z.string().min(32),
     INTERNAL_TOKEN: z.string().min(32).optional(),
     CONTROL_API_URL: z.string().optional(),
+    /**
+     * Browser origins allowed to call the MCP endpoints (DNS rebinding protection): the dashboard,
+     * the portal and a comma-separated list; none by default.
+     */
+    PUBLIC_DASHBOARD_URL: z.string().optional(),
+    PUBLIC_PORTAL_URL: z.string().optional(),
+    MCP_ALLOWED_ORIGINS: z.string().default(''),
     DATA_DIR: z.string().default('./.data'),
     SHUTDOWN_DRAIN_MS: z.coerce.number().int().min(0).default(30_000),
     /** Pause after readyz=503 so Traefik (health check every 2 seconds) takes this replica out of rotation. */
@@ -198,6 +205,13 @@ const gateway = buildGateway({
     maxSessions: env.REALTIME_MAX_SESSIONS,
   },
   ...(env.CONTROL_API_URL ? { controlApiUrl: env.CONTROL_API_URL } : {}),
+  mcpAllowedOrigins: [
+    env.PUBLIC_DASHBOARD_URL ?? '',
+    env.PUBLIC_PORTAL_URL ?? '',
+    ...env.MCP_ALLOWED_ORIGINS.split(','),
+  ]
+    .map((origin) => origin.trim())
+    .filter(Boolean),
   ...(env.INTERNAL_TOKEN ? { internalToken: env.INTERNAL_TOKEN } : {}),
   // Separate connection with offline queue disabled: during a Valkey outage commands fail immediately and the local limiter takes over.
   ...(env.VALKEY_URL

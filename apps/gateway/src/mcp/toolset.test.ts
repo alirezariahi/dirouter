@@ -250,3 +250,50 @@ describe('a tool under an alias keeps its identity', () => {
     expect(done.body?.result?.content?.[0]?.text).toBe('confirmed: yes');
   });
 });
+
+describe('the Origin of browser requests (DNS rebinding)', () => {
+  let kit: McpKit;
+  const post = (path: string, origin?: string) =>
+    fetch(`${kit.base}${path}`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${KEYS.dev}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        ...(origin !== undefined ? { origin } : {}),
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+    });
+
+  beforeAll(async () => {
+    kit = await startMcpKit(controls, {
+      mcpAllowedOrigins: ['https://app.example.com/', 'http://localhost:5173'],
+    });
+  });
+  afterAll(async () => {
+    await kit.close();
+  });
+
+  it('refuses a page of another origin, on /mcp and on a virtual server', async () => {
+    for (const path of ['/mcp', PATH])
+      for (const origin of [
+        'http://evil.example',
+        'null',
+        'https://app.example.com.evil.example',
+      ]) {
+        const res = await post(path, origin);
+        expect(res.status, `${path} ${origin}`).toBe(403);
+        expect(((await res.json()) as { error?: { message?: string } }).error?.message).toMatch(
+          /is not allowed/,
+        );
+      }
+  });
+
+  it('lets allowed origins and non-browser clients (no Origin) through', async () => {
+    for (const path of ['/mcp', PATH]) {
+      expect((await post(path)).status).toBe(200);
+      expect((await post(path, 'https://app.example.com')).status).toBe(200);
+      expect((await post(path, 'http://localhost:5173')).status).toBe(200);
+    }
+  });
+});
