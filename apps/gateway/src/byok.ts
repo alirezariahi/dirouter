@@ -17,8 +17,9 @@
  * - **No shared state with platform traffic.** BYOK attempts do not feed the platform's circuit
  *   breakers, cooldowns, provider concurrency slots or sticky sessions: a customer's broken key
  *   cannot take a provider away from everyone else, and its traffic does not use platform
- *   capacity. A customer endpoint is reached under the SSRF guard (public addresses only), without
- *   the platform's outbound proxy.
+ *   capacity. A customer endpoint is reached under the SSRF guard (public addresses only, no
+ *   redirects), without the platform's outbound proxy: neither the provider's nor the global one
+ *   (`outboundProxyFor`).
  */
 import type {
   ConfigSnapshot,
@@ -202,6 +203,19 @@ export async function executeWithByok<T>(
   if (!plan.fallback || !plan.platform || !retriable) return own;
   const platform = await runPlatform();
   return { ...platform, attempts: [...own.attempts, ...platform.attempts] };
+}
+
+/**
+ * The outbound proxy of an attempt: the credential's, then the provider's, then the global one.
+ * A customer's own endpoint never goes through a proxy of the platform: the proxy would resolve
+ * the address itself, out of the SSRF guard's sight, from inside the platform's network.
+ */
+export function outboundProxyFor(
+  candidate: Candidate,
+  globalProxyUrl: string | undefined,
+): string | undefined {
+  if (byokKeyOf(candidate)?.baseUrl) return undefined;
+  return candidate.credential.proxy?.url ?? candidate.provider.proxy?.url ?? globalProxyUrl;
 }
 
 const HUNDRED = parseUsd('100');

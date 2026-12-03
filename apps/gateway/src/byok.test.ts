@@ -5,6 +5,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -36,6 +37,7 @@ import {
   byokPlan,
   byokWorstCaseUnits,
   executeWithByok,
+  outboundProxyFor,
   settleByokPlan,
 } from './byok.js';
 import { chargeUnits } from './pricing.js';
@@ -79,6 +81,8 @@ async function harness(
     redis?: Redis;
     blockPrivateUpstreams?: boolean;
     wallets?: Partial<Record<Org, string>>;
+    /** The platform's global outbound proxy (`settings.proxy`). */
+    globalProxyUrl?: string;
   } = {},
 ): Promise<Harness> {
   const mock = buildMock();
@@ -157,7 +161,7 @@ async function harness(
       ...(org === 'a' ? { priceMultiplier: '0.8' } : {}),
       ...(options.wallets?.[org] ? { walletId: options.wallets[org] } : {}),
     })),
-    settings: {},
+    settings: options.globalProxyUrl ? { proxy: { url: options.globalProxyUrl } } : {},
     byok: {
       feePercent: FEE,
       keys: [
@@ -641,6 +645,83 @@ describe('BYOK endpoints under the SSRF guard', () => {
     expect(ok.status).toBe(200);
     await ok.text();
     expect(await calls(h)).toEqual({ [SECRET.platform]: 1 });
+  });
+});
+
+describe("BYOK endpoints and the platform's outbound proxy", () => {
+  // A proxy that only records what it is asked to reach, and reaches nothing.
+  const asked: string[] = [];
+  const proxy = createServer((req, res) => {
+    asked.push(req.url ?? '');
+    res.writeHead(502).end();
+  });
+  proxy.on('connect', (req, socket) => {
+    asked.push(req.url ?? '');
+    socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+  });
+  let h: Harness;
+  beforeAll(async () => {
+    await new Promise<void>((r) => proxy.listen(0, '127.0.0.1', r));
+    const a = proxy.address();
+    h = await harness({
+      globalProxyUrl: `http://127.0.0.1:${String(typeof a === 'object' && a ? a.port : 0)}`,
+    });
+  });
+  afterAll(async () => {
+    await h.close();
+    proxy.closeAllConnections();
+    await new Promise((r) => proxy.close(r));
+  });
+
+  it("a customer's own endpoint is never reached through the global proxy", async () => {
+    await reset(h);
+    asked.length = 0;
+    // The platform's own traffic leaves through the global proxy (which reaches nothing here).
+    const viaProxy = await ask(h, 'platform', chat());
+    expect(viaProxy.status).toBeGreaterThanOrEqual(500);
+    await viaProxy.text();
+    expect(asked.length).toBeGreaterThan(0);
+
+    asked.length = 0;
+    // D's key has its own endpoint: called directly, for chat and embeddings.
+    for (const request of [
+      () => ask(h, 'd', chat()),
+      () => ask(h, 'd', { model: 'embed', input: 'x' }, '/v1/embeddings'),
+    ]) {
+      const res = await request();
+      expect(res.status).toBe(200);
+      expect(res.headers.get('x-dirouter-byok')).toBe('true');
+      await res.text();
+    }
+    expect(asked).toEqual([]);
+    expect(await calls(h)).toEqual({ 'sk-customer-d': 2 });
+  });
+
+  it('only a twin with its own endpoint leaves the proxies out', () => {
+    const snapshot = ConfigSnapshot.parse(h.snapshot);
+    const model = snapshot.models.find((m) => m.id === 'm-fast');
+    const provider = snapshot.providers.find((p) => p.id === 'plat');
+    const credential = provider?.credentials[0];
+    if (!model || !provider || !credential) throw new Error('fixture');
+    const platform: Candidate = {
+      model,
+      provider: { ...provider, proxy: { url: 'http://provider-proxy.test:1' } },
+      credential,
+    };
+    const global = 'http://global-proxy.test:1';
+    expect(outboundProxyFor(platform, global)).toBe('http://provider-proxy.test:1');
+    expect(outboundProxyFor({ ...platform, provider }, global)).toBe(global);
+    // A's key calls the platform's endpoint: the way the platform reaches that endpoint.
+    const [onPlatformEndpoint] = byokPlan(snapshot, { organizationId: 'org-a' }, [platform])
+      ?.candidates ?? [undefined];
+    if (!onPlatformEndpoint) throw new Error('no twin');
+    expect(outboundProxyFor(onPlatformEndpoint, global)).toBe('http://provider-proxy.test:1');
+    // D's key has its own endpoint: no proxy of the platform at all.
+    const [ownEndpoint] = byokPlan(snapshot, { organizationId: 'org-d' }, [platform])
+      ?.candidates ?? [undefined];
+    if (!ownEndpoint) throw new Error('no twin');
+    expect(ownEndpoint.provider.proxy).toBeUndefined();
+    expect(outboundProxyFor(ownEndpoint, global)).toBeUndefined();
   });
 });
 

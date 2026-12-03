@@ -128,7 +128,9 @@ function socksConnector(proxyUrl: string, timeoutMs: number): buildConnector.con
 /**
  * In production, providers of customer organizations may only reach public addresses; the
  * platform organization may use private ones (self-hosted models). Checked when connecting, so a
- * name that resolves differently later (DNS rebinding) is caught too.
+ * name that resolves differently later (DNS rebinding) is caught too. Redirects of such an
+ * endpoint are not followed, and a call that leaves through a proxy has its target resolved and
+ * checked before the proxy gets it (`assertPublicHost`).
  */
 const guard: { enabled: boolean; platformOrganizationId: () => string | undefined } = {
   enabled: false,
@@ -179,6 +181,28 @@ export function publicOnlyLookup(
     if (options.all) callback(null, list);
     else callback(null, first.address, first.family);
   });
+}
+
+/**
+ * Refuses a host that is, or resolves to, a non-public address. For a guarded call that leaves
+ * through a proxy: the proxy resolves the name itself, so the connect-time lookup guard never sees
+ * the target, and the proxy usually stands inside the network the guard protects. A name that
+ * cannot be resolved here cannot be checked and is refused as well.
+ */
+export async function assertPublicHost(hostname: string): Promise<void> {
+  const host = hostname.replace(/^\[|\]$/g, '');
+  if (isIP(host) !== 0) {
+    if (isBlockedAddress(host)) throw new UpstreamBlocked(`${host} is not a public address`);
+    return;
+  }
+  let addresses: LookupAddress[];
+  try {
+    addresses = await lookup(host, { all: true });
+  } catch {
+    throw new UpstreamBlocked(`${host} cannot be resolved, so it cannot go through a proxy`);
+  }
+  if (addresses.length === 0 || addresses.some((a) => isBlockedAddress(a.address)))
+    throw new UpstreamBlocked(`${host} resolves to a non-public address`);
 }
 
 let publicOnlyAgent: Agent | undefined;
@@ -297,11 +321,19 @@ export async function callUpstream(
   };
 
   try {
-    // IP literals skip DNS, so the guard checks them here.
-    if (guarded(provider)) {
-      const host = new URL(up.url).hostname.replace(/^\[|\]$/g, '');
-      if (isIP(host) !== 0 && isBlockedAddress(host))
-        throw new UpstreamBlocked(`${host} is not a public address`);
+    // A customer's endpoint (a tenant's provider or a BYOK endpoint) under the guard.
+    const publicOnly = guarded(provider);
+    if (publicOnly) {
+      const { hostname } = new URL(up.url);
+      // Behind a proxy the connect-time lookup guard sees the proxy, not the target: the target
+      // is resolved and checked here before the proxy gets it.
+      if (proxyUrl) await assertPublicHost(hostname);
+      else {
+        // IP literals skip DNS, so the guard checks them here.
+        const host = hostname.replace(/^\[|\]$/g, '');
+        if (isIP(host) !== 0 && isBlockedAddress(host))
+          throw new UpstreamBlocked(`${host} is not a public address`);
+      }
     }
     const response = await fetch(up.url, {
       method: up.method,
@@ -312,6 +344,9 @@ export async function callUpstream(
           ? { body: up.body }
           : {}),
       signal: controller.signal,
+      // Only the first address was checked: a redirect of a customer's endpoint is never
+      // followed (an IP literal in `location` would skip the lookup guard); the 3xx is the answer.
+      ...(publicOnly ? { redirect: 'manual' as const } : {}),
       dispatcher: dispatcherFor(provider, timeouts.connectMs, proxyUrl),
     });
     return {

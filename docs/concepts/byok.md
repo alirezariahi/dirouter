@@ -35,7 +35,10 @@ In the portal, **Your own keys** (`/app/byok`) lists the providers on offer and 
 A customer's endpoint is an address the gateway will call, so it is checked twice:
 
 1. **When saved** (control-api): it must be an `http(s)` URL without user name, password or fragment. In production it must be `https` and every address its host resolves to must be public: loopback, private ranges, link-local addresses (cloud metadata) and unresolvable names are refused with `422`.
-2. **When called** (gateway): a BYOK target with its own `baseUrl` belongs to the customer organization for the gateway's SSRF guard (card 22.3), which resolves the name again at connect time and refuses non-public addresses, so a name that changes after it was saved (DNS rebinding) does not get through. Such a target does not use the platform provider's outbound proxy.
+2. **When called** (gateway): a BYOK target with its own `baseUrl` belongs to the customer organization for the gateway's SSRF guard (card 22.3), which resolves the name again at connect time and refuses non-public addresses, so a name that changes after it was saved (DNS rebinding) does not get through.
+   - **Redirects are not followed.** Only the first address is checked, so a `3xx` from a customer's endpoint is returned as that endpoint's (failed) answer instead of being followed to wherever it points. This holds for every guarded endpoint: BYOK endpoints and the providers of customer organizations.
+   - **No platform proxy.** A BYOK target with its own `baseUrl` is called directly, never through an outbound proxy of the platform: not the provider's, not a credential's and not the global one (`settings.proxy`). A proxy resolves the name itself, out of the guard's sight and from inside the platform's network.
+   - A provider of a customer organization that does leave through a proxy (its own, or the global one) has its target resolved and checked by the gateway before the proxy gets it; a name the gateway cannot resolve is refused.
 
 As for customer providers in general, both checks are active when `NODE_ENV=production`; development setups, which run against local mocks, skip the address check. No new environment variable is involved.
 
@@ -90,6 +93,7 @@ The migration `20261202110000_customer_provider_keys` adds `customer_provider_ke
 
 ## Tests
 
-- `apps/gateway/src/byok.test.ts`: the fee only (usage event, cost in the answer, wallet hold on Valkey), no platform call with fallback off, the platform route with fallback on, isolation across organizations and paths, a private customer endpoint refused at connect, execution order, a customer key serving while the platform's breaker is open or its provider budget is used up.
+- `apps/gateway/src/byok.test.ts`: the fee only (usage event, cost in the answer, wallet hold on Valkey), no platform call with fallback off, the platform route with fallback on, isolation across organizations and paths, a private customer endpoint refused at connect, no global proxy for a customer endpoint, execution order, a customer key serving while the platform's breaker is open or its provider budget is used up.
+- `apps/gateway/src/ssrf-hops.test.ts`: a redirect of a customer endpoint is not followed, and its target is checked before a proxy gets it.
 - `apps/control-api/src/byok/byok.integration.test.ts`: operator switch and fee, encryption and masking, isolation between organizations, endpoint URL checks, the snapshot, usage.
 - `apps/portal/src/app.test.tsx` and `apps/dashboard/src/pages/billing/pricing.test.tsx`: the pages.

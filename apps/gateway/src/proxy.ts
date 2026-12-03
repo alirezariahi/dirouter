@@ -104,6 +104,7 @@ import {
   type ByokPlan,
   byokWorstCaseUnits,
   executeWithByok,
+  outboundProxyFor,
   hasCustomerKeys,
   settleByokPlan,
 } from './byok.js';
@@ -1695,8 +1696,7 @@ async function runRoute(
         },
       };
     }
-    const proxyUrl =
-      candidate.credential.proxy?.url ?? candidate.provider.proxy?.url ?? settings.proxy?.url;
+    const proxyUrl = outboundProxyFor(candidate, settings.proxy?.url);
     try {
       apiKey = await resolveCredentialKey(candidate.provider, candidate.credential, apiKey, {
         signal,
