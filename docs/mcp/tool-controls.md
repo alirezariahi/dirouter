@@ -73,7 +73,7 @@ POST /api/v1/orgs/{orgId}/mcp/policies
 - `tools/list` is checked too: a tool a policy denies to the caller is not listed. It is checked without arguments, so a condition on an argument (a missing value is never true) hides nothing and is enforced when the tool is called.
 - A denied call gets JSON-RPC error `-32003` with the policy's `message` (or `Tool '<name>' is denied by policy '<name>'`) and is logged as `denied`.
 - **Log-only** (`"mode": "log_only"`): the policy never decides and rejects nothing; when its condition holds the match is recorded with the call, with the effect it would have had. Every call of an organization that has policies carries the evaluation in the call log (`policy`: the effect, the deciding policy and the log-only matches), so a policy can be watched on real traffic before it is switched to `enforce`.
-- A condition is compiled when it is saved (HTTP 422 with the position of the problem otherwise). `POST /mcp/policies/evaluate` tries the stored policies, or unsaved ones in `policies`, on a sample call (`identity`, `tool.name`, `tool.args`) without storing anything; the dashboard's "Try it" box uses it.
+- A condition is compiled when it is saved (HTTP 422 with the position of the problem otherwise). `POST /mcp/policies/evaluate` tries the stored policies, or unsaved ones in `policies`, on a sample call (`identity`, `tool.name`, `tool.args`) without storing anything (needs `mcp:write`); the dashboard's "Try it" box uses it.
 - `identity.role` comes from the snapshot, which carries the roles of the members of organizations that have policies; a role change reaches the gateway with the next snapshot (at most 30 seconds).
 
 ## Approval
