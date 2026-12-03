@@ -35,6 +35,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import { authenticate, extractApiKey } from '../auth.js';
 import type { ConfigStore, LoadedConfig } from '../config-store.js';
+import type { McpToolGuard } from '../guardrail-pipeline.js';
 import { tenantFetch } from '../upstream.js';
 import { maskArguments } from './mask.js';
 import { McpOAuthSession } from './oauth.js';
@@ -86,6 +87,8 @@ export interface McpGatewayOptions {
   keyring: Keyring;
   /** Shares OAuth tokens between replicas (card 28.1); without it each replica keeps its own. */
   redis?: Redis | undefined;
+  /** Guardrails on tool-call arguments and tool results (card 39.3), around the upstream call. */
+  guardTools?: McpToolGuard | undefined;
 }
 
 export class McpGateway {
@@ -505,11 +508,15 @@ export class McpGateway {
     }
     this.stats.calls++;
     try {
-      const result = (await this.#upstream(config, server).request(
-        'tools/call',
-        { name: tool, arguments: args },
-        this.#identity(server, key, req),
-      )) as { isError?: boolean; content?: unknown } | undefined;
+      const call = (checked: Record<string, unknown>) =>
+        this.#upstream(config, server).request(
+          'tools/call',
+          { name: tool, arguments: checked },
+          this.#identity(server, key, req),
+        );
+      const result = (await (this.options.guardTools
+        ? this.options.guardTools({ req, key, config, tool: name }, args, call)
+        : call(args))) as { isError?: boolean; content?: unknown } | undefined;
       const isError = result?.isError === true;
       record(isError ? 'error' : 'success', isError ? 'tool reported an error' : undefined);
       // Resource links and embedded resources point back through the gateway.

@@ -56,6 +56,7 @@ import {
 import { BudgetGuard } from './budget-guard.js';
 import { WalletGuard } from './wallet-guard.js';
 import { McpGateway } from './mcp/gateway.js';
+import { mcpToolGuard } from './guardrail-pipeline.js';
 import { probeMcpServer } from './mcp/probe.js';
 import { A2aAgent } from './a2a/agent.js';
 import { RateLimiter } from './rate-limiter.js';
@@ -594,6 +595,7 @@ export function buildGateway(opts: GatewayOptions) {
     keyring: opts.keyring,
     redis: opts.stateRedis ?? opts.limiterRedis,
     ...(opts.recordMcpCall ? { record: opts.recordMcpCall } : {}),
+    guardTools: mcpToolGuard(deps),
   });
   app.route({
     method: ['POST', 'GET', 'DELETE'],

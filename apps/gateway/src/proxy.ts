@@ -12,7 +12,6 @@ import {
   type CanonicalUsage,
   type ExternalVerdict,
   type GuardrailHit,
-  guardrailText,
   type GuardrailPolicy,
   type InboundApi,
   type RouteDecision,
@@ -142,13 +141,15 @@ import {
   withoutDropParams,
 } from './shaping.js';
 import { externalVerdicts } from './classifiers.js';
-import { type BodyCapture, type RecordBody, startBodyCapture } from './body-capture.js';
 import {
-  evaluateGuardrails,
-  MAX_HELD_ANSWER,
-  policiesFor,
-  StreamGuardrailBuffer,
-} from './guardrails.js';
+  guardChatRequest,
+  guardChatResponse,
+  guardContext,
+  reportStage,
+  StreamToolCallGuard,
+} from './guardrail-pipeline.js';
+import { type BodyCapture, type RecordBody, startBodyCapture } from './body-capture.js';
+import { MAX_HELD_ANSWER, policiesFor, StreamGuardrailBuffer } from './guardrails.js';
 import type { Tracer, TraceSpan } from './tracing.js';
 import type { WebServices } from './web/service.js';
 import {
@@ -325,40 +326,6 @@ export function errorPayload(api: InboundApi, error: DiRouterError, requestId: s
     };
   if (api === 'anthropic.messages') return error.toAnthropic(requestId);
   return error.toOpenAI();
-}
-
-/**
- * Leaves a trail for guardrail hits (policy ids, actions and counts, never the text) and reports
- * enabled policies of a type this gateway does not enforce (card 23.1): they used to be skipped
- * silently.
- */
-function reportGuardrails(
-  deps: Pick<ProxyDeps, 'logger' | 'metrics'>,
-  requestId: string,
-  stage: 'request' | 'response',
-  result: { hits: readonly GuardrailHit[]; unknown: readonly GuardrailPolicy[] },
-): void {
-  if (result.hits.length > 0)
-    deps.logger.info(
-      {
-        requestId,
-        stage,
-        guardrails: result.hits.map((hit) => ({
-          policyId: hit.policyId,
-          type: hit.type,
-          action: hit.action,
-          matches: hit.matches,
-        })),
-      },
-      'guardrail hits',
-    );
-  for (const policy of result.unknown) {
-    deps.metrics?.guardrailUnknown(policy.type);
-    deps.logger.warn(
-      { requestId, stage, policyId: policy.id, type: policy.type },
-      'guardrail policy of an unknown type was not enforced',
-    );
-  }
 }
 
 function parseInbound(api: InboundApi, body: unknown, logger: Logger): CanonicalRequest {
@@ -727,21 +694,13 @@ async function proxyRequest(
   pageGuard: {
     const policies = policiesFor(config.snapshot.guardrails, key);
     if (policies.length === 0) break pageGuard;
-    // Moderation and classifier policies (cards 23.2 and 23.3) need a model call first.
-    const external = await externalVerdicts(
-      req,
-      deps,
-      policies,
-      'request',
-      guardrailText({ stage: 'request', request: canonical }),
+    // The request, then the tool results it carries (card 39.3); policies that make a call
+    // (cards 23.2, 23.3, 39.1, 39.2 and 39.5) run after the local ones.
+    const guard = await guardChatRequest(
+      guardContext(req, deps, requestId, key, policies),
+      canonical,
+      estimateRequestTokens(canonical, roughTokens),
     );
-    const guard = evaluateGuardrails(policies, {
-      stage: 'request',
-      request: canonical,
-      estimatedInputTokens: estimateRequestTokens(canonical, roughTokens),
-      external,
-    });
-    reportGuardrails(deps, requestId, 'request', guard);
     if (guard.blocked) {
       sendError(
         reply,
@@ -1292,15 +1251,10 @@ async function proxyRequest(
     const policies = policiesFor(config.snapshot.guardrails, key);
     if (policies.length > 0) {
       const copy = structuredClone(cached);
-      const external = await externalVerdicts(
-        req,
-        deps,
-        policies,
-        'response',
-        guardrailText({ stage: 'response', response: copy }),
+      const guard = await guardChatResponse(
+        guardContext(req, deps, requestId, key, policies),
+        copy,
       );
-      const guard = evaluateGuardrails(policies, { stage: 'response', response: copy, external });
-      reportGuardrails(deps, requestId, 'response', guard);
       cached = guard.blocked ? undefined : copy;
     }
   }
@@ -1818,6 +1772,8 @@ async function runRoute(
           },
         };
       }
+      const streamPolicies = policiesFor(config.snapshot.guardrails, key);
+      const streamGuardContext = guardContext(req, deps, requestId, key, streamPolicies);
       return await pipeStream(
         api,
         canonical,
@@ -1843,11 +1799,18 @@ async function runRoute(
           heartbeatMs: deps.heartbeatMs ?? 15_000,
           draining: () => deps.lifecycle?.draining === true,
           shuttingDown: () => deps.lifecycle?.signal.aborted === true,
-          guardrails: policiesFor(config.snapshot.guardrails, key),
-          judge: (policies, text) => externalVerdicts(req, deps, policies, 'response', text),
+          guardrails: streamPolicies,
+          judge: (policies, text) =>
+            externalVerdicts(req, deps, policies, 'response', text, {
+              organizationId: key.organizationId,
+              projectId: key.projectId,
+              virtualKeyId: key.id,
+            }),
           onGuardrails: (result) => {
-            reportGuardrails(deps, requestId, 'response', result);
+            reportStage(streamGuardContext, 'response', result);
           },
+          // Tool calls are held until complete and checked (card 39.3).
+          toolGuard: StreamToolCallGuard.for(streamGuardContext),
           ...(claim ? { claim } : {}),
           extraHeaders: () => ({
             ...explainHeaders(candidate),
@@ -2020,21 +1983,14 @@ async function runRoute(
     if (outcome.kind === 'json') {
       ctx.capture?.setFinishReason(outcome.response.finishReason);
       // Response guardrails (stage=response) run on the canonical answer before it is encoded.
+      // The answer, then the arguments of the tool calls it asks for (card 39.3).
       const policies = policiesFor(config.snapshot.guardrails, key);
       const guard = policies.length
-        ? evaluateGuardrails(policies, {
-            stage: 'response',
-            response: outcome.response,
-            external: await externalVerdicts(
-              req,
-              deps,
-              policies,
-              'response',
-              guardrailText({ stage: 'response', response: outcome.response }),
-            ),
-          })
+        ? await guardChatResponse(
+            guardContext(req, deps, requestId, key, policies),
+            outcome.response,
+          )
         : undefined;
-      if (guard) reportGuardrails(deps, requestId, 'response', guard);
       if (guard?.blocked) {
         sendError(
           reply,
@@ -2313,6 +2269,8 @@ async function pipeStream(
       hits: readonly GuardrailHit[];
       unknown: readonly GuardrailPolicy[];
     }) => void;
+    /** Holds each tool call until it is complete and checks its arguments (card 39.3). */
+    toolGuard?: StreamToolCallGuard | undefined;
     /** Hedging: claims the client response for this attempt; false when another one owns it. */
     claim?: () => boolean;
   },
@@ -2416,6 +2374,23 @@ async function pipeStream(
       streamGuard.setVerdicts(await opts.judge(external, text));
     const verdict = streamGuard.judgeWhole(text);
     if (verdict.blocked) await blockStream(verdict.blocked);
+    if (verdict.replaced !== undefined) {
+      // A webhook or a service rewrote the answer (cards 39.1 and 39.2): its text goes out once,
+      // in place of the first text block, and the other events keep their order.
+      let sent = false;
+      for (const ev of held) {
+        if (ev.type !== 'text_delta') await emit(ev);
+        else if (!sent) {
+          sent = true;
+          const guarded = streamGuard.guardBlock(verdict.replaced);
+          if (guarded.blocked) await blockStream(guarded.blocked);
+          if (guarded.text !== '')
+            await emit({ type: 'text_delta', index: ev.index, text: guarded.text });
+        }
+      }
+      held.length = 0;
+      return;
+    }
     for (let i = 0; i < held.length;) {
       const ev = held[i];
       if (!ev) break;
@@ -2441,8 +2416,22 @@ async function pipeStream(
     }
     held.length = 0;
   };
-  /** Forwards one canonical event; returns the error when upstream failed before any byte was sent. */
+  /**
+   * Forwards one canonical event; returns the error when upstream failed before any byte was sent.
+   * A tool call goes through the tool guard first (card 39.3), which holds it until it is complete.
+   */
   const forward = async (ev: CanonicalStreamEvent): Promise<ClassifiedError | undefined> => {
+    const toolGuard = opts.toolGuard;
+    if (!toolGuard?.handles(ev)) return forwardEvent(ev);
+    const guarded = await toolGuard.push(ev);
+    if (guarded.blocked) await blockStream(guarded.blocked);
+    for (const next of guarded.events) {
+      const failed = await forwardEvent(next);
+      if (failed) return failed;
+    }
+    return undefined;
+  };
+  const forwardEvent = async (ev: CanonicalStreamEvent): Promise<ClassifiedError | undefined> => {
     if (ev.type === 'error') {
       // Adapters name the failure in the event code; anything unknown is a server error.
       const classified: ClassifiedError = /overload/i.test(ev.code)
@@ -2514,6 +2503,14 @@ async function pipeStream(
     for (const ev of rest) {
       const failed = await forward(ev);
       if (failed) return { ok: false, error: failed };
+    }
+    if (opts.toolGuard) {
+      const tail = await opts.toolGuard.flush();
+      if (tail.blocked) await blockStream(tail.blocked);
+      for (const ev of tail.events) {
+        const failed = await forwardEvent(ev);
+        if (failed) return { ok: false, error: failed };
+      }
     }
     if (holdWhole) await replayHeld();
     else await releaseHeld(true);

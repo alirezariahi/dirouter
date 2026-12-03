@@ -12,3 +12,10 @@ export * from './plugins/sandbox.js';
 export * from './oauth.js';
 export * from './protocol-presets.js';
 export * from './balance.js';
+// AWS request signing, also used by the Bedrock Guardrails adapter of the gateway (card 39.1).
+export {
+  awsUriEncode,
+  type AwsCredentials,
+  parseAwsCredentials,
+  signAwsRequest,
+} from './bedrock.js';

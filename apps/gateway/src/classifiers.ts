@@ -1,5 +1,6 @@
 /**
- * Model calls made by guardrails (cards 23.2 and 23.3) and the public `/v1/moderations` endpoint.
+ * Calls made by guardrails (cards 23.2, 23.3, 39.1, 39.2 and 39.5) and the public
+ * `/v1/moderations` endpoint.
  *
  * A `moderation` policy sends the text to a moderation model, and a `prompt_injection` policy with
  * a classifier asks a small chat model, both through the gateway's own metered pipeline with the
@@ -13,10 +14,16 @@ import {
   type CanonicalResponse,
   type ExternalVerdict,
   externalPolicies,
+  externalServiceConfig,
+  type GuardrailEvalStage,
   type GuardrailPolicy,
   injectionClassifier,
+  judgeConfig,
   moderationConfig,
   type ModerationConfig,
+  topicConfig,
+  type TopicConfig,
+  webhookConfig,
 } from '@dirouter/contracts';
 import {
   adapterForProvider,
@@ -27,8 +34,26 @@ import type { Candidate } from '@dirouter/routing';
 import { DiRouterError, ValidationError } from '@dirouter/shared';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
+import {
+  cachedVerdict,
+  EXTERNAL_ADAPTERS,
+  storeVerdict,
+  verdictCacheKey,
+} from './guardrail-external.js';
+import {
+  judgeInput,
+  judgePrompt,
+  judgeVerdict,
+  sampled,
+  topicPrompt,
+  topicVerdict,
+} from './guardrail-judge.js';
+import { type GuardrailStatEntry, recordGuardrailStats } from './guardrail-stats.js';
+import { callWebhook } from './guardrail-webhook.js';
 import { capable, type MeteredResult, runMetered } from './metered.js';
+import type { GuardrailCallOutcome } from './metrics.js';
 import type { ProxyDeps } from './proxy.js';
+import { tenantFetch } from './upstream.js';
 
 const roughTokens = (texts: readonly string[]) =>
   texts.reduce((sum, text) => sum + Math.ceil(text.length / 4), 0);
@@ -84,7 +109,7 @@ export function moderate(
 }
 
 /** A short non-streaming chat completion through the metered pipeline (classifier models). */
-function classify(
+export function classify(
   req: FastifyRequest,
   deps: ProxyDeps,
   input: {
@@ -205,25 +230,72 @@ export function injectionVerdict(answer: string, threshold: number): ExternalVer
   };
 }
 
+/** What the calls of a stage know about the request, for webhooks, statistics and judges. */
+export interface VerdictContext {
+  organizationId?: string | undefined;
+  projectId?: string | undefined;
+  virtualKeyId?: string | undefined;
+  /**
+   * The text `judge` and `topic` policies read (card 39.5), such as the latest user message of a
+   * conversation; the whole text of the stage when absent.
+   */
+  focus?: string | undefined;
+  /** The tool a tool-stage text belongs to. */
+  tool?: string | undefined;
+}
+
+/** The configured timeout of a policy that makes a call. */
+function callTimeout(policy: GuardrailPolicy): number {
+  switch (policy.type) {
+    case 'moderation':
+      return moderationConfig(policy.config)?.timeoutMs ?? 2_000;
+    case 'prompt_injection':
+      return injectionClassifier(policy.config)?.timeoutMs ?? 2_000;
+    case 'external':
+      return externalServiceConfig(policy.config)?.timeoutMs ?? 2_000;
+    case 'webhook':
+      return webhookConfig(policy.config)?.timeoutMs ?? 2_000;
+    case 'judge':
+      return judgeConfig(policy.config)?.timeoutMs ?? 2_000;
+    case 'topic':
+      return topicConfig(policy.config)?.timeoutMs ?? 2_000;
+    default:
+      return 2_000;
+  }
+}
+
 /**
- * Verdicts of the stage's external policies for `text`, by policy id. Calls run in parallel, each
- * bounded by its policy's timeout; nothing here throws.
+ * Verdicts of the stage's external policies for `text`, by policy id: moderation and classifier
+ * models (cards 23.2 and 23.3), external services (39.1), webhooks (39.2), and judge and topic
+ * models (39.5). `text` is the stage's text segments (`guardrailSegments`), or one joined text.
+ * Calls run in parallel, each bounded by its policy's timeout whatever the service does; nothing
+ * here throws. Calls, failures and recorded cost go to the guardrail statistics.
  */
 export async function externalVerdicts(
   req: FastifyRequest,
   deps: ProxyDeps,
   policies: readonly GuardrailPolicy[],
-  stage: 'request' | 'response',
-  text: string,
+  stage: GuardrailEvalStage,
+  text: string | readonly string[],
+  context: VerdictContext = {},
 ): Promise<Map<string, ExternalVerdict>> {
   const verdicts = new Map<string, ExternalVerdict>();
   const pending = externalPolicies(policies, stage);
   if (pending.length === 0) return verdicts;
+  const segments = typeof text === 'string' ? [text] : text;
+  const joined = segments.filter((s) => s !== '').join('\n');
   // Nothing to judge (an answer of tool calls only): every policy passes.
-  if (text.trim() === '') {
+  if (joined.trim() === '') {
     for (const policy of pending) verdicts.set(policy.id, { flagged: false });
     return verdicts;
   }
+  const loaded = deps.store.current;
+  const platform = loaded?.snapshot.platformOrganizationId;
+  const stats: GuardrailStatEntry[] = [];
+  const count = (policy: GuardrailPolicy, counts: GuardrailStatEntry['counts']) => {
+    if (context.organizationId)
+      stats.push({ organizationId: context.organizationId, policy, stage, counts });
+  };
   let n = 0;
   await Promise.all(
     pending.map(async (policy) => {
@@ -231,19 +303,95 @@ export async function externalVerdicts(
       const moderation = policy.type === 'moderation' ? moderationConfig(policy.config) : undefined;
       const classifier =
         policy.type === 'prompt_injection' ? injectionClassifier(policy.config) : undefined;
-      const timeoutMs = moderation?.timeoutMs ?? classifier?.timeoutMs ?? 2_000;
+      const external =
+        policy.type === 'external' ? externalServiceConfig(policy.config) : undefined;
+      const webhook = policy.type === 'webhook' ? webhookConfig(policy.config) : undefined;
+      const judge = policy.type === 'judge' ? judgeConfig(policy.config) : undefined;
+      const topic = policy.type === 'topic' ? topicConfig(policy.config) : undefined;
+      const outcome = (o: GuardrailCallOutcome) => deps.metrics?.guardrailCall(policy.type, o);
+
+      // Sampling (card 39.5): an unsampled text passes without a call.
+      const rate = judge?.sampleRate ?? topic?.sampleRate ?? 1;
+      if (!sampled(rate)) {
+        verdicts.set(policy.id, { flagged: false, skipped: true });
+        outcome('skipped');
+        count(policy, { skipped: 1 });
+        return;
+      }
+      // A verdict on the same text is reused (card 39.1).
+      const cacheKey =
+        external && external.cacheTtlSeconds > 0
+          ? verdictCacheKey(policy, stage, segments)
+          : undefined;
+      if (cacheKey) {
+        const hit = await cachedVerdict(deps.stateRedis, cacheKey);
+        if (hit) {
+          verdicts.set(policy.id, hit);
+          outcome('cached');
+          count(policy, { cached: 1 });
+          return;
+        }
+      }
+      // Services are reached with the owner's address policy: a baseline policy (or a tenant's
+      // stricter copy of one) is the platform's, a tenant's own policy is the tenant's (SSRF).
+      const owner = policy.baseline || policy.baselineOf !== undefined ? platform : undefined;
+      const fetchFor = () => tenantFetch(owner ?? policy.organizationId);
+      const secret = () =>
+        policy.secret && loaded
+          ? loaded.secret(`guardrail:${policy.id}`, policy.secret)
+          : undefined;
+
       const controller = new AbortController();
       const timer = setTimeout(() => {
-        controller.abort(new Error('guardrail model call timed out'));
-      }, timeoutMs);
+        controller.abort(new Error('guardrail call timed out'));
+      }, callTimeout(policy));
       const started = Date.now();
       try {
         const verdict = await Promise.race([
           (async (): Promise<ExternalVerdict> => {
+            if (external)
+              return EXTERNAL_ADAPTERS[external.provider].check({
+                config: external,
+                secret: secret(),
+                segments,
+                stage,
+                fetch: fetchFor(),
+                signal: controller.signal,
+              });
+            if (webhook)
+              return callWebhook({
+                config: webhook,
+                secret: secret(),
+                policyId: policy.id,
+                stage,
+                segments,
+                context: { requestId: req.id, ...context },
+                fetch: fetchFor(),
+                signal: controller.signal,
+              });
+            const checker = judge ?? topic;
+            if (checker) {
+              const result = await classify(req, deps, {
+                model: checker.model,
+                system: judge ? judgePrompt(judge) : topicPrompt(topic as TopicConfig),
+                messages: [
+                  {
+                    role: 'user',
+                    content: [{ type: 'text', text: judgeInput(stage, context.focus ?? joined) }],
+                  },
+                ],
+                maxTokens: 60,
+                nested,
+                signal: controller.signal,
+              });
+              if (!result.ok) throw result.error;
+              const answer = answerText(result.value);
+              return judge ? judgeVerdict(answer) : topicVerdict(answer);
+            }
             if (moderation?.mode === 'moderations') {
               const result = await moderate(req, deps, {
                 model: moderation.model,
-                texts: [text],
+                texts: [joined],
                 nested,
                 signal: controller.signal,
               });
@@ -256,8 +404,8 @@ export async function externalVerdicts(
                 model: moderation.model,
                 messages: [
                   {
-                    role: stage === 'request' ? 'user' : 'assistant',
-                    content: [{ type: 'text', text }],
+                    role: stage === 'request' || stage === 'tool_result' ? 'user' : 'assistant',
+                    content: [{ type: 'text', text: joined }],
                   },
                 ],
                 maxTokens: 20,
@@ -271,7 +419,7 @@ export async function externalVerdicts(
             const result = await classify(req, deps, {
               model: classifier.model,
               system: INJECTION_CLASSIFIER_PROMPT,
-              messages: [{ role: 'user', content: [{ type: 'text', text }] }],
+              messages: [{ role: 'user', content: [{ type: 'text', text: joined }] }],
               maxTokens: 30,
               nested,
               signal: controller.signal,
@@ -286,11 +434,20 @@ export async function externalVerdicts(
           }),
         ]);
         verdicts.set(policy.id, verdict);
-        deps.metrics?.guardrailCall(policy.type, verdict.flagged ? 'flagged' : 'pass');
+        outcome(verdict.flagged ? 'flagged' : 'pass');
+        // What an external service charges per check is recorded with the statistics (card
+        // 39.1); model calls are billed through usage like any request.
+        count(policy, {
+          calls: 1,
+          ...(external?.costPerCallUsd ? { costMicros: external.costPerCallUsd * 1_000_000 } : {}),
+        });
+        if (cacheKey && external)
+          storeVerdict(deps.stateRedis, cacheKey, verdict, external.cacheTtlSeconds);
       } catch (error) {
         verdicts.set(policy.id, { flagged: false, unavailable: true });
         const timedOut = controller.signal.aborted;
-        deps.metrics?.guardrailCall(policy.type, timedOut ? 'timeout' : 'error');
+        outcome(timedOut ? 'timeout' : 'error');
+        count(policy, { calls: 1, failures: 1 });
         deps.logger.warn(
           {
             requestId: req.id,
@@ -307,6 +464,7 @@ export async function externalVerdicts(
       }
     }),
   );
+  recordGuardrailStats(deps.stateRedis, stats, deps.logger);
   return verdicts;
 }
 

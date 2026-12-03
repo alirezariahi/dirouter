@@ -6,7 +6,9 @@ import {
   evaluateGuardrails,
   type ExternalVerdict,
   externalPolicies,
+  holdsAnswer,
   pendingPrivateKeyStart,
+  stageCovers,
   type CanonicalResponse,
   type GuardrailHit,
   type GuardrailPolicy,
@@ -64,13 +66,14 @@ export class StreamGuardrailBuffer {
 
   constructor(policies: readonly GuardrailPolicy[], window = 256) {
     this.#policies = policies.filter(
-      (policy) => policy.enabled && (policy.stage === 'response' || policy.stage === 'both'),
+      (policy) => policy.enabled && stageCovers(policy.stage, 'response'),
     );
     this.#external = externalPolicies(this.#policies, 'response');
     const whole = (p: GuardrailPolicy) => p.type === 'json_schema' || this.#external.includes(p);
     this.#windowed = this.#policies.filter((p) => !whole(p));
     this.#schema = this.#policies.filter(whole);
-    this.#holdAll = this.#schema.some((p) => p.action === 'block');
+    // A policy in monitor mode never holds anything back (card 39.4).
+    this.#holdAll = this.#schema.some(holdsAnswer);
     this.#holdKeys = this.#policies.some((p) => p.type === 'secret');
     this.#window = Math.max(64, window);
   }
@@ -86,7 +89,7 @@ export class StreamGuardrailBuffer {
    * block would let that block skip the verdict.
    */
   get holdsWholeAnswer(): boolean {
-    return this.active && this.#schema.some((p) => p.action === 'block');
+    return this.active && this.#schema.some(holdsAnswer);
   }
 
   /** Whole-answer policies that need a model call (moderation, classifiers). */
@@ -94,15 +97,20 @@ export class StreamGuardrailBuffer {
     return this.#external;
   }
 
-  /** The verdict of the whole-answer policies on the complete answer text (hold-all mode). */
-  judgeWhole(text: string): { blocked?: string } {
+  /**
+   * The verdict of the whole-answer policies on the complete answer text (hold-all mode).
+   * `replaced` is the answer a webhook or an external service rewrote (cards 39.1 and 39.2): the
+   * caller sends it instead of the held text.
+   */
+  judgeWhole(text: string): { blocked?: string; replaced?: string } {
     this.#judged = true;
     if (text.length > MAX_HELD_ANSWER)
       return {
         blocked: 'Response blocked: the answer is too long to be checked by the guardrails',
       };
     const evaluated = this.#evaluate(this.#schema, text);
-    return evaluated.blocked ? { blocked: evaluated.blocked.message } : {};
+    if (evaluated.blocked) return { blocked: evaluated.blocked.message };
+    return evaluated.text !== text ? { replaced: evaluated.text } : {};
   }
 
   /** One text block of a held answer, through the chunk policies (redaction, secrets). */

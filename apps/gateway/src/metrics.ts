@@ -13,6 +13,12 @@ import {
   type RegistryContentType,
 } from 'prom-client';
 
+/**
+ * Outcome of a call a guardrail makes (cards 23.2, 23.3 and 39.1–39.5): `cached` reused a verdict,
+ * `skipped` was left out by sampling.
+ */
+export type GuardrailCallOutcome = 'pass' | 'flagged' | 'timeout' | 'error' | 'cached' | 'skipped';
+
 export interface OutboxStats {
   size(): Promise<number>;
 }
@@ -81,7 +87,7 @@ export function createGatewayMetrics(options: GatewayMetricOptions) {
   });
   const guardrailCalls = new Counter({
     name: 'dirouter_gateway_guardrail_calls_total',
-    help: 'Model calls made by moderation and classifier guardrails, by outcome',
+    help: 'Calls made by guardrails (moderation, classifiers, services, webhooks, judges), by outcome',
     labelNames: ['type', 'outcome'],
     registers: [registry],
   });
@@ -215,7 +221,7 @@ export function createGatewayMetrics(options: GatewayMetricOptions) {
     guardrailUnknown(type: string) {
       guardrailUnknown.inc({ type: type.replace(/[^a-z0-9_]/gi, '_').slice(0, 32) || 'empty' });
     },
-    guardrailCall(type: string, outcome: 'pass' | 'flagged' | 'timeout' | 'error') {
+    guardrailCall(type: string, outcome: GuardrailCallOutcome) {
       guardrailCalls.inc({ type, outcome });
     },
     /** One applied repair (card 31.1); `action` is a fixed set of names. */
