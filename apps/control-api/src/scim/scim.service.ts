@@ -369,8 +369,15 @@ export class ScimService {
     if (active) {
       const role = await this.#roleFor(tx, organizationId, scimUserId);
       if (membership) {
-        if (membership.role !== role)
+        if (membership.role !== role) {
           await tx.membership.update({ where: { id: membership.id }, data: { role } });
+          // Group sync changes roles without an administrator in the loop: keep the trail.
+          await this.#audit(tx, organizationId, null, 'scim.role_changed', 'user', userId, {
+            scimId: scimUserId,
+            from: membership.role,
+            to: role,
+          });
+        }
       } else
         await tx.membership.create({
           data: { id: prefixedId('mem'), userId, organizationId, role },
@@ -488,7 +495,12 @@ export class ScimService {
         },
       });
       await this.#syncRoles(tx, organizationId, members);
+      await this.#audit(tx, organizationId, null, 'scim.group_created', 'scim_group', id, {
+        displayName,
+        members: members.length,
+      });
     });
+    this.snapshots.schedule('scim group create');
     return id;
   }
 
@@ -510,6 +522,10 @@ export class ScimService {
         ...members,
         ...current.members.map((m) => m.scimUserId),
       ]);
+      await this.#audit(tx, organizationId, null, 'scim.group_replaced', 'scim_group', id, {
+        displayName: str(b.displayName) ?? current.displayName,
+        members: members.length,
+      });
     });
     this.snapshots.schedule('scim group update');
   }
@@ -562,6 +578,10 @@ export class ScimService {
           });
       }
       await this.#syncRoles(tx, organizationId, touched);
+      await this.#audit(tx, organizationId, null, 'scim.group_updated', 'scim_group', id, {
+        operations: ops.length,
+        membersTouched: touched.size,
+      });
     });
     this.snapshots.schedule('scim group update');
   }
@@ -575,7 +595,12 @@ export class ScimService {
         organizationId,
         current.members.map((m) => m.scimUserId),
       );
+      await this.#audit(tx, organizationId, null, 'scim.group_deleted', 'scim_group', id, {
+        displayName: current.displayName,
+      });
     });
+    // Like the other group changes: roles may have moved.
+    this.snapshots.schedule('scim group delete');
   }
 
   // ───────────── Audit ─────────────

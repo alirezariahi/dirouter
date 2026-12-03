@@ -273,6 +273,22 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('SAML and SCIM over HTTP', () => {
       Operations: [{ op: 'add', path: 'members', value: [{ value: alice }] }],
     });
     expect(await role()).toBe('ADMIN');
+    // Group sync changes roles with no administrator in the loop; the trail keeps each step.
+    const trail = await db.auditLog.findMany({
+      where: { organizationId: org, action: { startsWith: 'scim.' } },
+      orderBy: { createdAt: 'asc' },
+      select: { action: true, diff: true },
+    });
+    expect(trail.map((row) => row.action)).toEqual(
+      expect.arrayContaining(['scim.group_created', 'scim.group_updated', 'scim.role_changed']),
+    );
+    expect(
+      trail.filter((row) => row.action === 'scim.role_changed').map((row) => row.diff),
+    ).toEqual([
+      expect.objectContaining({ from: 'MEMBER', to: 'ADMIN' }),
+      expect.objectContaining({ from: 'ADMIN', to: 'MEMBER' }),
+      expect.objectContaining({ from: 'MEMBER', to: 'ADMIN' }),
+    ]);
 
     // A key Alice created, and a session of hers.
     const project = (await call('POST', 'projects', { name: 'P' })).json<{ id: string }>().id;
