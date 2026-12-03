@@ -11,7 +11,7 @@ claude mcp add --transport http dirouter https://api.example.com/mcp \
   --header "Authorization: Bearer dr-xxxxxxxx-…"
 ```
 
-- **Tools** carry the server prefix: `<slug>__<tool>` (for example `github__create_issue`). `tools/list` follows upstream pagination and each server's list is cached for 60 seconds. A broken server only loses its own items.
+- **Tools** carry the server prefix: `<slug>__<tool>` (for example `github__create_issue`). `tools/list` follows upstream pagination and each server's list is cached for 60 seconds (per user for a per-user server; at most 5,000 lists per replica, expired and least recently used ones dropped first). A broken server only loses its own items.
 - **Resources and prompts** (card 28.1) pass through with the same namespacing:
 
   | method                     | what the client sees                                                                                    |

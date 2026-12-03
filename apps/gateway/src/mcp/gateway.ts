@@ -66,6 +66,7 @@ import {
   STATE_TTL_MS,
 } from './elicitation.js';
 import { argumentsHash, maskArguments } from './mask.js';
+import { ListCache } from './list-cache.js';
 import { McpOAuthSession } from './oauth.js';
 import { listedByPolicy } from './policy.js';
 import {
@@ -99,6 +100,8 @@ import { type McpUserTokens, UserTokenAuth } from './vault.js';
 const TOOL_CACHE_MS = 60_000;
 /** Per-user upstream clients kept per replica; the oldest is dropped beyond this. */
 const MAX_USER_UPSTREAMS = 2_000;
+/** Cached lists (server × method × user of a per-user server) per replica; see ListCache. */
+const MAX_LISTS = 5_000;
 /** Tool calls waiting for a client's next round, per replica; the oldest is dropped beyond this. */
 const MAX_HELD_PASSES = 10_000;
 const CAPABILITIES = {
@@ -197,7 +200,8 @@ export class McpGateway {
     string,
     { fingerprint: string; client: McpUpstream; oauth?: McpOAuthSession }
   >();
-  readonly #lists = new Map<string, { fingerprint: string; until: number; items: Item[] }>();
+  /** What servers list, per server, method and (per-user servers) user; bounded, see MAX_LISTS. */
+  readonly #lists = new ListCache<{ fingerprint: string; items: Item[] }>(MAX_LISTS);
   readonly #oauthConfigs = new Map<string, McpOAuthConfig>();
   readonly #relay: InputRelay;
   readonly stats = { requests: 0, calls: 0, denied: 0, upstreamErrors: 0 };
@@ -462,7 +466,7 @@ export class McpGateway {
     if (!server) return;
     const tool = name.slice(split + MCP_TOOL_SEPARATOR.length);
     const listed = this.#lists
-      .get(this.#listKey(config, server, 'tools/list'))
+      .peek(this.#listKey(config, server, 'tools/list'))
       ?.items.find((item) => item.name === tool);
     if (!listed) return;
     const check = paramHeaders(listed.inputSchema);
@@ -798,7 +802,7 @@ export class McpGateway {
     const fingerprint = `${server.url}|${server.transport}|${server.headers ?? ''}|${server.oauth ?? ''}`;
     const cacheKey = this.#listKey(config, server, method);
     const cached = this.#lists.get(cacheKey);
-    if (cached?.fingerprint === fingerprint && cached.until > Date.now()) return cached.items;
+    if (cached?.fingerprint === fingerprint) return cached.items;
     const client = this.#upstream(config, server);
     const items: Item[] = [];
     let cursor: string | undefined;
@@ -821,7 +825,7 @@ export class McpGateway {
       cursor = typeof result.nextCursor === 'string' ? result.nextCursor : undefined;
       if (!cursor) break;
     }
-    this.#lists.set(cacheKey, { fingerprint, until: Date.now() + TOOL_CACHE_MS, items });
+    this.#lists.set(cacheKey, { fingerprint, items }, TOOL_CACHE_MS);
     return items;
   }
 
