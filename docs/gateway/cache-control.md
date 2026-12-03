@@ -6,12 +6,12 @@ A client decides per request how the exact response cache treats it, and an orga
 
 ## Request headers
 
-| Header                                                       | Effect                                                                                                                                                                      |
-| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `x-dirouter-cache: bypass` or `cache-control: no-cache`      | Neither read nor write the cache (unchanged behaviour).                                                                                                                     |
-| `x-dirouter-cache: refresh` or `x-dirouter-cache-refresh: 1` | Skip the lookup, call the provider, and store the fresh answer in place of the old entry. The response carries `x-dirouter-cache: refresh`. Bypass wins when both are sent. |
-| `x-dirouter-cache-namespace: <name>`                         | Keep the answers apart: the namespace is part of the cache key, so two namespaces never read each other's entries, and neither reads the default (no namespace).            |
-| `x-dirouter-cache-ttl: <seconds>`                            | Keep this answer that long instead of the configured `ttlSeconds`. `0` means do not store it. At most 30 days, and never more than the organization's cap.                  |
+| Header                                                       | Effect                                                                                                                                                                                                                  |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `x-dirouter-cache: bypass` or `cache-control: no-cache`      | Neither read nor write the cache (unchanged behaviour).                                                                                                                                                                 |
+| `x-dirouter-cache: refresh` or `x-dirouter-cache-refresh: 1` | Skip the lookup, call the provider, and store the fresh answer in place of the old entry, in Valkey and on every replica (see below). The response carries `x-dirouter-cache: refresh`. Bypass wins when both are sent. |
+| `x-dirouter-cache-namespace: <name>`                         | Keep the answers apart: the namespace is part of the cache key, so two namespaces never read each other's entries, and neither reads the default (no namespace).                                                        |
+| `x-dirouter-cache-ttl: <seconds>`                            | Keep this answer that long instead of the configured `ttlSeconds`. `0` means do not store it. At most 30 days, and never more than the organization's cap.                                                              |
 
 - A namespace is 1 to 64 characters of letters, digits, `.`, `_` and `-`. Anything else, and a TTL that is not a whole number from 0 to 2592000, is refused with a 400 before any provider is called.
 - The semantic cache has no namespaces: a request with a namespace never reads or writes it. The TTL header and the organization's cap apply to what is stored in the semantic cache as well.
@@ -70,6 +70,8 @@ Each exact-cache entry is stored under a key that carries its scope: `dirouter:c
 
 Every gateway replica also keeps recent answers in memory. Each one polls the sequence every second, reads the purges it has not seen and drops the matching in-memory entries. A replica that fell further behind than the log reaches drops its whole in-memory cache, and so does a replica that sees the sequence go backwards (Valkey was flushed or restarted without its data, and the purges in between were lost with it). So a purge takes effect on every replica within about a second. A gateway without Valkey (`VALKEY_URL` unset, single-node development only) cannot receive purges.
 
+A forced refresh uses the same log. The replica that served it writes the fresh answer to its memory and to Valkey, then logs a purge of that one entry key (`{ "organizationId": …, "key": "<entry key>" }`, without deleting anything from Valkey). Every other replica drops its in-memory copy of that entry within about a second and reads the fresh answer from Valkey; the refreshing replica keeps its own copy. Refreshes count towards the 1000 purges the log keeps.
+
 If Valkey is down, the API answers 503 and nothing is purged.
 
 ## Dashboard
@@ -78,13 +80,14 @@ The **Response cache** page (Monitor → Response cache) shows, for the chosen r
 
 ## Verification
 
-| Behaviour                                                          | Test                                                                                                                   |
-| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| Force refresh gets a fresh answer and updates the cache            | `apps/gateway/src/cache-control.test.ts` › "force refresh gets a fresh answer and updates the cache" (JSON and stream) |
-| Two namespaces never see each other's answers                      | `apps/gateway/src/cache-control.test.ts` › "two namespaces never see each other's answers"                             |
-| A purge reaches every replica, in Valkey and in memory             | `apps/gateway/src/cache-purge.test.ts` (two gateway instances on one Valkey)                                           |
-| A replica clears its memory when the purge sequence goes backwards | `apps/gateway/src/cache-purge-sync.test.ts` › "clears the in-memory cache when the sequence goes backwards …"          |
-| The TTL cap bounds what is stored                                  | `apps/gateway/src/cache-purge.test.ts` › "stores answers in Valkey under the organization cap …"                       |
-| The API purges by project, model and namespace and logs the purge  | `apps/control-api/src/cache-control/cache-control.integration.test.ts`                                                 |
-| A purge removes semantic entries too (never by namespace)          | `apps/control-api/src/cache-control/cache-control.integration.test.ts` › "purges the semantic cache too …"             |
-| The page shows hit rate and savings, saves the cap, purges         | `apps/dashboard/src/pages/cache.test.tsx`                                                                              |
+| Behaviour                                                          | Test                                                                                                                         |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| Force refresh gets a fresh answer and updates the cache            | `apps/gateway/src/cache-control.test.ts` › "force refresh gets a fresh answer and updates the cache" (JSON and stream)       |
+| Two namespaces never see each other's answers                      | `apps/gateway/src/cache-control.test.ts` › "two namespaces never see each other's answers"                                   |
+| A purge reaches every replica, in Valkey and in memory             | `apps/gateway/src/cache-purge.test.ts` (two gateway instances on one Valkey)                                                 |
+| A refresh on one replica reaches the memory of every other replica | `apps/gateway/src/cache-purge.test.ts` › "a forced refresh on one replica reaches the in-memory copy of every other replica" |
+| A replica clears its memory when the purge sequence goes backwards | `apps/gateway/src/cache-purge-sync.test.ts` › "clears the in-memory cache when the sequence goes backwards …"                |
+| The TTL cap bounds what is stored                                  | `apps/gateway/src/cache-purge.test.ts` › "stores answers in Valkey under the organization cap …"                             |
+| The API purges by project, model and namespace and logs the purge  | `apps/control-api/src/cache-control/cache-control.integration.test.ts`                                                       |
+| A purge removes semantic entries too (never by namespace)          | `apps/control-api/src/cache-control/cache-control.integration.test.ts` › "purges the semantic cache too …"                   |
+| The page shows hit rate and savings, saves the cap, purges         | `apps/dashboard/src/pages/cache.test.tsx`                                                                                    |

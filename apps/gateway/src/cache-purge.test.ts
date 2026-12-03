@@ -208,6 +208,28 @@ describe.skipIf(!VALKEY_URL)('cache purge on every replica (two gateways, one Va
     expect(await chat(1, 'purge me')).toMatchObject({ cache: 'exact', text: 'after-purge' });
   });
 
+  it('a forced refresh on one replica reaches the in-memory copy of every other replica', async () => {
+    await answerWith('stale');
+    // Replica 1 answers first and keeps the entry in memory as well as in Valkey.
+    expect(await chat(1, 'refresh me')).toMatchObject({ cache: null, text: 'stale' });
+    expect(await chat(1, 'refresh me')).toMatchObject({ cache: 'exact', text: 'stale' });
+    expect(await chat(0, 'refresh me')).toMatchObject({ cache: 'exact', text: 'stale' });
+
+    // Replica 0 forces a fresh answer and stores it in its memory and in Valkey.
+    await answerWith('fresh');
+    expect(
+      await chat(0, 'refresh me', { headers: { 'x-dirouter-cache': 'refresh' } }),
+    ).toMatchObject({ cache: 'refresh', text: 'fresh' });
+
+    // Replica 1 drops its in-memory copy and serves the fresh answer from Valkey; replica 0 keeps
+    // serving it too. The provider answers something else from here on, so every 'fresh' below
+    // comes from the cache.
+    await answerWith('provider-again');
+    await eventually(async () => (await chat(1, 'refresh me')).text === 'fresh');
+    expect(await chat(1, 'refresh me')).toMatchObject({ cache: 'exact', text: 'fresh' });
+    expect(await chat(0, 'refresh me')).toMatchObject({ cache: 'exact', text: 'fresh' });
+  }, 15_000);
+
   it('purges by model, project or namespace leave everything else in place', async () => {
     await answerWith('kept');
     await chat(0, 'by model', { model: 'model-one' });

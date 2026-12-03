@@ -20,6 +20,7 @@ import {
   type CachePurge,
   EXACT_CACHE_PREFIX,
   exactCacheEntryKey,
+  invalidateExactCacheEntry,
   purgeMatches,
 } from '@dirouter/shared';
 import type { Redis } from 'ioredis';
@@ -208,6 +209,8 @@ export class ExactCache {
   readonly #maxEntries: number;
   readonly #now: () => number;
   readonly #prefix: string;
+  /** Sequence numbers of the refresh invalidations this replica logged itself. */
+  readonly #ownInvalidations = new Set<number>();
 
   constructor(options: ExactCacheOptions = {}) {
     this.#redis = options.redis;
@@ -235,7 +238,17 @@ export class ExactCache {
     }
   }
 
-  async set(key: string, response: CanonicalResponse, ttlSeconds: number): Promise<void> {
+  /**
+   * Stores an answer here and in Valkey. With `refresh` (a forced refresh, card 43.1) the entry
+   * replaces one other replicas may hold in memory: once Valkey has the fresh answer, the key is
+   * logged like a purge, so every other replica drops its copy and reads the new one from Valkey.
+   */
+  async set(
+    key: string,
+    response: CanonicalResponse,
+    ttlSeconds: number,
+    options: { refresh?: boolean } = {},
+  ): Promise<void> {
     const value = JSON.stringify(response);
     const entry: Entry = { value, expires: this.#now() + ttlSeconds * 1_000 };
     this.#local.delete(key);
@@ -248,6 +261,18 @@ export class ExactCache {
     if (!this.#redis) return;
     try {
       await this.#redis.set(`${this.#prefix}${key}`, value, 'EX', ttlSeconds);
+      if (options.refresh) {
+        const seq = await invalidateExactCacheEntry(this.#redis, key);
+        // This replica already holds the fresh answer: its own poll leaves it in place.
+        if (seq !== undefined) {
+          this.#ownInvalidations.add(seq);
+          // Bounded, in case the poller is not running: the oldest go first.
+          for (const old of this.#ownInvalidations) {
+            if (this.#ownInvalidations.size <= 1_000) break;
+            this.#ownInvalidations.delete(old);
+          }
+        }
+      }
     } catch {
       // Cache write failure is not a request failure.
     }
@@ -261,7 +286,8 @@ export class ExactCache {
    * Drops this replica's in-memory entries a purge covers (card 43.1); control-api has already
    * deleted the Valkey ones. Returns how many were dropped.
    */
-  purgeLocal(purge: CachePurge): number {
+  purgeLocal(purge: CachePurge & { seq?: number }): number {
+    if (purge.seq !== undefined && this.#ownInvalidations.delete(purge.seq)) return 0;
     let dropped = 0;
     for (const key of [...this.#local.keys()])
       if (purgeMatches(key, purge)) {
@@ -274,6 +300,7 @@ export class ExactCache {
   /** Drops every in-memory entry, when this replica cannot tell what was purged. */
   clearLocal(): void {
     this.#local.clear();
+    this.#ownInvalidations.clear();
   }
 }
 

@@ -1637,6 +1637,8 @@ async function runRoute(
   const { config, key, canonical, route, requestId, started, clientGone } = ctx;
   // Namespace and TTL of the answer in the exact cache (card 43.1).
   const cacheNamespace = ctx.cacheDirectives?.namespace ?? '';
+  // A forced refresh replaces an entry other replicas may hold in memory (card 43.1).
+  const refresh = ctx.cacheDirectives?.mode === 'refresh';
   const cacheTtl = { ttlSeconds: ctx.cacheDirectives?.ttlSeconds };
 
   const settings = config.snapshot.settings;
@@ -2137,7 +2139,7 @@ async function runRoute(
         ) {
           const cacheKey = cacheKeyFor(key, canonical, result.candidate.model.id, cacheNamespace);
           const ttl = effectiveTtlSeconds(cacheSettings.exact.ttlSeconds, cacheTtl, key);
-          if (ttl > 0) void deps.cache.set(cacheKey, outcome.response, ttl);
+          if (ttl > 0) void deps.cache.set(cacheKey, outcome.response, ttl, { refresh });
         }
         const semantic = semanticSettingsFor(cacheSettings, key.projectId);
         if (
@@ -2209,6 +2211,7 @@ async function runRoute(
           cacheKeyFor(key, canonical, result.candidate.model.id, cacheNamespace),
           outcome.result.response,
           effectiveTtlSeconds(streamCache.exact.ttlSeconds, cacheTtl, key),
+          { refresh },
         );
       }
       ctx.finishSpan('ok', {
