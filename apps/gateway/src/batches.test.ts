@@ -389,7 +389,12 @@ describe('files and batches', () => {
     try {
       // What the poller or a retrieve does for the time of one refresh.
       const store = gw.jobs.jobs;
-      const held = await store.acquire('batch', created.id, 30_000);
+      // A refresh started by the create may still hold the lock for a moment: wait it out.
+      let held: string | undefined;
+      for (const deadline = Date.now() + 5_000; held === undefined && Date.now() < deadline;) {
+        held = await store.acquire('batch', created.id, 30_000);
+        if (held === undefined) await new Promise((r) => setTimeout(r, 20));
+      }
       expect(held).toBeDefined();
       let released = false;
       const holder = (async () => {
