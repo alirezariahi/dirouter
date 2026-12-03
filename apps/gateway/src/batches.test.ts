@@ -376,6 +376,42 @@ describe('files and batches', () => {
     });
   });
 
+  it('a cancel waits for the lock of a refresh in progress instead of answering a conflict', async () => {
+    const file = await uploadBatch([chatLine('c2', 'gpt-batch', 'cancel me while polled')]);
+    const created = await client.batches.create({
+      input_file_id: file.id,
+      endpoint: '/v1/chat/completions',
+      completion_window: '24h',
+    });
+    // The background poller would take the lock itself; this test holds it instead.
+    await gw.poller.stop();
+    try {
+      // What the poller or a retrieve does for the time of one refresh.
+      const store = gw.jobs.jobs;
+      const held = await store.acquire('batch', created.id, 30_000);
+      expect(held).toBeDefined();
+      let released = false;
+      const holder = (async () => {
+        await new Promise((r) => setTimeout(r, 400));
+        released = true;
+        if (held !== undefined) await store.release('batch', created.id, held);
+      })();
+      const cancelling = await client.batches.cancel(created.id);
+      // The cancel was answered only once the lock was free, and it is recorded.
+      expect(released).toBe(true);
+      expect(cancelling.status).toBe('cancelling');
+      await holder;
+      const done = await waitFor(created.id, ['cancelled']);
+      expect(done.cancelled_at).toBeTruthy();
+      expect(usage.find((e) => e.requestId === created.id)).toMatchObject({
+        status: 'error',
+        errorCode: 'batch_cancelled',
+      });
+    } finally {
+      gw.poller.start();
+    }
+  });
+
   it('the job poller follows a batch nobody polls', async () => {
     const file = await uploadBatch([chatLine('p', 'gpt-batch', 'poll me')]);
     const created = await client.batches.create({

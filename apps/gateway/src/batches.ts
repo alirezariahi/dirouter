@@ -812,6 +812,10 @@ async function retrieve(req: FastifyRequest, reply: FastifyReply, deps: JobsDeps
   return reply.send(batchView(record));
 }
 
+/** How long a cancel waits for the batch's lock, and how often it tries. */
+const CANCEL_LOCK_WAIT_MS = 5_000;
+const CANCEL_LOCK_RETRY_MS = 50;
+
 async function cancel(req: FastifyRequest, reply: FastifyReply, deps: JobsDeps) {
   const record = await owned(req, deps);
   if (TERMINAL.includes(record.status) || record.status === 'cancelling')
@@ -832,12 +836,24 @@ async function cancel(req: FastifyRequest, reply: FastifyReply, deps: JobsDeps) 
       : openaiBatch.cancel(t, record.upstreamId),
   );
   if (res.status >= 300) throw upstreamFailure('Cancelling the batch', res, target.provider);
-  const token = await deps.jobs.acquire('batch', record.id, 30_000);
-  if (token === undefined)
+  // The upstream batch is cancelled from here on. The poller or a retrieve may hold the batch's
+  // lock for the moment of one refresh: wait for it instead of answering a conflict for a cancel
+  // that already happened.
+  const deadline = Date.now() + CANCEL_LOCK_WAIT_MS;
+  let token = await deps.jobs.acquire('batch', record.id, 30_000);
+  while (token === undefined && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, CANCEL_LOCK_RETRY_MS));
+    token = await deps.jobs.acquire('batch', record.id, 30_000);
+  }
+  if (token === undefined) {
+    // Whoever holds the lock read the batch before it was cancelled: have it looked at again as
+    // soon as the lock is free, so the cancelled state is recorded without the client's help.
+    await deps.jobs.schedule('batch', record.id, Date.now());
     throw new DiRouterError('conflict', {
-      message: 'The batch is being updated, retry shortly',
+      message: 'The batch is being cancelled upstream; its state here follows shortly',
       status: 409,
     });
+  }
   try {
     const current = (await deps.jobs.get<BatchRecord>('batch', record.id)) ?? record;
     if (!TERMINAL.includes(current.status)) {
