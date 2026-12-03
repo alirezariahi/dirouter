@@ -7,6 +7,7 @@ export * from './gemini/generate.js';
 export * from './gemini/request.js';
 export * from './guardrails.js';
 export * from './guardrail-engine.js';
+export * from './guardrail-services.js';
 export * from './request-body.js';
 export * from './live.js';
 export * from './canonical.js';

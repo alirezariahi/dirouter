@@ -5,7 +5,20 @@
  * Evaluation is pure and runs on the hot path: no I/O, and regexes are compiled once and cached.
  */
 import type { CanonicalRequest, CanonicalResponse } from './canonical.js';
-import type { GuardrailHit, GuardrailPolicy, GuardrailStage } from './guardrails.js';
+import {
+  externalServiceConfig,
+  judgeConfig,
+  serviceConfigProblem,
+  serviceFailMode,
+  topicConfig,
+  webhookConfig,
+} from './guardrail-services.js';
+import {
+  type GuardrailEvalStage,
+  type GuardrailHit,
+  type GuardrailPolicy,
+  stageCovers,
+} from './guardrails.js';
 
 const EMAIL = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 const CREDIT_CARD = /\b(?:\d[ -]?){13,19}\b/g;
@@ -500,6 +513,24 @@ export function parseJsonAnswer(text: string): { ok: true; value: unknown } | { 
 // Evaluation
 // ---------------------------------------------------------------------------------------------
 
+/** Client-facing message of a fail-closed policy whose call failed, by type. */
+const UNAVAILABLE_MESSAGE: Readonly<Record<string, string>> = {
+  moderation: 'Blocked: content moderation is unavailable, try again shortly',
+  external: 'Blocked: the guardrail service is unavailable, try again shortly',
+  webhook: 'Blocked: the guardrail webhook is unavailable, try again shortly',
+  judge: 'Blocked: the guardrail judge is unavailable, try again shortly',
+  topic: 'Blocked: the topic check is unavailable, try again shortly',
+};
+
+/** Default client-facing message of a block, by type (a policy's `message` wins). */
+const BLOCKED_MESSAGE: Readonly<Record<string, string>> = {
+  moderation: 'Blocked by content moderation',
+  external: 'Blocked by the guardrail service',
+  webhook: 'Blocked by the guardrail webhook',
+  judge: 'Blocked by the guardrail judge',
+  topic: 'Blocked: this topic is outside what this assistant may discuss',
+};
+
 /** Types this engine enforces; any other type in a snapshot is reported as unknown. */
 export const ENFORCED_GUARDRAIL_TYPES: ReadonlySet<string> = new Set([
   'regex',
@@ -510,7 +541,40 @@ export const ENFORCED_GUARDRAIL_TYPES: ReadonlySet<string> = new Set([
   'max_input_tokens',
   'prompt_injection',
   'moderation',
+  'external',
+  'webhook',
+  'judge',
+  'topic',
 ]);
+
+/**
+ * Types judged only by the verdict of a call the gateway makes (cards 23.2, 39.1, 39.2 and 39.5):
+ * the engine applies the verdict, the fail mode and the action.
+ */
+const VERDICT_TYPES: ReadonlySet<string> = new Set([
+  'moderation',
+  'external',
+  'webhook',
+  'judge',
+  'topic',
+]);
+
+/** Types whose verdict can carry replacement text (a webhook's answer, Presidio, Bedrock). */
+const REPLACING_TYPES: ReadonlySet<string> = new Set(['external', 'webhook']);
+
+/** The action the engine carries out: a policy in monitor mode only ever records (card 39.4). */
+export function enforcedAction(policy: Pick<GuardrailPolicy, 'action' | 'mode'>) {
+  return policy.mode === 'monitor' ? 'flag' : policy.action;
+}
+
+/**
+ * Whether a policy needs the whole answer before any of it is released, when it judges the
+ * whole answer: it can block it, or replace it (a webhook or an external service with `redact`).
+ */
+export function holdsAnswer(policy: GuardrailPolicy): boolean {
+  const action = enforcedAction(policy);
+  return action === 'block' || (action === 'redact' && REPLACING_TYPES.has(policy.type));
+}
 
 /**
  * Outcome of the model call a policy needs before it can be evaluated: a `moderation` policy
@@ -524,6 +588,17 @@ export interface ExternalVerdict {
   categories?: string[];
   /** The call failed or timed out; the policy's `failMode` decides what that means. */
   unavailable?: boolean;
+  /**
+   * Replacement text by text segment (`guardrailSegments`), for the segments the service
+   * rewrote: a webhook's `replace` decision or a service that masks (cards 39.1 and 39.2).
+   */
+  replacements?: readonly (string | undefined)[];
+  /** Client-facing message the service chose for a block (a webhook's `message`). */
+  message?: string;
+  /** Sampling left this text unjudged (card 39.5): it passes and is not counted as a call. */
+  skipped?: boolean;
+  /** The verdict came from the result cache (card 39.1). */
+  cached?: boolean;
 }
 
 export type FailMode = 'open' | 'closed';
@@ -593,6 +668,8 @@ export function externalConfigProblem(
   type: string,
   config: Record<string, unknown>,
 ): string | undefined {
+  const service = serviceConfigProblem(type, config);
+  if (service) return service;
   const checkCommon = (c: Record<string, unknown>, at: string): string | undefined => {
     if (
       c.timeoutMs !== undefined &&
@@ -632,32 +709,49 @@ export function externalConfigProblem(
   return undefined;
 }
 
-/** Enabled policies of a stage that need a model call before evaluation. */
+/** Whether a policy makes a call before it can be evaluated (moderation, a service, a model). */
+export function needsCall(policy: Pick<GuardrailPolicy, 'type' | 'config'>): boolean {
+  switch (policy.type) {
+    case 'moderation':
+      return moderationConfig(policy.config) !== undefined;
+    case 'prompt_injection':
+      return injectionClassifier(policy.config) !== undefined;
+    case 'external':
+      return externalServiceConfig(policy.config) !== undefined;
+    case 'webhook':
+      return webhookConfig(policy.config) !== undefined;
+    case 'judge':
+      return judgeConfig(policy.config) !== undefined;
+    case 'topic':
+      return topicConfig(policy.config) !== undefined;
+    default:
+      return false;
+  }
+}
+
+/** Enabled policies of a stage that need a call before evaluation. */
 export function externalPolicies(
   policies: readonly GuardrailPolicy[],
-  stage: Exclude<GuardrailStage, 'both'>,
+  stage: GuardrailEvalStage,
 ): GuardrailPolicy[] {
-  return policies.filter(
-    (p) =>
-      p.enabled &&
-      (p.stage === 'both' || p.stage === stage) &&
-      ((p.type === 'moderation' && moderationConfig(p.config) !== undefined) ||
-        (p.type === 'prompt_injection' && injectionClassifier(p.config) !== undefined)),
-  );
+  return policies.filter((p) => p.enabled && stageCovers(p.stage, stage) && needsCall(p));
+}
+
+/**
+ * The texts the guardrails of a stage look at, one per segment (a message part, a tool result,
+ * a string in tool arguments), in the order a verdict's `replacements` refer to.
+ */
+export function guardrailSegments(
+  input: Pick<GuardrailInput, 'stage' | 'request' | 'response'>,
+): string[] {
+  return targetsFor(input).map((t) => t.get());
 }
 
 /** The text the guardrails of a stage look at, joined; what a moderation model is shown. */
 export function guardrailText(
   input: Pick<GuardrailInput, 'stage' | 'request' | 'response'>,
 ): string {
-  const targets =
-    input.stage === 'request' && input.request
-      ? requestTargets(input.request)
-      : input.stage === 'response' && input.response
-        ? responseTargets(input.response)
-        : [];
-  return targets
-    .map((t) => t.get())
+  return guardrailSegments(input)
     .filter((t) => t !== '')
     .join('\n');
 }
@@ -676,7 +770,11 @@ export interface GuardrailResult {
 }
 
 export interface GuardrailInput {
-  stage: Exclude<GuardrailStage, 'both'>;
+  /**
+   * `request` and `tool_result` read `request`; `response` and `tool_call` read `response`. The
+   * tool stages (card 39.3) see only tool results and tool-call arguments.
+   */
+  stage: GuardrailEvalStage;
   request?: CanonicalRequest;
   response?: CanonicalResponse;
   estimatedInputTokens?: number;
@@ -730,6 +828,99 @@ function requestTargets(request: CanonicalRequest): Target[] {
     });
   });
   return out;
+}
+
+/** Text of the tool results in a request: what tools returned, about to reach the model. */
+function toolResultTargets(request: CanonicalRequest): Target[] {
+  const out: Target[] = [];
+  for (const message of request.messages)
+    for (const part of message.content)
+      if (part.type === 'tool_result')
+        for (const inner of part.content)
+          if (inner.type === 'text')
+            out.push({
+              get: () => inner.text,
+              set: (value) => {
+                inner.text = value;
+              },
+            });
+  return out;
+}
+
+/** Deepest nesting of tool arguments walked; anything deeper is checked as raw JSON. */
+const MAX_ARGUMENT_DEPTH = 32;
+
+/**
+ * Every string in the arguments of a tool call, keys excluded: redaction rewrites the value and
+ * serializes the arguments again, so they stay valid JSON. Arguments that are not JSON (a model
+ * cut off mid-call) are one raw string.
+ */
+export function argumentTargets(
+  read: () => string,
+  write: (value: string) => void,
+): { get: () => string; set: (value: string) => void }[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(read());
+  } catch {
+    return [{ get: read, set: write }];
+  }
+  const out: Target[] = [];
+  const state = { tooDeep: false };
+  const walk = (holder: Record<string | number, unknown>, at: string | number, depth: number) => {
+    const value = holder[at];
+    if (typeof value === 'string') {
+      out.push({
+        get: () => holder[at] as string,
+        set: (next) => {
+          holder[at] = next;
+          write(JSON.stringify(root.value));
+        },
+      });
+      return;
+    }
+    if (depth > MAX_ARGUMENT_DEPTH) {
+      state.tooDeep = true;
+      return;
+    }
+    if (Array.isArray(value))
+      value.forEach((_, i) => {
+        walk(value as never, i, depth + 1);
+      });
+    else if (value !== null && typeof value === 'object')
+      for (const k of Object.keys(value)) walk(value as Record<string, unknown>, k, depth + 1);
+  };
+  const root = { value: parsed };
+  walk(root, 'value', 0);
+  if (state.tooDeep) return [{ get: read, set: write }];
+  return out;
+}
+
+/** Strings in the arguments of the tool calls an answer asks for. */
+function toolCallTargets(response: CanonicalResponse): Target[] {
+  return response.content.flatMap((part) =>
+    part.type === 'tool_call'
+      ? argumentTargets(
+          () => part.arguments,
+          (value) => {
+            part.arguments = value;
+          },
+        )
+      : [],
+  );
+}
+
+function targetsFor(input: Pick<GuardrailInput, 'stage' | 'request' | 'response'>): Target[] {
+  switch (input.stage) {
+    case 'request':
+      return input.request ? requestTargets(input.request) : [];
+    case 'response':
+      return input.response ? responseTargets(input.response) : [];
+    case 'tool_call':
+      return input.response ? toolCallTargets(input.response) : [];
+    case 'tool_result':
+      return input.request ? toolResultTargets(input.request) : [];
+  }
 }
 
 function responseTargets(response: CanonicalResponse): Target[] {
@@ -822,22 +1013,20 @@ export function evaluateGuardrails(
 ): GuardrailResult {
   const result: GuardrailResult = { hits: [], redactions: 0, unknown: [] };
   if (input.collectMatches) result.matches = [];
-  const targets =
-    input.stage === 'request' && input.request
-      ? requestTargets(input.request)
-      : input.stage === 'response' && input.response
-        ? responseTargets(input.response)
-        : [];
+  const targets = targetsFor(input);
 
   const hit = (policy: GuardrailPolicy, matches: number, defaultMessage: string): boolean => {
+    const monitor = policy.mode === 'monitor';
     result.hits.push({
       policyId: policy.id,
       name: policy.name,
       type: policy.type,
       action: policy.action,
       matches,
+      ...(monitor ? { monitor: true } : {}),
     });
-    if (policy.action !== 'block') return false;
+    // Monitor mode (card 39.4): the hit is recorded, the request goes on unchanged.
+    if (policy.action !== 'block' || monitor) return false;
     result.blocked = { policy, message: policy.message ?? defaultMessage };
     return true;
   };
@@ -845,7 +1034,7 @@ export function evaluateGuardrails(
 
   for (const policy of policies) {
     if (!policy.enabled) continue;
-    if (policy.stage !== 'both' && policy.stage !== input.stage) continue;
+    if (!stageCovers(policy.stage, input.stage)) continue;
     if (!ENFORCED_GUARDRAIL_TYPES.has(policy.type)) {
       result.unknown.push(policy);
       continue;
@@ -886,30 +1075,58 @@ export function evaluateGuardrails(
       continue;
     }
 
-    if (policy.type === 'moderation') {
+    if (VERDICT_TYPES.has(policy.type)) {
       // In traffic (verdicts given) a missing one means the call never happened: unavailable, so
       // `failMode` decides. The live test passes no verdicts and only shows the static part.
       const verdict =
         input.external?.get(policy.id) ??
         (input.external ? { flagged: false, unavailable: true } : undefined);
       if (!verdict) continue;
-      const settings = moderationConfig(policy.config);
       if (verdict.unavailable) {
         // Fail-closed: no verdict means no pass. `flag` still only records it.
         if (
-          settings?.failMode === 'closed' &&
-          hit(policy, 1, 'Blocked: content moderation is unavailable, try again shortly')
+          serviceFailMode(policy.type, policy.config) === 'closed' &&
+          hit(policy, 1, UNAVAILABLE_MESSAGE[policy.type] ?? 'Blocked: a guardrail is unavailable')
         )
           return result;
         continue;
       }
       if (!verdict.flagged) continue;
       if (result.matches && verdict.categories) result.matches.push(...verdict.categories);
+      // A replacement (a webhook's answer, a masking service) rewrites the text it covers unless
+      // the policy only flags or monitors; it is not a block.
+      if (verdict.replacements && REPLACING_TYPES.has(policy.type)) {
+        let replaced = 0;
+        if (enforcedAction(policy) !== 'flag')
+          verdict.replacements.forEach((value, i) => {
+            const target = targets[i];
+            if (value === undefined || !target || target.get() === value) return;
+            target.set(value);
+            replaced += 1;
+          });
+        result.redactions += replaced;
+        result.hits.push({
+          policyId: policy.id,
+          name: policy.name,
+          type: policy.type,
+          action: policy.action === 'flag' ? 'flag' : 'redact',
+          matches: Math.max(1, replaced),
+          ...(policy.mode === 'monitor' ? { monitor: true } : {}),
+        });
+        continue;
+      }
       // Redacting a judgement on the whole text has no meaning: `redact` records it like `flag`.
       if (
-        hit(policy, Math.max(1, verdict.categories?.length ?? 0), 'Blocked by content moderation')
-      )
+        hit(
+          policy,
+          Math.max(1, verdict.categories?.length ?? 0),
+          BLOCKED_MESSAGE[policy.type] ?? byName(policy),
+        )
+      ) {
+        // The service's own words (a webhook's `message`) explain the block best.
+        if (verdict.message && result.blocked) result.blocked.message = verdict.message;
         return result;
+      }
       continue;
     }
 
@@ -948,7 +1165,7 @@ export function evaluateGuardrails(
     // Text matchers: regex, pii, secret, keyword.
     const matchers = matchersFor(policy);
     if (matchers.length === 0) continue;
-    const redact = policy.action === 'redact';
+    const redact = enforcedAction(policy) === 'redact';
     let total = 0;
     for (const target of targets) {
       let text = target.get();
@@ -988,15 +1205,15 @@ const STORAGE_SECRET_MATCHERS = SECRET_PATTERNS.map(({ regex }) => ({ re: regex 
 export function redactForStorage(
   policies: readonly GuardrailPolicy[],
   value: unknown,
-  stage: Exclude<GuardrailStage, 'both'>,
+  stage: 'request' | 'response',
 ): { value: unknown; redactions: number } {
   const matchers: { re: RegExp; valid?: (m: string) => boolean }[] = [
     ...policies
       .filter(
         (p) =>
           p.enabled &&
-          p.action === 'redact' &&
-          (p.stage === 'both' || p.stage === stage) &&
+          enforcedAction(p) === 'redact' &&
+          stageCovers(p.stage, stage) &&
           p.type !== 'secret',
       )
       .flatMap((p) => matchersFor(p)),
@@ -1029,19 +1246,34 @@ export function redactForStorage(
 }
 
 /**
- * Policies that apply to a request: those of the key's organization, minus the ones narrowed to
- * another project or another virtual key.
+ * Policies that apply to a request: the platform baseline (card 39.4) first, then those of the
+ * key's organization, minus the ones narrowed to another project or another virtual key. An
+ * organization's stricter copy of a baseline policy (`baselineOf`) takes the baseline's place.
  */
 export function policiesFor(
   policies: readonly GuardrailPolicy[],
   key: { id: string; organizationId: string; projectId: string },
 ): GuardrailPolicy[] {
-  return policies.filter(
-    (policy) =>
-      policy.organizationId === key.organizationId &&
-      (policy.projectId === undefined || policy.projectId === key.projectId) &&
-      (policy.virtualKeyId === undefined || policy.virtualKeyId === key.id),
-  );
+  const own = (policy: GuardrailPolicy) =>
+    policy.organizationId === key.organizationId &&
+    (policy.projectId === undefined || policy.projectId === key.projectId) &&
+    (policy.virtualKeyId === undefined || policy.virtualKeyId === key.id);
+  const baseline: GuardrailPolicy[] = [];
+  const rest: GuardrailPolicy[] = [];
+  let tightened: Set<string> | undefined;
+  for (const policy of policies) {
+    if (policy.baseline) baseline.push(policy);
+    else if (policy.baselineOf !== undefined) {
+      if (policy.organizationId !== key.organizationId) continue;
+      (tightened ??= new Set()).add(policy.baselineOf);
+      baseline.push(policy);
+    } else if (own(policy)) rest.push(policy);
+  }
+  if (baseline.length === 0) return rest;
+  const applied = tightened
+    ? baseline.filter((p) => p.baselineOf !== undefined || !tightened.has(p.id))
+    : baseline;
+  return [...applied, ...rest];
 }
 
 /** Result of evaluating one policy on a sample text (the panel's live test). */
