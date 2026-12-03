@@ -14,6 +14,7 @@ import { routingRequestsEn } from './routing-requests';
 import { billingEn } from './billing';
 import { mcpControlsEn } from './mcp-controls';
 import { mcpPageEn } from './mcp-page';
+import { mcpConnectionsEn } from './mcp-connections';
 import { scopeLimitsEn } from './scope-limits';
 import { upstreamServicesEn } from './upstream-services';
 import { playgroundStreamEn } from './playground-stream';
@@ -281,6 +282,7 @@ export const en: Widen<Messages> = {
   billing: billingEn,
   mcpPage: mcpPageEn,
   mcpControls: mcpControlsEn,
+  mcpConnections: mcpConnectionsEn,
   scopeLimits: scopeLimitsEn,
   upstreamServices: upstreamServicesEn,
   playgroundStream: playgroundStreamEn,

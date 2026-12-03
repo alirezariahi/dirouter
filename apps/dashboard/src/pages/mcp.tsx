@@ -23,6 +23,7 @@ import { formatDate } from '../lib/date';
 import { errorMessage } from '../lib/errors';
 import type { SubmitEvent } from '../lib/form';
 import { type Draft, serverBody, type Transport } from '../lib/mcp';
+import { McpConnectionsSection } from './mcp-connections';
 import { listOf, useFormat } from '../lib/s2-format';
 import { can, currentOrg, useSession } from '../lib/session';
 
@@ -297,6 +298,8 @@ export default function McpPage() {
           </ul>
         )}
       </Section>
+
+      {org ? <McpConnectionsSection base={base} canWrite={canWrite} /> : null}
 
       <Section title={t('mcpPage.agents')} help={t('mcpPage.agentsHelp')}>
         {servers.isPending ? (

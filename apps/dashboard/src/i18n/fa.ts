@@ -13,6 +13,7 @@ import { routingRequestsFa } from './routing-requests';
 import { billingFa } from './billing';
 import { mcpControlsFa } from './mcp-controls';
 import { mcpPageFa } from './mcp-page';
+import { mcpConnectionsFa } from './mcp-connections';
 import { scopeLimitsFa } from './scope-limits';
 import { upstreamServicesFa } from './upstream-services';
 import { playgroundStreamFa } from './playground-stream';
@@ -278,6 +279,7 @@ export const fa = {
   billing: billingFa,
   mcpPage: mcpPageFa,
   mcpControls: mcpControlsFa,
+  mcpConnections: mcpConnectionsFa,
   scopeLimits: scopeLimitsFa,
   upstreamServices: upstreamServicesFa,
   playgroundStream: playgroundStreamFa,
