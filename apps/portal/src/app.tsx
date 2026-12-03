@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useDisplayCurrency } from './lib/cost';
 import { useI18n } from './lib/i18n';
 import { usePublicText } from './lib/i18n-public';
+import { useConnectionsText } from './lib/i18n-connections';
 import { Link } from './lib/link';
 import { slugFromPath } from './lib/model-path';
 import { useReferralClaim } from './lib/referral';
@@ -15,6 +16,7 @@ import { AuthPage, OAuthCallbackPage } from './pages/auth';
 import { BillingPage } from './pages/billing';
 import { ComparePage } from './pages/compare';
 import { ByokPage } from './pages/byok';
+import { ConnectionsPage } from './pages/connections';
 import { HomePage } from './pages/home';
 import { InvoicesPage } from './pages/invoices';
 import { KeysPage } from './pages/keys';
@@ -30,6 +32,7 @@ import { UsagePage } from './pages/usage';
 export function App() {
   const { t, toggle } = useI18n();
   const p = usePublicText();
+  const connections = useConnectionsText();
   const displayCurrency = useDisplayCurrency();
   const path = usePath();
   const [ready, setReady] = useState(false);
@@ -59,6 +62,7 @@ export function App() {
         ['/app/keys', t.keys],
         ['/app/usage', t.usage],
         ['/app/byok', t.byok],
+        ['/app/connections', connections.nav],
         ['/app/billing', t.billing],
         ['/app/invoices', t.invoices],
         [
@@ -106,6 +110,8 @@ export function App() {
             <UsagePage />
           ) : path === '/app/byok' ? (
             <ByokPage />
+          ) : path === '/app/connections' ? (
+            <ConnectionsPage />
           ) : path === '/app/invoices' ? (
             <InvoicesPage />
           ) : path === '/app/notifications' ? (
