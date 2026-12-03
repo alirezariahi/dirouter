@@ -14,6 +14,8 @@ import {
   ConfigSnapshot,
   type ConfigSnapshotInput,
   GatewaySettings,
+  type GuardrailAction,
+  type GuardrailStage,
   type LimitScopeKind,
   type ModelPricing,
   type RepairKind,
@@ -146,6 +148,16 @@ function policyOf(value: unknown): { requestPolicy?: RequestPolicy } {
     : {};
 }
 
+const ACTION_RANK: Record<GuardrailAction, number> = { flag: 0, redact: 1, block: 2 };
+
+/** The stronger of a baseline guardrail's action and an organization's override (card 39.4). */
+export function stricterAction(
+  base: GuardrailAction,
+  override: GuardrailAction | null,
+): GuardrailAction {
+  return override && ACTION_RANK[override] > ACTION_RANK[base] ? override : base;
+}
+
 @Injectable()
 export class SnapshotService implements OnModuleInit, OnModuleDestroy {
   #timer: NodeJS.Timeout | undefined;
@@ -241,7 +253,16 @@ export class SnapshotService implements OnModuleInit, OnModuleDestroy {
       db.project.findMany({ select: { id: true, teamId: true } }),
       db.budget.findMany({ orderBy: { id: 'asc' } }),
       db.rateLimitPolicy.findMany({ orderBy: { id: 'asc' } }),
-      db.guardrailPolicy.findMany({ where: { enabled: true }, orderBy: { id: 'asc' } }),
+      // Baseline policies (card 39.4) only count from the platform organization, with the
+      // organizations' stricter settings of them.
+      db.guardrailPolicy.findMany({
+        where: { enabled: true },
+        orderBy: { id: 'asc' },
+        include: {
+          organization: { select: { isPlatform: true } },
+          baselineOverrides: { orderBy: { organizationId: 'asc' } },
+        },
+      }),
       // Prepaid organizations (card 19.1): their keys carry the wallet to reserve credit from.
       db.wallet.findMany({
         where: { kind: 'CUSTOMER', organization: { prepaid: true, deletedAt: null } },
@@ -554,20 +575,45 @@ export class SnapshotService implements OnModuleInit, OnModuleDestroy {
           ...(blocked.has(id) ? { blocked: true } : {}),
         };
       }),
-      guardrails: guardrails.map((g) => ({
-        id: g.id,
-        organizationId: g.organizationId,
-        name: g.name,
-        enabled: g.enabled,
-        stage: g.stage as 'request' | 'response' | 'both',
-        type: g.type as never,
-        action: g.action as never,
-        config: g.config as Record<string, unknown>,
-        ...(g.message ? { message: g.message } : {}),
-        // Optional narrowing to one key or project; without these the policy covers the organization.
-        ...(g.virtualKeyId ? { virtualKeyId: g.virtualKeyId } : {}),
-        ...(g.projectId ? { projectId: g.projectId } : {}),
-      })),
+      guardrails: guardrails.flatMap((g) => {
+        const baseline = g.baseline && g.organization.isPlatform;
+        const policy = {
+          id: g.id,
+          organizationId: g.organizationId,
+          name: g.name,
+          enabled: g.enabled,
+          stage: g.stage as GuardrailStage,
+          type: g.type as never,
+          action: g.action as GuardrailAction,
+          config: g.config as Record<string, unknown>,
+          ...(g.message ? { message: g.message } : {}),
+          // Optional narrowing to one key or project; without these the policy covers the organization.
+          ...(g.virtualKeyId && !baseline ? { virtualKeyId: g.virtualKeyId } : {}),
+          ...(g.projectId && !baseline ? { projectId: g.projectId } : {}),
+          // Sprint 7: absent fields keep the image (and its checksum) as it was for old policies.
+          ...(g.mode === 'monitor' ? { mode: 'monitor' as const } : {}),
+          ...(baseline ? { baseline: true } : {}),
+          ...(g.secretEnc ? { secret: g.secretEnc } : {}),
+        };
+        if (!baseline) return [policy];
+        // An organization's stricter copy (card 39.4): the stronger of the two settings, so a
+        // later change of the baseline is never weakened by an older override.
+        return [
+          policy,
+          ...g.baselineOverrides.map((o) => {
+            const { baseline: _baseline, mode: _mode, ...rest } = policy;
+            const action = stricterAction(policy.action, o.action as GuardrailAction | null);
+            const enforced = o.mode === 'enforce' || g.mode !== 'monitor';
+            return {
+              ...rest,
+              organizationId: o.organizationId,
+              baselineOf: g.id,
+              action,
+              ...(enforced ? {} : { mode: 'monitor' as const }),
+            };
+          }),
+        ];
+      }),
       settings: await this.gatewaySettings(),
       ...(platformId ? { platformOrganizationId: platformId } : {}),
       // MCP gateway (card 20.1); headers stay encrypted, the gateway decrypts them.

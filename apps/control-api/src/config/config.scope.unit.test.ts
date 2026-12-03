@@ -176,3 +176,99 @@ describe('mergeOrgSlice', () => {
     expect(merged.checksum).toBeUndefined();
   });
 });
+
+describe('guardrails in an import (cards 39.1, 39.2 and 39.4)', () => {
+  const withGuardrails = () => ({
+    ...image(),
+    guardrails: [
+      {
+        id: 'grd_base',
+        organizationId: 'org_platform',
+        baseline: true,
+        type: 'secret',
+        action: 'redact',
+      },
+      {
+        id: 'grd_base',
+        organizationId: 'org_a',
+        baselineOf: 'grd_base',
+        type: 'secret',
+        action: 'block',
+      },
+      { id: 'grd_hook', organizationId: 'org_a', type: 'webhook', secret: 'v1.HOOK' },
+    ],
+  });
+
+  it('hides guardrail secrets and round-trips its own export with the stricter copy', () => {
+    const view = orgView(withGuardrails(), 'org_a');
+    expect(JSON.stringify(view)).not.toContain('v1.HOOK');
+    const result = prepareImport(view, withGuardrails(), 'org_a', owned);
+    expect(result.problems).toEqual([]);
+    expect(result.slice?.guardrails).toEqual(
+      expect.arrayContaining(sliceForOrg(withGuardrails(), 'org_a').guardrails as unknown[]),
+    );
+  });
+
+  it('cannot make a policy a baseline, or weaken or drop a stricter copy of one', () => {
+    const doc = orgView(withGuardrails(), 'org_a');
+    const guardrails = doc.guardrails as Record<string, unknown>[];
+    const promoted = prepareImport(
+      {
+        ...doc,
+        guardrails: [...guardrails, { id: 'grd_new', organizationId: 'org_a', baseline: true }],
+      },
+      withGuardrails(),
+      'org_a',
+      owned,
+    );
+    expect(promoted.problems.map((p) => p.path)).toEqual(['guardrails.2.baseline']);
+    // A weaker copy in the document is ignored: the stored stricter copy is kept.
+    const weakened = prepareImport(
+      {
+        ...doc,
+        guardrails: guardrails.map((g) =>
+          g.baselineOf ? { ...g, action: 'flag', mode: 'monitor' } : g,
+        ),
+      },
+      withGuardrails(),
+      'org_a',
+      owned,
+    );
+    expect(weakened.problems).toEqual([]);
+    const kept = (weakened.slice?.guardrails as Record<string, unknown>[]).filter(
+      (g) => g.baselineOf,
+    );
+    expect(kept).toEqual([expect.objectContaining({ action: 'block' })]);
+    const dropped = prepareImport(
+      { ...doc, guardrails: guardrails.filter((g) => !g.baselineOf) },
+      withGuardrails(),
+      'org_a',
+      owned,
+    );
+    expect((dropped.slice?.guardrails as Record<string, unknown>[]).some((g) => g.baselineOf)).toBe(
+      true,
+    );
+    const forged = prepareImport(
+      {
+        ...doc,
+        guardrails: [
+          { id: 'grd_x', organizationId: 'org_a', baselineOf: 'grd_base', action: 'flag' },
+        ],
+      },
+      withGuardrails(),
+      'org_a',
+      owned,
+    );
+    expect(forged.problems.map((p) => p.path)).toEqual(['guardrails.0.baselineOf']);
+    const secret = prepareImport(
+      {
+        ...doc,
+        guardrails: guardrails.map((g) => (g.secret ? { ...g, secret: 'v1.EVIL' } : g)),
+      },
+      withGuardrails(),
+      'org_a',
+      owned,
+    );
+    expect(secret.problems.map((p) => p.path)).toEqual(['guardrails.1.secret']);
+  });
+});

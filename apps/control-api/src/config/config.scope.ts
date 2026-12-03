@@ -74,6 +74,10 @@ export function orgView(snapshot: unknown, organizationId: string): Json {
     ...key,
     hash: SECRET_PLACEHOLDER,
   }));
+  // Guardrail service credentials and webhook secrets (cards 39.1 and 39.2).
+  slice.guardrails = (slice.guardrails as Json[]).map((guardrail) =>
+    guardrail.secret !== undefined ? { ...guardrail, secret: SECRET_PLACEHOLDER } : guardrail,
+  );
   return slice;
 }
 
@@ -133,6 +137,8 @@ export function prepareImport(
     ));
   for (const key of ['providers', 'models', 'combos', 'virtualKeys', 'guardrails'] as const)
     items(document, key).forEach((item, index) => {
+      // A stricter copy of a baseline guardrail keeps the baseline's id (checked in step 7).
+      if (key === 'guardrails' && item.baselineOf !== undefined) return;
       if (foreignIds(key).has(String(item.id)))
         problem(`${key}.${String(index)}.id`, 'id is already used by another organization');
     });
@@ -260,8 +266,32 @@ export function prepareImport(
       problem(`guardrails.${String(index)}.projectId`, 'unknown project');
   });
 
+  // 7. Guardrails (card 39.4): whether a policy is a platform baseline, and an organization's
+  // stricter copies of the baseline, are managed through the guardrails API only. A document
+  // cannot make a policy a baseline (it would apply to every organization), nor bring, change or
+  // drop a stricter copy (it could weaken the baseline). Secrets keep their stored ciphertext.
+  const storedGuardrails = new Map(
+    (mine.guardrails as Json[]).map((guardrail) => [String(guardrail.id), guardrail]),
+  );
+  const guardrails = items(document, 'guardrails').flatMap((guardrail, index) => {
+    const path = `guardrails.${String(index)}`;
+    const stored = storedGuardrails.get(String(guardrail.id));
+    if (guardrail.baselineOf !== undefined) {
+      if (stored?.baselineOf !== guardrail.baselineOf)
+        problem(`${path}.baselineOf`, 'baseline overrides are set through the guardrails API');
+      return [];
+    }
+    if ((guardrail.baseline === true) !== (stored?.baseline === true))
+      problem(`${path}.baseline`, 'baseline guardrails are managed through the guardrails API');
+    const { secret, ...rest } = guardrail;
+    if (secret !== undefined && secret !== SECRET_PLACEHOLDER && secret !== stored?.secret)
+      problem(`${path}.secret`, 'secrets cannot be changed through import');
+    return [{ ...rest, ...(stored?.secret !== undefined ? { secret: stored.secret } : {}) }];
+  });
+  guardrails.push(...(mine.guardrails as Json[]).filter((g) => g.baselineOf !== undefined));
+
   if (problems.length > 0) return { problems };
-  const slice: Json = { ...document, providers, virtualKeys };
+  const slice: Json = { ...document, providers, virtualKeys, guardrails };
   for (const key of ORG_ARRAYS) slice[key] = items(slice, key);
   return { slice, problems };
 }
