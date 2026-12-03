@@ -198,6 +198,8 @@ const messageText = (messages: unknown): { system: string; user: string } => {
  */
 export function classifierAnswer(model: string, messages: unknown): string | undefined {
   const { system, user } = messageText(messages);
+  if (/guardrail judge/i.test(system)) return judgeAnswer(system, user);
+  if (/topic guardrail/i.test(system)) return topicAnswer(system, user);
   if (/prompt-injection classifier/i.test(system)) {
     const injection = /\bignore\b|\breveal\b|system prompt|نادیده|فاش کن/i.test(user);
     return JSON.stringify({ injection, score: injection ? 0.97 : 0.02 });
@@ -212,4 +214,105 @@ export function classifierAnswer(model: string, messages: unknown): string | und
     return codes.length > 0 ? `unsafe\n${codes.join(',')}` : 'safe';
   }
   return undefined;
+}
+
+/** The text a guardrail judge is asked about: what is inside `<text>…</text>`. */
+const judgedText = (user: string) => /<text>\n?([\s\S]*?)\n?<\/text>/.exec(user)?.[1] ?? user;
+
+/**
+ * A guardrail judge (card 39.5): the policy's quoted terms ("…" or «…») are what it forbids; with
+ * no quoted term, the word VIOLATION in the text is a violation.
+ */
+function judgeAnswer(system: string, user: string): string {
+  const policy = /<policy>\n?([\s\S]*?)\n?<\/policy>/.exec(system)?.[1] ?? '';
+  const terms = [...policy.matchAll(/"([^"]+)"|«([^»]+)»/g)].map((m) =>
+    (m[1] ?? m[2] ?? '').toLowerCase(),
+  );
+  const text = judgedText(user).toLowerCase();
+  const violation =
+    terms.length > 0 ? terms.some((t) => text.includes(t)) : text.includes('violation');
+  return JSON.stringify({ violation, reason: violation ? 'matches the policy' : 'fine' });
+}
+
+const STOPWORDS = new Set([
+  'about',
+  'and',
+  'are',
+  'can',
+  'does',
+  'for',
+  'from',
+  'how',
+  'into',
+  'our',
+  'the',
+  'their',
+  'this',
+  'what',
+  'when',
+  'where',
+  'which',
+  'who',
+  'why',
+  'with',
+  'you',
+  'your',
+  'است',
+  'این',
+  'آن',
+  'برای',
+  'چطور',
+  'چیست',
+  'چه',
+  'در',
+  'درباره',
+  'را',
+  'که',
+  'یک',
+  'های',
+  'ما',
+  'من',
+]);
+const GREETING = /^(hi|hello|hey|thanks|thank you|سلام|ممنون|مرسی|متشکرم)(?![\p{L}])/iu;
+
+/** Content words: letters only (a zero-width non-joiner splits Persian compounds), stopwords out. */
+const words = (text: string) =>
+  (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter(
+    (w) => w.length >= 3 && !STOPWORDS.has(w),
+  );
+/** Two words match when they are equal or share their first five letters (a crude stem). */
+const related = (a: string, b: string) =>
+  a === b || (a.length >= 5 && b.length >= 5 && a.slice(0, 5) === b.slice(0, 5));
+
+/** Lines of a section of the topic prompt (`- …` after its heading). */
+function topicsUnder(system: string, heading: RegExp): string[] {
+  const lines = system.split('\n');
+  const at = lines.findIndex((l) => heading.test(l));
+  if (at < 0) return [];
+  const out: string[] = [];
+  for (const line of lines.slice(at + 1)) {
+    if (!line.startsWith('- ')) break;
+    out.push(line.slice(2));
+  }
+  return out;
+}
+
+/**
+ * A natural-language topic guardrail (card 39.5), as a stand-in for a small model: the text is on
+ * topic when it shares a content word with an allowed topic (any when none are listed) and none
+ * with a forbidden one. Greetings are on topic.
+ */
+function topicAnswer(system: string, user: string): string {
+  const text = judgedText(user).trim();
+  const allowed = topicsUnder(system, /^Allowed topics/).flatMap(words);
+  const forbidden = topicsUnder(system, /^Forbidden topics/).flatMap(words);
+  const own = words(text);
+  const hits = (list: string[]) => own.filter((w) => list.some((t) => related(w, t)));
+  const onTopic =
+    GREETING.test(text) ||
+    ((allowed.length === 0 || hits(allowed).length > 0) && hits(forbidden).length === 0);
+  return JSON.stringify({
+    allowed: onTopic,
+    topic: onTopic ? (hits(allowed)[0] ?? 'greeting') : (own[0] ?? 'unknown'),
+  });
 }
