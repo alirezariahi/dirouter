@@ -104,7 +104,7 @@ export async function targetFor(
   credentialId: string,
   signal?: AbortSignal,
 ): Promise<UpstreamTarget> {
-  const provider = config.snapshot.providers.find((p) => p.id === providerId);
+  const provider = config.router.index.providersById.get(providerId);
   const credential = provider?.credentials.find((c) => c.id === credentialId);
   if (!provider || !credential)
     throw new DiRouterError('upstream_error', {

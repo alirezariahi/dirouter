@@ -661,7 +661,7 @@ async function finish(
   };
   if (record.kind === 'anthropic') {
     if (record.status !== 'failed') {
-      const model = config.snapshot.models.find((m) => m.id === record.modelId);
+      const model = config.router.index.modelsById.get(record.modelId);
       converted = convertAnthropicResults(
         await text(anthropicBatch.results(t, record.upstreamId, state.resultsUrl)),
         {
@@ -723,8 +723,8 @@ function servedCandidate(
   config: NonNullable<JobsDeps['store']['current']>,
   record: BatchRecord,
 ): Candidate | undefined {
-  const model = config.snapshot.models.find((m) => m.id === record.modelId);
-  const provider = config.snapshot.providers.find((p) => p.id === record.providerId);
+  const model = config.router.index.modelsById.get(record.modelId);
+  const provider = config.router.index.providersById.get(record.providerId);
   const credential = provider?.credentials.find((c) => c.id === record.credentialId);
   return model && provider && credential ? { model, provider, credential } : undefined;
 }

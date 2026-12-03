@@ -2117,8 +2117,8 @@ async function runRoute(
   // Each provider/model attempt has its own; the final request attribution comes from the event.
   for (const item of result.attempts) {
     if (item.outcome === 'skipped') continue;
-    const provider = config.snapshot.providers.find((p) => p.id === item.providerId);
-    const model = config.snapshot.models.find((m) => m.id === item.modelId);
+    const provider = config.router.index.providersById.get(item.providerId);
+    const model = config.router.index.modelsById.get(item.modelId);
     deps.metrics?.observeAttempt({
       provider: provider?.slug ?? item.providerId,
       model: model?.slug ?? item.modelId,
@@ -2353,8 +2353,9 @@ async function runRoute(
       ? result.value.usageEstimated
       : result.value.result.usageEstimated
     : false;
-  const resolvedModel = config.snapshot.models.find((m) => m.id === candidate?.model.id);
-  const resolvedProvider = config.snapshot.providers.find((p) => p.id === candidate?.provider.id);
+  const resolvedModel = candidate && config.router.index.modelsById.get(candidate.model.id);
+  const resolvedProvider =
+    candidate && config.router.index.providersById.get(candidate.provider.id);
   const { costUsd, chargeUsd } = emitUsageEvent(deps, config, {
     clientRequestId: clientRequestIdOf(req.headers),
     ...(ctx.attribution ? { attribution: ctx.attribution } : {}),
