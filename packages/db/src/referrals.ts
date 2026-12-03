@@ -14,6 +14,10 @@
  * - `settleReferral` compares that base with the base already rewarded: a larger base grants the
  *   percentage of the difference (within the cap per referral), a smaller one (a refund) takes
  *   the same share of the reward back from what the referrer has not spent yet.
+ * - What a refund calls back but the referrer has already spent stays on the referral as a debt
+ *   (`rewardDebtUsd`). A later reward covers the debt first and only the rest is granted, so
+ *   paying, spending the reward and refunding, again and again, earns one reward and no more:
+ *   the reward still held plus the debt never exceeds the cap, over the referral's whole life.
  *
  * Abuse: a referral whose two organizations share a member is blocked, and nothing is granted
  * while either side has no owner with a verified email (it is granted once both have).
@@ -113,6 +117,20 @@ export function referralReward(input: RewardInput): { baseUsd: string; deltaUsd:
     delta = (rewarded * base) / before - rewarded;
   }
   return { baseUsd: fromUnits(base), deltaUsd: fromUnits(delta) };
+}
+
+/**
+ * A reward that was earned while the referral still owes a reward a refund could not take back:
+ * the debt is covered first and only what is left of the reward is granted.
+ */
+export function coverRewardDebt(
+  rewardUsd: string,
+  debtUsd: string,
+): { grantUsd: string; debtUsd: string } {
+  const reward = toUnits(rewardUsd);
+  const debt = toUnits(debtUsd);
+  const covered = reward < debt ? reward : debt;
+  return { grantUsd: fromUnits(reward - covered), debtUsd: fromUnits(debt - covered) };
 }
 
 export interface ReferralSettlement {
@@ -224,6 +242,20 @@ export async function settleReferral(
         (await hasVerifiedOwner(tx, referral.referrerOrganizationId));
       // Not yet: the base stays unrewarded, so a later run grants it once both are verified.
       if (!eligible) return nothing(referral.status);
+      // A reward a refund could not take back is still owed: this one pays it off first.
+      const settled = coverRewardDebt(deltaUsd, referral.rewardDebtUsd.toFixed(8));
+      const grant = toUnits(settled.grantUsd);
+      const books = {
+        status: 'qualified',
+        qualifiedAt: referral.qualifiedAt ?? now,
+        rewardBaseUsd: baseUsd,
+        rewardedUsd: fromUnits(toUnits(referral.rewardedUsd.toFixed(8)) + delta),
+        rewardDebtUsd: settled.debtUsd,
+      };
+      if (grant === 0n) {
+        await tx.referral.update({ where: { id: referralId }, data: books });
+        return nothing('qualified');
+      }
       const granted = await grantCreditInTransaction(tx, {
         walletId: wallet.id,
         source: 'referral',
@@ -233,13 +265,13 @@ export async function settleReferral(
         idempotencyKey: `referral:${referralId}:${String(sequence)}`,
         description: 'Referral reward',
         metadata: { referralId, baseUsd, basis: terms.basis, percent: terms.rewardPercent },
-        funding: [{ walletId: SYSTEM_WALLETS.promo, amountUsd: fromUnits(-delta) }],
+        funding: [{ walletId: SYSTEM_WALLETS.promo, amountUsd: fromUnits(-grant) }],
       });
       await tx.referralReward.create({
         data: {
           id: `rrw_${granted.transactionId.slice(4)}`,
           referralId,
-          amountUsd: deltaUsd,
+          amountUsd: settled.grantUsd,
           baseUsd,
           transactionId: granted.transactionId,
           grantId: granted.grantId,
@@ -248,13 +280,16 @@ export async function settleReferral(
       await tx.referral.update({
         where: { id: referralId },
         data: {
-          status: 'qualified',
-          qualifiedAt: referral.qualifiedAt ?? now,
-          rewardBaseUsd: baseUsd,
-          rewardedUsd: fromUnits(toUnits(referral.rewardedUsd.toFixed(8)) + delta),
+          ...books,
+          grantedTotalUsd: fromUnits(toUnits(referral.grantedTotalUsd.toFixed(8)) + grant),
         },
       });
-      return { referralId, status: 'qualified', deltaUsd, wallets: granted.wallets };
+      return {
+        referralId,
+        status: 'qualified',
+        deltaUsd: settled.grantUsd,
+        wallets: granted.wallets,
+      };
     }
 
     if (delta < 0n) {
@@ -300,12 +335,15 @@ export async function settleReferral(
           },
         });
       }
-      // The books follow the base even when part of the reward was already spent.
+      // The books follow the base even when part of the reward was already spent; that part is
+      // kept as a debt, so the cap does not open again for it.
       await tx.referral.update({
         where: { id: referralId },
         data: {
           rewardBaseUsd: baseUsd,
           rewardedUsd: fromUnits(toUnits(referral.rewardedUsd.toFixed(8)) + delta),
+          rewardDebtUsd: fromUnits(toUnits(referral.rewardDebtUsd.toFixed(8)) - delta - taken),
+          takenBackTotalUsd: fromUnits(toUnits(referral.takenBackTotalUsd.toFixed(8)) + taken),
         },
       });
       return { referralId, status: referral.status, deltaUsd: fromUnits(-taken), wallets };

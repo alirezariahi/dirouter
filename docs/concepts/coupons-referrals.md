@@ -60,6 +60,9 @@ The reward is never taken from a promise; it is derived again from the books eve
 1. **Paid** is the sum of the referred organization's completed payments through a payment provider, minus its refunds. Gift codes, welcome credit, gift credit and manual credit are not payments and count for nothing.
 2. While **paid** is below `minTopupUsd` the reward base is zero. Once it reaches the threshold, the base is everything paid so far (`topup`), or the usage paid from plain credit, never more than was paid (`usage`; usage paid by credit grants is left out).
 3. If the base grew since the last settlement, the referrer receives `rewardPercent` of the difference, within `maxRewardUsd`. If it shrank (a refund), the same share of the reward is taken back from what the referrer has not spent yet.
+4. What a refund calls back but the referrer has **already spent** is not forgotten: it stays on the referral as a debt (`rewardDebtUsd`). The next reward the referral earns covers the debt first, and only what is left of it is granted.
+
+Each referral keeps a lifetime record next to the current figures: `grantedTotalUsd` (everything ever granted), `takenBackTotalUsd` (everything really taken back) and `rewardDebtUsd`. The reward the referrer holds or has spent is always `grantedTotalUsd − takenBackTotalUsd`, which equals `rewardedUsd + rewardDebtUsd` and never exceeds `maxRewardUsd`. The individual postings are the rows of `referral_rewards`.
 
 The reward is **credit that cannot be withdrawn**: a credit grant with source `referral`, funded by `promo` (ledger kind `gift`, key `referral:<id>:<n>`). It pays for usage only; it cannot be refunded and cannot pay a plan fee. Taking a reward back is a balanced posting too (`referral-clawback:<id>:<n>`, wallet to `promo`).
 
@@ -69,7 +72,7 @@ Settlement runs right after each payment is credited and each refund completes, 
 
 - **Self-referral.** Claiming one's own code is refused, and so is claiming the code of an organization that shares a member with the claimer. Every refusal has the same answer and is written to the audit log (`billing.referral_refused`). If a person joins both organizations later, the referral is found at the next settlement and marked `blocked`; a blocked referral earns nothing.
 - **Unverified accounts.** Nothing is granted while the referred organization or the referrer has no owner with a verified email (card 23.4). The base stays unrewarded, so the reward arrives once both are verified.
-- **Paying and refunding.** A refund lowers what was paid, so the reward shrinks with it; a refund that takes the total below the threshold takes the whole reward back, as far as it is unspent.
+- **Paying and refunding.** A refund lowers what was paid, so the reward shrinks with it; a refund that takes the total below the threshold takes the whole reward back, as far as it is unspent. The spent part becomes the referral's debt, so paying again after a refund earns nothing until the new reward exceeds that debt. Paying, spending the reward and refunding in a loop therefore earns one reward, not one per round, and the cap is a cap over the referral's whole life.
 - **Free credit.** Only provider payments count. On the `usage` basis the base can never exceed what was paid, and usage paid by grants is ignored, so gift or welcome credit cannot be turned into a reward.
 
 Not covered: two unrelated-looking accounts of one person with different verified emails that really pay. The threshold and the cap bound what that can earn.
@@ -108,6 +111,7 @@ Operator (platform organization only):
 | The referral reward is paid only after the referred organization really tops up | `growth.integration.test.ts` › "the referral reward is paid only after the referred organization really tops up"; `packages/db/src/growth.test.ts` |
 | Abuse: self-referral earns nothing                                              | `growth.integration.test.ts` › "abuse: self-referral earns nothing"                                                                                |
 | Abuse: an unverified account earns nothing                                      | `growth.integration.test.ts` › "abuse: an unverified account earns nothing until its email is verified"                                            |
+| Abuse: a pay, spend, refund loop earns one reward                               | `growth.integration.test.ts` › "abuse: paying, spending the reward and refunding again and again earns one reward"                                 |
 | Coupon limits and expiry                                                        | `growth.integration.test.ts` › the `coupons` block                                                                                                 |
 
 The integration test is `apps/control-api/src/billing/growth.integration.test.ts`.

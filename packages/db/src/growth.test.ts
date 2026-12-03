@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { couponDiscount } from './coupons.js';
-import { referralReward } from './referrals.js';
+import { coverRewardDebt, referralReward } from './referrals.js';
 
 describe('coupon discount (card 35.5)', () => {
   const percent = (value: string, maxDiscountUsd: string | null = null) => ({
@@ -99,6 +99,15 @@ describe('referral reward (card 35.5)', () => {
       baseUsd: '0.00000000',
       deltaUsd: '-3.00000000',
     });
+  });
+
+  it('a reward first covers what an earlier refund could not take back', () => {
+    // Nothing owed: the whole reward is granted.
+    expect(coverRewardDebt('2', '0')).toEqual({ grantUsd: '2.00000000', debtUsd: '0.00000000' });
+    // 3 owed, 8 earned: 5 is granted and the debt is gone.
+    expect(coverRewardDebt('8', '3')).toEqual({ grantUsd: '5.00000000', debtUsd: '0.00000000' });
+    // 2 owed, 0.5 earned: nothing is granted and 1.5 is still owed.
+    expect(coverRewardDebt('0.5', '2')).toEqual({ grantUsd: '0.00000000', debtUsd: '1.50000000' });
   });
 
   it('on the usage basis the base is the paid credit that was spent, never more than was paid', () => {

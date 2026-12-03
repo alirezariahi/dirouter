@@ -432,6 +432,127 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)(
         await referralSettings({ basis: 'topup', rewardPercent: '10', maxRewardUsd: '0' });
       });
 
+      it('abuse: paying, spending the reward and refunding again and again earns one reward', async () => {
+        await referralSettings({
+          basis: 'topup',
+          rewardPercent: '10',
+          minTopupUsd: '5',
+          maxRewardUsd: '2',
+        });
+        const referrer = await org();
+        const code = String((await referral(referrer)).code);
+        const friend = await org();
+        await claim(friend, code);
+        const books = async () => {
+          const row = await t.db.referral.findUniqueOrThrow({
+            where: { referredOrganizationId: friend.id },
+          });
+          return {
+            rewarded: row.rewardedUsd.toFixed(2),
+            debt: row.rewardDebtUsd.toFixed(2),
+            granted: row.grantedTotalUsd.toFixed(2),
+            takenBack: row.takenBackTotalUsd.toFixed(2),
+          };
+        };
+        const refundAll = async (paymentId: string) =>
+          (await admin<{ status: string }>('POST', 'refunds', { paymentId })).body.status;
+
+        // Round one: 100 paid, the capped reward of 2 arrives and the referrer spends all of it.
+        const first = await pay(friend, { amountUsd: '100' });
+        expect(await t.balance(referrer.id)).toBe('2.00000000');
+        const wallet = await t.db.wallet.findUniqueOrThrow({
+          where: { organizationId: referrer.id },
+        });
+        await chargeUsage(t.db, {
+          requestId: `req_growth_farm_${referrer.id}`,
+          walletId: wallet.id,
+          amountUsd: '2',
+        });
+        // The payment is refunded: nothing is left to take back, so the 2 stay owed.
+        expect(await refundAll(first.paymentId)).toBe('succeeded');
+        expect(await books()).toEqual({
+          rewarded: '0.00',
+          debt: '2.00',
+          granted: '2.00',
+          takenBack: '0.00',
+        });
+
+        // Round two: the same money is paid again. The reward it earns pays off the debt.
+        const second = await pay(friend, { amountUsd: '100' });
+        expect(await t.balance(referrer.id)).toBe('0.00000000');
+        expect(await books()).toEqual({
+          rewarded: '2.00',
+          debt: '0.00',
+          granted: '2.00',
+          takenBack: '0.00',
+        });
+        // Refunded again and paid a third time: still nothing new.
+        expect(await refundAll(second.paymentId)).toBe('succeeded');
+        expect((await books()).debt).toBe('2.00');
+        await pay(friend, { amountUsd: '100' });
+        await settle();
+        expect(await t.balance(referrer.id)).toBe('0.00000000');
+
+        // Over its whole life the referral paid out its cap once.
+        const rewards = await t.db.referralReward.findMany({
+          where: { referral: { referredOrganizationId: friend.id } },
+        });
+        expect(rewards.map((r) => r.amountUsd.toFixed(2))).toEqual(['2.00']);
+        expect(await books()).toEqual({
+          rewarded: '2.00',
+          debt: '0.00',
+          granted: '2.00',
+          takenBack: '0.00',
+        });
+        const listed = await admin<Record<string, string>[]>('GET', 'referrals');
+        expect(listed.body.find((r) => r.referredOrganizationId === friend.id)).toMatchObject({
+          rewardedUsd: '2.00000000',
+          rewardDebtUsd: '0.00000000',
+          grantedTotalUsd: '2.00000000',
+        });
+        expect(await ledgerOk()).toMatchObject({
+          ok: true,
+          totalUsd: '0.00000000',
+          unbalancedTransactions: 0,
+          driftedWallets: 0,
+        });
+        await referralSettings({ basis: 'topup', rewardPercent: '10', maxRewardUsd: '0' });
+      });
+
+      it('a reward that was only partly spent is taken back as far as it is held, the rest is owed', async () => {
+        const referrer = await org();
+        const code = String((await referral(referrer)).code);
+        const friend = await org();
+        await claim(friend, code);
+        const paid = await pay(friend, { amountUsd: '50' });
+        expect(await t.balance(referrer.id)).toBe('5.00000000');
+        const wallet = await t.db.wallet.findUniqueOrThrow({
+          where: { organizationId: referrer.id },
+        });
+        await chargeUsage(t.db, {
+          requestId: `req_growth_part_${referrer.id}`,
+          walletId: wallet.id,
+          amountUsd: '3',
+        });
+        await admin('POST', 'refunds', { paymentId: paid.paymentId });
+        expect(await t.balance(referrer.id)).toBe('0.00000000');
+        const owed = await t.db.referral.findUniqueOrThrow({
+          where: { referredOrganizationId: friend.id },
+        });
+        expect(owed.rewardDebtUsd.toFixed(2)).toBe('3.00');
+        expect(owed.takenBackTotalUsd.toFixed(2)).toBe('2.00');
+        // 80 paid next earns 8: 3 of it covers the debt, 5 is granted.
+        await pay(friend, { amountUsd: '80' });
+        expect(await t.balance(referrer.id)).toBe('5.00000000');
+        const after = await t.db.referral.findUniqueOrThrow({
+          where: { referredOrganizationId: friend.id },
+        });
+        expect(after.rewardedUsd.toFixed(2)).toBe('8.00');
+        expect(after.rewardDebtUsd.toFixed(2)).toBe('0.00');
+        expect(after.grantedTotalUsd.toFixed(2)).toBe('10.00');
+        expect(await ledgerOk()).toMatchObject({ ok: true, totalUsd: '0.00000000' });
+      });
+
       it('with referrals switched off there is no code and nothing can be claimed', async () => {
         const referrer = await org();
         const code = String((await referral(referrer)).code);

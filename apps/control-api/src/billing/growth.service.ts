@@ -319,6 +319,11 @@ export class GrowthService {
       blockedReason: r.blockedReason,
       rewardBaseUsd: dec(r.rewardBaseUsd),
       rewardedUsd: dec(r.rewardedUsd),
+      /** Reward a refund called back after it was spent; later rewards cover it first. */
+      rewardDebtUsd: dec(r.rewardDebtUsd),
+      /** Lifetime totals: everything ever granted and everything really taken back. */
+      grantedTotalUsd: dec(r.grantedTotalUsd),
+      takenBackTotalUsd: dec(r.takenBackTotalUsd),
       qualifiedAt: r.qualifiedAt?.toISOString() ?? null,
       createdAt: r.createdAt.toISOString(),
     }));

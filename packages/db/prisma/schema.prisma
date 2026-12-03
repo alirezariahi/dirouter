@@ -1919,6 +1919,12 @@ model Referral {
   blockedReason          String?   @map("blocked_reason")
   rewardBaseUsd          Decimal   @default(0) @map("reward_base_usd") @db.Decimal(18, 8)
   rewardedUsd            Decimal   @default(0) @map("rewarded_usd") @db.Decimal(18, 8)
+  /// Reward that a refund called back but the referrer had already spent: later rewards cover
+  /// it before anything new is granted.
+  rewardDebtUsd          Decimal   @default(0) @map("reward_debt_usd") @db.Decimal(18, 8)
+  /// Lifetime totals of what was granted and what was really taken back; they never shrink.
+  grantedTotalUsd        Decimal   @default(0) @map("granted_total_usd") @db.Decimal(18, 8)
+  takenBackTotalUsd      Decimal   @default(0) @map("taken_back_total_usd") @db.Decimal(18, 8)
   qualifiedAt            DateTime? @map("qualified_at") @db.Timestamptz(3)
   createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt              DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
