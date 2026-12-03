@@ -751,6 +751,8 @@ async function proxyRequest(
     }
     if (guard.redactions > 0)
       deps.logger.info({ requestId, redactions: guard.redactions }, 'guardrail redactions applied');
+    // A service or a webhook rewrote text (card 39.1, 39.2): the stored body is rewritten alike.
+    if (guard.replaced) capture?.replaced(guard.replaced);
   }
 
   // Context compression (card 13.3) shrinks the prompt before estimation and routing.

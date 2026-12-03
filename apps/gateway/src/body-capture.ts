@@ -110,6 +110,39 @@ function asValue(payload: unknown): unknown {
 
 const serialize = (value: unknown) => (typeof value === 'string' ? value : JSON.stringify(value));
 
+/**
+ * Rewrites every string of a JSON value as a guardrail rewrote the request (a service that
+ * masked, a webhook's replacement): each `from` becomes its `to`. `complete` is false when some
+ * `from` is nowhere in the value (the client's body says it differently), and then the caller
+ * must not store the value as it is.
+ */
+export function applyReplacements(
+  value: unknown,
+  replaced: readonly { from: string; to: string }[],
+): { value: unknown; complete: boolean } {
+  const found = new Set<number>();
+  const walk = (node: unknown, depth: number): unknown => {
+    if (typeof node === 'string') {
+      let out = node;
+      replaced.forEach(({ from, to }, i) => {
+        if (from === '' || !out.includes(from)) return;
+        found.add(i);
+        out = out.split(from).join(to);
+      });
+      return out;
+    }
+    if (depth > 64) return node;
+    if (Array.isArray(node)) return node.map((item) => walk(item, depth + 1));
+    if (node !== null && typeof node === 'object')
+      return Object.fromEntries(
+        Object.entries(node as Record<string, unknown>).map(([k, v]) => [k, walk(v, depth + 1)]),
+      );
+    return node;
+  };
+  const out = walk(value, 0);
+  return { value: out, complete: replaced.every((r, i) => r.from === '' || found.has(i)) };
+}
+
 export interface CaptureStart {
   snapshot: ConfigSnapshot;
   key: VirtualKeyConfig;
@@ -135,6 +168,8 @@ export class BodyCapture {
   #finishReason: string | undefined;
   #finished = false;
   #closed = false;
+  /** What request guardrails replaced (services that mask, webhooks), for the stored body. */
+  readonly #replaced: { from: string; to: string }[] = [];
   #done = false;
   readonly #emit: RecordBody | undefined;
   readonly #onError: ((error: unknown) => void) | undefined;
@@ -163,6 +198,11 @@ export class BodyCapture {
 
   setFinishReason(reason: string): void {
     this.#finishReason = reason;
+  }
+
+  /** Text the request guardrails replaced (`GuardrailResult.replaced`): never stored as it was. */
+  replaced(pairs: readonly { from: string; to: string }[]): void {
+    this.#replaced.push(...pairs);
   }
 
   /** The client connection is done with this response. */
@@ -232,6 +272,16 @@ export class BodyCapture {
     // Redaction runs on the structure, before serializing and cutting, so a cut never leaves half
     // of a match behind.
     const request = redactForStorage(this.#policies, body ?? null, 'request');
+    if (this.#replaced.length > 0) {
+      // A service or a webhook rewrote text the regex-like policies above know nothing about.
+      // The stored body is rewritten alike; when the client's body says it differently, the
+      // request as the guardrails left it (canonical, rewritten in place) is stored instead.
+      const rewritten = applyReplacements(request.value, this.#replaced);
+      request.value = rewritten.complete
+        ? rewritten.value
+        : redactForStorage(this.#policies, canonical, 'request').value;
+      request.redactions += this.#replaced.length;
+    }
     const req = capBytes(serialize(request.value), this.#maxBytes);
     record.request = req.text;
     record.requestTruncated = req.truncated;

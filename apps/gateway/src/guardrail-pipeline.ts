@@ -117,6 +117,7 @@ const merge = (a: GuardrailResult, b: GuardrailResult): GuardrailResult => ({
   hits: [...a.hits, ...b.hits],
   redactions: a.redactions + b.redactions,
   unknown: [...a.unknown, ...b.unknown],
+  ...(a.replaced || b.replaced ? { replaced: [...(a.replaced ?? []), ...(b.replaced ?? [])] } : {}),
   ...(b.blocked ? { blocked: b.blocked } : a.blocked ? { blocked: a.blocked } : {}),
 });
 

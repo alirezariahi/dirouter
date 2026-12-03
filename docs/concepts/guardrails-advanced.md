@@ -64,6 +64,8 @@ What counts as a hit:
 
 With `block` a hit rejects the text. With `redact`, a service that rewrites the text (Presidio, Bedrock masking) replaces it, and a service that only judges records the hit like `flag`.
 
+A request body kept by [body capture](request-bodies.md) is stored with the same replacements a service or a webhook made: the text it masked is rewritten in the stored body too, and when the client's body says that text differently, the request is stored as the guardrails left it instead. Masked text is never stored.
+
 **Model Armor tokens.** An access token obtained with a service account key is cached per policy and organization, under a hash of the whole credential (private key included) and the Model Armor endpoint. Another policy or another organization that names the same service account, with a key of its own, never gets that token, and a token is only sent to the endpoint it was obtained for.
 
 **Cache.** A verdict is reused for `cacheTtlSeconds` when the same policy (same configuration) sees the same text at the same stage. The cache is in Valkey (`guardrail:verdict:<sha256>`), shared by every replica, or in memory without Valkey. Failures are never cached.

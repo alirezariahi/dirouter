@@ -789,6 +789,11 @@ export interface GuardrailResult {
   matches?: string[];
   /** JSON Schema problems of the answer, for `json_schema` policies that failed. */
   schemaErrors?: string[];
+  /**
+   * Texts a verdict's replacement rewrote (a service that masks, a webhook's `replace`): what each
+   * was and what it became, so a stored copy of the request can be rewritten the same way.
+   */
+  replaced?: { from: string; to: string }[];
 }
 
 export interface GuardrailInput {
@@ -1196,6 +1201,7 @@ export function evaluateGuardrails(
           verdict.replacements.forEach((value, i) => {
             const target = targets[i];
             if (value === undefined || !target || target.get() === value) return;
+            (result.replaced ??= []).push({ from: target.get(), to: value });
             target.set(value);
             replaced += 1;
           });

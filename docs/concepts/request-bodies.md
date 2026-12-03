@@ -22,7 +22,8 @@ Before a body leaves the gateway:
 
 1. Every string in the request and in the answer goes through the **`redact` guardrail policies** that apply to the key (organization-wide, project or key policies, matching stage). A policy whose action is `redact` masks its matches with `[REDACTED]` in storage, exactly as in live traffic. `block` and `flag` policies do not change what is stored.
 2. Credentials (the patterns of the `secret` guardrail type: provider keys, DiRouter keys, JWTs, private keys) are **always** masked, whatever the policies say.
-3. Each part (request and answer) is cut at `settings.bodyCapture.maxBytes` (default 65,536 bytes, 1 KiB to 1 MiB) on a character boundary and marked as truncated. A truncated request cannot be shown as JSON and is shown as text.
+3. Text a guardrail service or webhook rewrote in the request (Presidio or Bedrock masking, a webhook's `replace`, see [Advanced guardrails](guardrails-advanced.md)) is rewritten in the stored request the same way. When the client's body says that text differently, the request is stored as the guardrails left it (in DiRouter's canonical form) instead, so masked text is never stored.
+4. Each part (request and answer) is cut at `settings.bodyCapture.maxBytes` (default 65,536 bytes, 1 KiB to 1 MiB) on a character boundary and marked as truncated. A truncated request cannot be shown as JSON and is shown as text.
 
 The number of masked matches is stored with the body. Redaction runs on the parsed structure, before the cut, so a cut never leaves half of a match behind.
 
