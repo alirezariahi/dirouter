@@ -6,7 +6,8 @@
  * one request, its budgets must have room, and the wallet holds the batch's worst case at the
  * batch price. The gateway then follows the upstream batch (the job poller, and every retrieve),
  * and when it ends copies the results into the organization's files, records one usage event with
- * the summed usage at the catalog's batch discount and swaps the wallet hold for the real charge.
+ * the summed usage, each line priced on its own at the catalog's batch discount, and swaps the
+ * wallet hold for the real charge.
  */
 import {
   type CanonicalUsage,
@@ -22,7 +23,6 @@ import { DiRouterError, ForbiddenError, formatUsd, NotFoundError, ulid } from '@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 import {
-  addUsage,
   anthropicBatch,
   BATCH_ENDPOINTS,
   type BatchLine,
@@ -236,15 +236,25 @@ export function lineTokens(line: BatchLine, model: Pick<ModelConfig, 'maxOutputT
   return { input, output: perChoice * choices };
 }
 
-/** What a usage costs and is charged at the batch price. */
+/**
+ * What the lines of a batch cost and are charged at the batch price. Every line is priced with its
+ * own usage, as the same request on chat would be (context tiers, a fixed price per request and
+ * price expressions see one request, never the sum of the batch), and the charges are summed.
+ */
 export function batchAmounts(
-  usage: CanonicalUsage,
+  lines: readonly CanonicalUsage[],
   model: Pick<ModelConfig, 'pricing'> & { sale?: SalePrice | undefined },
   groupMultiplier: string | undefined,
 ) {
+  let cost = 0n;
+  let charge = 0n;
+  for (const usage of lines) {
+    cost += computeCost(usage, model.pricing).total;
+    charge += chargeUnits(usage, model, { groupMultiplier });
+  }
   return {
-    costUsd: formatUsd(batchPrice(computeCost(usage, model.pricing).total, model.pricing)),
-    chargeUnits: batchPrice(chargeUnits(usage, model, { groupMultiplier }), model.pricing),
+    costUsd: formatUsd(batchPrice(cost, model.pricing)),
+    chargeUnits: batchPrice(charge, model.pricing),
   };
 }
 
@@ -348,11 +358,11 @@ async function create(req: FastifyRequest, reply: FastifyReply, deps: JobsDeps) 
   const worstOf = (left: Candidate[]) => {
     let worst = 0n;
     for (const c of left) {
-      const usage = lines.reduce((u, l) => {
+      const usages = lines.map((l) => {
         const t = lineTokens(l, c.model);
-        return addUsage(u, { ...zero, inputTokens: t.input, outputTokens: t.output });
-      }, zero);
-      const amount = batchAmounts(usage, c.model, key.priceMultiplier).chargeUnits;
+        return { ...zero, inputTokens: t.input, outputTokens: t.output };
+      });
+      const amount = batchAmounts(usages, c.model, key.priceMultiplier).chargeUnits;
       if (amount > worst) worst = amount;
     }
     reserved = formatUsd(worst);
@@ -643,7 +653,12 @@ async function finish(
       throw upstreamFailure('Downloading batch results', reply, target.provider);
     return reply.body.toString('utf8');
   };
-  let converted = { output: [] as string[], errors: [] as string[], usage: zero };
+  let converted = {
+    output: [] as string[],
+    errors: [] as string[],
+    usage: zero,
+    lines: [] as CanonicalUsage[],
+  };
   if (record.kind === 'anthropic') {
     if (record.status !== 'failed') {
       const model = config.snapshot.models.find((m) => m.id === record.modelId);
@@ -693,7 +708,7 @@ async function finish(
     };
   // Results can take long to collect: bill only while this worker still owns the batch.
   await stillOwned();
-  settle(deps, config, record, converted.usage);
+  settle(deps, config, record, converted.usage, converted.lines);
   if (record.webhookUrl)
     await enqueueWebhook(deps, {
       organizationId: record.organizationId,
@@ -714,15 +729,19 @@ function servedCandidate(
   return model && provider && credential ? { model, provider, credential } : undefined;
 }
 
-/** One usage event for the whole batch, at the batch price; the wallet hold becomes the charge. */
+/**
+ * One usage event for the whole batch with the summed usage, priced line by line at the batch
+ * price; the wallet hold becomes the charge.
+ */
 function settle(
   deps: JobsDeps,
   config: NonNullable<JobsDeps['store']['current']>,
   record: BatchRecord,
   usage: CanonicalUsage,
+  lines: readonly CanonicalUsage[],
 ): void {
   const amounts = batchAmounts(
-    usage,
+    lines,
     { pricing: record.pricing, sale: record.sale },
     record.priceMultiplier,
   );

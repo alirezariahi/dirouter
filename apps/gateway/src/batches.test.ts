@@ -25,6 +25,7 @@ import { Redis } from 'ioredis';
 import OpenAI, { toFile } from 'openai';
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 
+import { convertOpenAIResults } from './batch-native.js';
 import {
   batchAmounts,
   type BatchRecord,
@@ -647,7 +648,7 @@ describe('batch pricing', () => {
       reasoningTokens: 0,
     };
     const amounts = batchAmounts(
-      usage,
+      [usage],
       {
         pricing: { inputPerMTok: '2', outputPerMTok: '8', batchDiscount: '0.5' },
         sale: { multiplier: '1.5', cacheMultiplier: '0' },
@@ -656,6 +657,69 @@ describe('batch pricing', () => {
     );
     expect(amounts.costUsd).toBe('5.00000000');
     expect(formatUsd(amounts.chargeUnits)).toBe('15.00000000');
+  });
+
+  it('prices every line with its own usage: tiers and fixed prices see one request, not the sum', () => {
+    const short = {
+      inputTokens: 1_000,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      reasoningTokens: 0,
+    };
+    const lines = Array.from({ length: 1_000 }, () => short);
+    const pricing = { inputPerMTok: '2', outputPerMTok: '8', batchDiscount: '0.5' };
+    // 1,000 lines of 1,000 tokens: the batch sums to 1M input tokens, but no line is long.
+    const tiered = batchAmounts(
+      lines,
+      {
+        pricing,
+        sale: {
+          multiplier: '1',
+          cacheMultiplier: '0',
+          contextTiers: [{ aboveInputTokens: 200_000, multiplier: '10' }],
+        },
+      },
+      undefined,
+    );
+    expect(tiered.costUsd).toBe('1.00000000');
+    expect(formatUsd(tiered.chargeUnits)).toBe('1.00000000');
+    // A fixed price per request sells every line at that price.
+    const fixed = batchAmounts(
+      lines,
+      { pricing, sale: { perRequestUsd: '0.01', multiplier: '1', cacheMultiplier: '0' } },
+      undefined,
+    );
+    expect(formatUsd(fixed.chargeUnits)).toBe('5.00000000');
+    // An expression sees each request too: 1 cent for a prompt over 500 tokens.
+    const expr = batchAmounts(
+      lines,
+      {
+        pricing,
+        sale: {
+          multiplier: '1',
+          cacheMultiplier: '0',
+          expression: 'usage.input_tokens > 500 ? 0.01 : 0',
+        },
+      },
+      undefined,
+    );
+    expect(formatUsd(expr.chargeUnits)).toBe('5.00000000');
+  });
+
+  it('results keep the usage of every successful line', () => {
+    const ok = (id: string, prompt: number) =>
+      JSON.stringify({
+        custom_id: id,
+        response: {
+          status_code: 200,
+          body: { model: 'x', usage: { prompt_tokens: prompt, completion_tokens: 1 } },
+        },
+      });
+    const failed = JSON.stringify({ custom_id: 'c', response: { status_code: 500, body: {} } });
+    const converted = convertOpenAIResults([ok('a', 10), ok('b', 20), failed].join('\n'), '', 'm');
+    expect(converted.lines.map((u) => u.inputTokens)).toEqual([10, 20]);
+    expect(converted.usage.inputTokens).toBe(30);
   });
 });
 

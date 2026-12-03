@@ -313,7 +313,10 @@ export const anthropicBatch = {
 export interface ConvertedResults {
   output: string[];
   errors: string[];
+  /** Usage summed over the successful lines. */
   usage: CanonicalUsage;
+  /** Usage of each successful line, priced one by one. */
+  lines: CanonicalUsage[];
 }
 
 const zeroUsage = (): CanonicalUsage => ({
@@ -373,19 +376,28 @@ export function convertOpenAIResults(
   requestedModel: string,
 ): ConvertedResults {
   let usage = zeroUsage();
+  const lines: CanonicalUsage[] = [];
   const out = jsonLines(output).map((line) => {
     const l = rec(line);
     const response = rec(l.response);
     const body = rec(response.body);
-    if (num(response.status_code) >= 200 && num(response.status_code) < 300)
-      usage = addUsage(usage, usageOfBody(body));
+    if (num(response.status_code) >= 200 && num(response.status_code) < 300) {
+      const one = usageOfBody(body);
+      lines.push(one);
+      usage = addUsage(usage, one);
+    }
     return JSON.stringify(
       'model' in body
         ? { ...l, response: { ...response, body: { ...body, model: requestedModel } } }
         : l,
     );
   });
-  return { output: out, errors: jsonLines(errors).map((l) => JSON.stringify(l)), usage };
+  return {
+    output: out,
+    errors: jsonLines(errors).map((l) => JSON.stringify(l)),
+    usage,
+    lines,
+  };
 }
 
 /** Anthropic results (`{custom_id, result: {type, message | error}}`) as OpenAI batch lines. */
@@ -396,6 +408,7 @@ export function convertAnthropicResults(
 ): ConvertedResults {
   const adapter = adapterForProvider(t.provider);
   let usage = zeroUsage();
+  const lines: CanonicalUsage[] = [];
   const output: string[] = [];
   const errors: string[] = [];
   for (const line of jsonLines(results)) {
@@ -405,7 +418,10 @@ export function convertAnthropicResults(
     const id = `batch_req_${ulid()}`;
     if (result.type === 'succeeded') {
       const canonical = adapter.parseResponse(result.message, t.model.upstreamModel);
-      if (canonical.usage) usage = addUsage(usage, canonical.usage);
+      if (canonical.usage) {
+        lines.push(canonical.usage);
+        usage = addUsage(usage, canonical.usage);
+      }
       output.push(
         JSON.stringify({
           id,
@@ -439,5 +455,5 @@ export function convertAnthropicResults(
       }),
     );
   }
-  return { output, errors, usage };
+  return { output, errors, usage, lines };
 }
