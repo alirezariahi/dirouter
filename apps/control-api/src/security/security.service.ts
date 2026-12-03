@@ -332,8 +332,19 @@ export class SecurityService {
    * the rotation is retried from a fresh read.
    */
   async rotateMasterKey(org: OrgContext) {
+    // The rotation re-encrypts the secrets of every organization on the instance, so it belongs
+    // to the operator: the owner of the platform organization (the one created at setup), never
+    // to a customer who owns their own organization.
     if (org.role !== 'OWNER')
       throw new DiRouterError('forbidden', { message: 'Only an owner can rotate MASTER_KEY' });
+    const home = await this.db.organization.findUnique({
+      where: { id: org.organizationId },
+      select: { isPlatform: true },
+    });
+    if (!home?.isPlatform)
+      throw new DiRouterError('forbidden', {
+        message: "Only the owner of the operator's organization can rotate MASTER_KEY",
+      });
     const target = this.env.MASTER_KEY.currentVersion;
     let counts: RotationCounts | undefined;
     for (let attempt = 0; attempt < ROTATION_ATTEMPTS && !counts; attempt++)

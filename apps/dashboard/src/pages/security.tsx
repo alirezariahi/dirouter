@@ -786,7 +786,8 @@ export default function SecurityPage() {
       <ChangeRequests base={base} />
       <RolesSection base={base} canWrite={canWrite} />
       <AuditSection base={base} />
-      {canWrite ? <RotateSection base={base} /> : null}
+      {/* Instance-wide: only the operator's owner may rotate (the server enforces it). */}
+      {isOwner && membership.isPlatform ? <RotateSection base={base} /> : null}
     </section>
   );
 }
