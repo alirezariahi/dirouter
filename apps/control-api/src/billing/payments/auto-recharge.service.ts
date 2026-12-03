@@ -7,6 +7,11 @@
  * whose link is emailed to the organization's owners and admins. The credit is posted by the same
  * `settle` as every other payment, so it is in the ledger exactly once.
  *
+ * A charge whose outcome is not known (the provider did not answer, or the bank is still
+ * processing it) is neither a success nor a failure: its payment stays pending, nothing new is
+ * attempted while it is, and payment reconciliation asks the provider again with the same
+ * idempotency key, so the card is charged at most once and a charge that went through is credited.
+ *
  * It can never loop: an attempt is claimed on the settings row before anything is charged, a
  * prepared link blocks further attempts while it is still payable, failures back off (15 minutes,
  * doubling), the third failure in a row pauses auto-recharge until the customer saves the settings
@@ -369,6 +374,16 @@ export class AutoRechargeService implements OnModuleInit, OnApplicationShutdown 
           label: method.label ?? undefined,
         },
       });
+      if (charged.status === 'pending') {
+        // No answer, or the bank is still deciding: the card may have been charged. This is
+        // not a failure and nothing is retried here; the pending payment blocks new attempts
+        // (above) until payment reconciliation has found out and credited it if it was paid.
+        this.logger.warn(
+          { organizationId, paymentId: charged.paymentId, reason: charged.reason },
+          'auto-recharge charge has no outcome yet',
+        );
+        return 'pending';
+      }
       if (charged.status !== 'succeeded')
         return this.#fail(row, now, charged.reason ?? `payment ${charged.status}`);
       await this.db.autoRecharge.update({

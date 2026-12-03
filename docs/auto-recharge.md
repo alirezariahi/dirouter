@@ -24,6 +24,25 @@ A prepaid organization stops being served when its wallet is empty. Auto-recharg
 
 Either way the payment is an ordinary row in `payments` (`origin` = `auto_recharge` or `auto_recharge_link`) and is credited by the same `settle` as every top-up: one balanced `topup` transaction with idempotency key `payment:<id>`, so the ledger stays zero-sum and a repeated callback or reconcile never credits twice.
 
+## A charge whose outcome is not known
+
+A charge to a stored card can end three ways, and only two of them are answers:
+
+| What the gateway says                                                | Payment     | Auto-recharge                               |
+| -------------------------------------------------------------------- | ----------- | ------------------------------------------- |
+| Paid                                                                 | `succeeded` | credited, failure count reset               |
+| Declined, or the card needs the payer (3-D Secure)                   | `failed`    | a failure: email, back-off, pause (below)   |
+| Nothing (timeout, network error, 5xx), or the intent is `processing` | `pending`   | **not a failure**; nothing new is attempted |
+
+In the third case the card may have been charged. The payment therefore stays `pending` (the reason is kept in its `failureReason` until it is settled), the run reports `pending`, no failure email is sent, and no new charge is attempted while that payment is open.
+
+Payment reconciliation (every five minutes, for payments older than two minutes) finds out:
+
+- A payment **with** a gateway reference (a `processing` PaymentIntent) is read back. `succeeded` credits it, a declined or cancelled intent fails it, `processing` leaves it pending.
+- A payment **without** a reference never got an answer. Reconciliation sends **the same request again with the same idempotency key** (the payment id). Stripe then returns the result of the first attempt, or, if the first attempt never arrived, carries the charge out now. Either way the card is charged at most once, and a charge that went through is credited exactly once by the ordinary `settle` (`payment:<id>`).
+
+The request is repeated only while the gateway still remembers the key: for 23 hours (Stripe keeps idempotency keys for 24). It needs the stored card it was first sent with; if the customer removed the card in the meantime it cannot be repeated.
+
 ## The run
 
 The control-api checks every organization with auto-recharge on once a minute (one replica at a time, Valkey lock `dirouter:billing:auto-recharge:run`). The trigger is the ledger balance in PostgreSQL, so a recharge follows the charge that crossed the threshold by at most about a minute. Choose a threshold that covers a minute of your heaviest traffic.
@@ -31,7 +50,7 @@ The control-api checks every organization with auto-recharge on once a minute (o
 ## Failures never loop
 
 1. An attempt is claimed on the settings row before anything is charged, so two replicas cannot both charge.
-2. A failed charge (declined card, gateway outage, gateway no longer offered) is recorded on the row, written to the audit log (`billing.auto_recharge_failed`) and **emailed to the owners and admins** with the gateway's reason.
+2. A failed charge (declined card, a payment link that could not be prepared because the gateway is down, gateway no longer offered) is recorded on the row, written to the audit log (`billing.auto_recharge_failed`) and **emailed to the owners and admins** with the gateway's reason.
 3. The next attempt waits: 15 minutes after the first failure, 30 after the second.
 4. The **third failure in a row pauses** auto-recharge. Nothing is attempted again until the customer saves the settings, which is their "try again".
 5. All attempts together are capped by the 24-hour limit. Reaching it is emailed once.
@@ -45,6 +64,8 @@ The threshold typed in the portal is kept as an ordinary [alert rule](alerts.md)
 ## Trying it on the dev stack
 
 The mock provider's Stripe keeps cards and accepts off-session charges (`POST /stripe/v1/payment_intents`). `POST /__payments/stripe/customers/:id/decline` with `{ "declined": true }` makes a customer's card refuse later charges, which is how the failure path is exercised; see [mock-provider.md](mock-provider.md).
+
+The unknown outcomes are exercised with `POST /__payments/stripe/intents/next`: `{ "lostAnswer": 1 }` makes the mock carry out the next off-session charge and answer 503, `{ "processing": 1 }` leaves the next intent `processing`, and `POST /__payments/stripe/intents/:id/settle` with `{ "status": "succeeded" }` or `{ "status": "requires_payment_method" }` is the bank's late answer. `GET /__payments` lists the off-session charges under `stripeIntents`, with the payment id each one was made for.
 
 ## Tests
 

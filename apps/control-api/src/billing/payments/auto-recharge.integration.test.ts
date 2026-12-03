@@ -19,6 +19,7 @@ import {
   backoffMs,
   MAX_CONSECUTIVE_FAILURES,
 } from './auto-recharge.service.js';
+import { PaymentsService } from './payments.service.js';
 
 const DATABASE_URL = process.env.INTEGRATION_DATABASE_URL;
 const VALKEY_URL = process.env.INTEGRATION_VALKEY_URL;
@@ -337,6 +338,136 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('auto-recharge and the low-balance
     expect(Number(await balance())).toBe(before + 2);
     expect(mails('Auto-recharge reached its daily limit')).toHaveLength(1);
     expect((await state()).attemptsToday).toBe(2);
+  });
+
+  describe('a charge with no known outcome', () => {
+    const CLEAN = { totalUsd: '0.00000000', unbalancedTransactions: 0, driftedWallets: 0 };
+    const hook = (path: string, body: Record<string, unknown>) =>
+      fetch(`${mockUrl}/__payments/${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    /** What the mock gateway was asked to take from the card for one of our payments. */
+    const charges = async (paymentId: string) => {
+      const all = (await (await fetch(`${mockUrl}/__payments`)).json()) as {
+        stripeIntents: Record<string, { amount: number; status: string; paymentId: string }>;
+      };
+      return Object.entries(all.stripeIntents)
+        .filter(([, intent]) => intent.paymentId === paymentId)
+        .map(([id, intent]) => ({ id, ...intent }));
+    };
+    /** Reconciliation as it runs three minutes later (it leaves younger payments alone). */
+    const reconcile = (now: number) =>
+      app.get(PaymentsService).reconcileOnce({ force: true, now: now + 3 * MINUTE });
+    const fresh = async () => {
+      await db().payment.deleteMany({
+        where: { organizationId: CUSTOMER, origin: 'auto_recharge' },
+      });
+      // The balance stays under the threshold, so every run wants to recharge.
+      expect((await save({ thresholdUsd: '90', amountUsd: '5', maxPerDay: 10 })).status).toBe(200);
+      return Number(await balance());
+    };
+    const only = async () => {
+      const rows = await autoPayments();
+      expect(rows).toHaveLength(1);
+      return rows[0] as (typeof rows)[number];
+    };
+
+    it('the card is charged but the answer is lost: the payment stays pending, is credited once by reconcile and never charged again', async () => {
+      const before = await fresh();
+      const failures = mails('Auto-recharge failed').length;
+      await hook('stripe/intents/next', { lostAnswer: 1 });
+      const t0 = Date.now();
+      expect(await run(t0)).toMatchObject({ pending: 1 });
+      const payment = await only();
+      expect(payment).toMatchObject({ status: 'PENDING', providerRef: null, transactionId: null });
+      // The money has left the card; nothing is credited yet, and nobody is told it failed.
+      expect(await charges(payment.id)).toMatchObject([{ amount: 500, status: 'succeeded' }]);
+      expect(Number(await balance())).toBe(before);
+      expect((await state()).consecutiveFailures).toBe(0);
+      expect(mails('Auto-recharge failed')).toHaveLength(failures);
+
+      // While it is unresolved no second charge is attempted.
+      for (const later of [1, 2])
+        expect(await run(t0 + later * MINUTE)).toMatchObject({ pending: 1 });
+      expect(await autoPayments()).toHaveLength(1);
+
+      // Reconcile repeats the request with the same idempotency key and learns it was paid.
+      await reconcile(t0);
+      const settled = await only();
+      expect(settled.status).toBe('SUCCEEDED');
+      expect(settled.providerRef).toMatch(/^pi_/);
+      expect(settled.transactionId).not.toBeNull();
+      expect(Number(await balance())).toBe(before + 5);
+      // Again and again: one charge at the gateway, one credit in the ledger.
+      await reconcile(t0 + MINUTE);
+      expect(await charges(payment.id)).toHaveLength(1);
+      expect(Number(await balance())).toBe(before + 5);
+      expect(
+        await db().walletTransaction.count({ where: { idempotencyKey: `payment:${payment.id}` } }),
+      ).toBe(1);
+      expect(await checkLedger(db())).toMatchObject(CLEAN);
+    });
+
+    it('the gateway is unreachable: the charge is not called failed, and reconcile carries it out once when the gateway is back', async () => {
+      const before = await fresh();
+      await hook('outage', { provider: 'stripe', down: true });
+      const t0 = Date.now();
+      expect(await run(t0)).toMatchObject({ pending: 1 });
+      const payment = await only();
+      expect(payment).toMatchObject({ status: 'PENDING', providerRef: null });
+      expect(payment.failureReason).toContain('unreachable');
+      // Still down: reconcile cannot find out either, and nothing changes.
+      await reconcile(t0);
+      expect((await only()).status).toBe('PENDING');
+      expect(await run(t0 + 4 * MINUTE)).toMatchObject({ pending: 1 });
+      expect(await autoPayments()).toHaveLength(1);
+
+      await hook('outage', { provider: 'stripe', down: false });
+      await reconcile(t0 + 5 * MINUTE);
+      expect(await only()).toMatchObject({ status: 'SUCCEEDED', failureReason: null });
+      expect(await charges(payment.id)).toHaveLength(1);
+      expect(Number(await balance())).toBe(before + 5);
+      expect(await checkLedger(db())).toMatchObject(CLEAN);
+    });
+
+    it('an intent the bank is still processing stays pending and is settled by its final state', async () => {
+      const before = await fresh();
+      await hook('stripe/intents/next', { processing: 1 });
+      const t0 = Date.now();
+      expect(await run(t0)).toMatchObject({ pending: 1 });
+      const payment = await only();
+      expect(payment.status).toBe('PENDING');
+      expect(payment.providerRef).toMatch(/^pi_/);
+      expect(Number(await balance())).toBe(before);
+      // Not decided yet: reconcile leaves it pending and auto-recharge attempts nothing new.
+      await reconcile(t0);
+      expect((await only()).status).toBe('PENDING');
+      expect(await run(t0 + 4 * MINUTE)).toMatchObject({ pending: 1 });
+
+      // The bank takes the money: credited once.
+      await hook(`stripe/intents/${String(payment.providerRef)}/settle`, { status: 'succeeded' });
+      await reconcile(t0 + 5 * MINUTE);
+      expect((await only()).status).toBe('SUCCEEDED');
+      expect(Number(await balance())).toBe(before + 5);
+
+      // And one the bank finally declines: failed, nothing credited.
+      await db().payment.deleteMany({
+        where: { organizationId: CUSTOMER, origin: 'auto_recharge' },
+      });
+      await hook('stripe/intents/next', { processing: 1 });
+      const t1 = Date.now();
+      expect(await run(t1)).toMatchObject({ pending: 1 });
+      const second = await only();
+      await hook(`stripe/intents/${String(second.providerRef)}/settle`, {
+        status: 'requires_payment_method',
+      });
+      await reconcile(t1);
+      expect(await only()).toMatchObject({ status: 'FAILED', transactionId: null });
+      expect(Number(await balance())).toBe(before + 5);
+      expect(await checkLedger(db())).toMatchObject(CLEAN);
+    });
   });
 
   it('a gateway without stored payment gets a prepared payment link by email, once', async () => {

@@ -43,7 +43,7 @@ The WebSocket endpoint answers `session.update`, `input_audio_buffer.append/comm
 
 ## Payment gateways (cards 19.2, 35.1 and 35.4)
 
-`/zarinpal/…`, `/zibal/…`, `/nextpay/…`, `/vandar/…` and `/stripe/…` simulate the five payment gateways: creating a checkout, the payer's page (`?result=OK|NOK`), verify, and for Stripe signed webhooks, stored cards and off-session charges. `GET /fx/latest` is a fake exchange rate source steered with `PUT /__fx` ([exchange-rates.md](exchange-rates.md)). `POST /__payments/outage` takes a gateway down, `POST /__payments/stripe/customers/:id/decline` makes a stored card refuse charges and `GET /__payments` lists every simulated payment. The routes and hooks are described in [payment-gateways.md](payment-gateways.md) and [auto-recharge.md](auto-recharge.md).
+`/zarinpal/…`, `/zibal/…`, `/nextpay/…`, `/vandar/…` and `/stripe/…` simulate the five payment gateways: creating a checkout, the payer's page (`?result=OK|NOK`), verify, and for Stripe signed webhooks, stored cards and off-session charges. `GET /fx/latest` is a fake exchange rate source steered with `PUT /__fx` ([exchange-rates.md](exchange-rates.md)). `POST /__payments/outage` takes a gateway down, `POST /__payments/stripe/customers/:id/decline` makes a stored card refuse charges, `POST /__payments/stripe/intents/next` makes the next off-session charge lose its answer or stay `processing` (`POST /__payments/stripe/intents/:id/settle` decides it later) and `GET /__payments` lists every simulated payment. The routes and hooks are described in [payment-gateways.md](payment-gateways.md) and [auto-recharge.md](auto-recharge.md).
 
 ## Scenario selection
 

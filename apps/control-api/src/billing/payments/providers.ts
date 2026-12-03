@@ -92,6 +92,17 @@ export interface StoredMethod {
 export interface StoredMethodProvider {
   /** The method kept by a paid checkout that asked for it, if the provider kept one. */
   storedMethod(providerRef: string): Promise<StoredMethod | undefined>;
+  /**
+   * Charges the kept method. `paymentId` is the provider's idempotency key: calling again with
+   * the same request returns the first call's result and never charges twice, which is how an
+   * unknown outcome is resolved.
+   *
+   * - `paid` / `failed`: the provider's final answer.
+   * - `pending`: the provider has the charge and will decide later; `providerRef` is set and
+   *   `confirm` reads the result.
+   * - It **throws** `PaymentProviderError` when the outcome is unknown (timeout, network error,
+   *   5xx): the card may or may not have been charged, so the caller must not treat it as failed.
+   */
   chargeStored(request: {
     paymentId: string;
     amountMinor: bigint;
@@ -237,7 +248,7 @@ export interface StripeIntent {
   amount?: number;
   payment_method?: string | null;
   last_payment_error?: { message?: string } | null;
-  error?: { message?: string; code?: string; payment_intent?: { id?: string } };
+  error?: { message?: string; code?: string; type?: string; payment_intent?: { id?: string } };
 }
 
 interface StripeMethod {
@@ -408,10 +419,18 @@ export class StripeProvider implements PaymentProvider, StoredMethodProvider {
       description: request.description,
       'metadata[paymentId]': request.paymentId,
     });
-    // The payment id is the idempotency key: a retried request never charges the card twice.
+    // The payment id is the idempotency key: a retried request never charges the card twice,
+    // and repeating it after a lost answer returns the first attempt's result.
     const { status, body } = (await this.#request('POST', 'payment_intents', form, {
       'idempotency-key': request.paymentId,
     })) as StripeReply<StripeIntent>;
+    // The key is in use by a request that has not finished, or was used with other parameters:
+    // this answer says nothing about what the first request did.
+    if (status === 409 || body.error?.type === 'idempotency_error')
+      throw new PaymentProviderError(
+        this.name,
+        `outcome unknown (${body.error?.message ?? `HTTP ${String(status)}`})`,
+      );
     if (status >= 400)
       // A declined card is a 402 whose error carries the intent that failed.
       return {
@@ -422,13 +441,15 @@ export class StripeProvider implements PaymentProvider, StoredMethodProvider {
         },
       };
     const state = intentState(body, request.amountMinor);
+    if (state.state !== 'pending') return { providerRef: body.id, state };
+    // The bank has the charge and has not answered yet: it may still take the money, so this
+    // is not a failure. The intent is confirmed later (`confirm` reads it back).
+    if (body.status === 'processing') return { providerRef: body.id, state };
+    // Any other open state waits for the payer (3-D Secure), and nobody is there: without that
+    // step no money moves, so it is a failure here.
     return {
       providerRef: body.id,
-      // Nobody is there to complete an extra step (3-D Secure), so "pending" is a failure here.
-      state:
-        state.state === 'pending'
-          ? { state: 'failed', reason: `the card needs the payer (${body.status ?? 'unknown'})` }
-          : state,
+      state: { state: 'failed', reason: `the card needs the payer (${body.status ?? 'unknown'})` },
     };
   }
 

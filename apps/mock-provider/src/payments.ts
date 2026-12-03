@@ -24,6 +24,10 @@
  *   that gateway (zarinpal, zibal, nextpay, vandar or stripe) answer 503 until switched back.
  * Test hooks: POST /__payments/stripe/:id/expire, POST /__payments/stripe/customers/:id/decline
  *   (`{ "declined": true }` makes the customer's card refuse every later charge), GET /__payments.
+ *   POST /__payments/stripe/intents/next `{ "lostAnswer": 1 }` carries out the next off-session
+ *   charge but answers 503 (the charge went through, the caller cannot know); `{ "processing": 1 }`
+ *   leaves the next one `processing`, and POST /__payments/stripe/intents/:id/settle
+ *   `{ "status": "succeeded" | "requires_payment_method" }` is the bank's late answer.
  */
 import { createHmac, randomBytes } from 'node:crypto';
 
@@ -59,9 +63,11 @@ interface StripeSession {
 interface StripeIntent {
   id: string;
   amount: number;
-  status: 'succeeded' | 'requires_payment_method';
+  status: 'succeeded' | 'requires_payment_method' | 'processing';
   paymentMethod: string | null;
   customer: string | null;
+  /** `metadata[paymentId]` of an off-session charge. */
+  paymentId?: string | undefined;
 }
 
 const token = (prefix: string) => `${prefix}${randomBytes(12).toString('hex')}`;
@@ -78,6 +84,8 @@ export function registerPayments(app: FastifyInstance, options: PaymentMockOptio
   const methods = new Map<string, string>();
   const declined = new Set<string>();
   const idempotent = new Map<string, StripeIntent>();
+  /** Off-session charges still to be answered 503 after charging, or left `processing`. */
+  const nextIntents = { lostAnswer: 0, processing: 0 };
   let refId = 100_000;
 
   if (!app.hasContentTypeParser('application/x-www-form-urlencoded'))
@@ -515,10 +523,20 @@ export function registerPayments(app: FastifyInstance, options: PaymentMockOptio
       status: declined.has(customer) ? 'requires_payment_method' : 'succeeded',
       paymentMethod: method,
       customer,
+      paymentId: req.body['metadata[paymentId]'],
     };
+    if (intent.status === 'succeeded' && nextIntents.processing > 0) {
+      nextIntents.processing--;
+      intent.status = 'processing';
+    }
     intents.set(intent.id, intent);
     if (typeof key === 'string') idempotent.set(key, intent);
-    if (intent.status !== 'succeeded')
+    if (nextIntents.lostAnswer > 0) {
+      // The charge is made; the answer never arrives.
+      nextIntents.lostAnswer--;
+      return reply.status(503).type('text/html').send('<h1>503 Service Unavailable</h1>');
+    }
+    if (intent.status === 'requires_payment_method')
       return reply.status(402).send({
         error: {
           code: 'card_declined',
@@ -555,6 +573,27 @@ export function registerPayments(app: FastifyInstance, options: PaymentMockOptio
     },
   );
 
+  app.post<{ Body: { lostAnswer?: number; processing?: number } | undefined }>(
+    '/__payments/stripe/intents/next',
+    (req) => {
+      nextIntents.lostAnswer = req.body?.lostAnswer ?? 0;
+      nextIntents.processing = req.body?.processing ?? 0;
+      return nextIntents;
+    },
+  );
+
+  app.post<{ Params: { id: string }; Body: { status?: string } | undefined }>(
+    '/__payments/stripe/intents/:id/settle',
+    (req, reply) => {
+      const intent = intents.get(req.params.id);
+      if (intent?.status !== 'processing')
+        return reply.status(404).send({ error: 'not processing' });
+      intent.status =
+        req.body?.status === 'requires_payment_method' ? 'requires_payment_method' : 'succeeded';
+      return intentView(intent);
+    },
+  );
+
   app.post<{ Params: { id: string } }>('/__payments/stripe/:id/expire', async (req, reply) => {
     const session = stripe.get(req.params.id);
     if (session?.status !== 'open') return reply.status(404).send({ error: 'not open' });
@@ -570,5 +609,11 @@ export function registerPayments(app: FastifyInstance, options: PaymentMockOptio
     vandar: Object.fromEntries(vandar),
     stripe: Object.fromEntries([...stripe].map(([id, s]) => [id, sessionView(s)])),
     stripeRefunded: Object.fromEntries(refunded),
+    /** Off-session charges: what was asked of the card, by intent id. */
+    stripeIntents: Object.fromEntries(
+      [...intents]
+        .filter(([, i]) => i.paymentId !== undefined)
+        .map(([id, i]) => [id, { amount: i.amount, status: i.status, paymentId: i.paymentId }]),
+    ),
   }));
 }

@@ -1,7 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { minorUnits } from './payments.service.js';
-import { signStripePayload, StripeProvider, stripeState } from './providers.js';
+import {
+  PaymentProviderError,
+  signStripePayload,
+  StripeProvider,
+  stripeState,
+} from './providers.js';
 
 describe('payment amounts', () => {
   it('converts USD to minor units, rounding up so the payer never pays less than the credit', () => {
@@ -15,6 +20,89 @@ describe('payment amounts', () => {
     expect(minorUnits('5', '1000000', 1, 10)).toBe(5_000_000n);
     expect(minorUnits('0.00000001', '1', 1, 10)).toBe(10n);
   });
+});
+
+describe('Stripe charge of a stored method', () => {
+  const stripe = new StripeProvider({
+    secretKey: 'sk_test',
+    webhookSecret: 'whsec_x',
+    baseUrl: 'http://stripe.invalid',
+  });
+  const request = {
+    paymentId: 'pay_1',
+    amountMinor: 500n,
+    description: 'test',
+    method: { customerRef: 'cus_1', methodRef: 'pm_1' },
+  };
+  /** Runs one charge against a canned HTTP answer (or a network error). */
+  const charge = async (answer: { status: number; body: unknown } | Error) => {
+    const fetching = vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
+      answer instanceof Error
+        ? Promise.reject(answer)
+        : Promise.resolve(
+            new Response(
+              typeof answer.body === 'string' ? answer.body : JSON.stringify(answer.body),
+              {
+                status: answer.status,
+              },
+            ),
+          ),
+    );
+    try {
+      return await stripe.chargeStored(request);
+    } finally {
+      fetching.mockRestore();
+    }
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('a paid or declined intent is final', async () => {
+    expect(
+      await charge({ status: 200, body: { id: 'pi_1', status: 'succeeded', amount: 500 } }),
+    ).toEqual({ providerRef: 'pi_1', state: { state: 'paid', providerTxId: 'pi_1' } });
+    expect(
+      await charge({
+        status: 402,
+        body: { error: { message: 'Your card was declined.', payment_intent: { id: 'pi_2' } } },
+      }),
+    ).toEqual({
+      providerRef: 'pi_2',
+      state: { state: 'failed', reason: 'Your card was declined.' },
+    });
+  });
+
+  it('an intent the bank is still processing is pending, not failed', async () => {
+    expect(
+      await charge({ status: 200, body: { id: 'pi_3', status: 'processing', amount: 500 } }),
+    ).toEqual({ providerRef: 'pi_3', state: { state: 'pending' } });
+  });
+
+  it('an intent that waits for the payer is a failure: nobody is there', async () => {
+    const result = await charge({
+      status: 200,
+      body: { id: 'pi_4', status: 'requires_action', amount: 500 },
+    });
+    expect(result.state).toMatchObject({ state: 'failed' });
+  });
+
+  it.each([
+    ['a network error', new TypeError('fetch failed')],
+    ['a 5xx answer', { status: 503, body: '<h1>503</h1>' }],
+    ['an answer that is not JSON', { status: 200, body: 'ok' }],
+    ['a request still in progress under the same key', { status: 409, body: { error: {} } }],
+    [
+      'an idempotency error',
+      { status: 400, body: { error: { type: 'idempotency_error', message: 'keys differ' } } },
+    ],
+  ])(
+    '%s is an unknown outcome and throws instead of reporting a failure',
+    async (_name, answer) => {
+      await expect(charge(answer)).rejects.toThrow(PaymentProviderError);
+    },
+  );
 });
 
 describe('Stripe webhooks', () => {

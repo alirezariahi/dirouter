@@ -29,6 +29,7 @@ import {
   PaymentProviderError,
   type PaymentState,
   type StoredMethod,
+  type StoredMethodProvider,
   StripeProvider,
   supportsStoredMethods,
   ZarinpalProvider,
@@ -36,6 +37,11 @@ import {
 
 const RECONCILE_EVERY_MS = 5 * 60_000;
 const RECONCILE_LOCK = 'dirouter:billing:payments:reconcile';
+/**
+ * How long a stored-method charge without an answer is repeated with its idempotency key.
+ * Stripe keeps a key for 24 hours; after that the same request would charge the card again.
+ */
+export const STORED_CHARGE_RETRY_MS = 23 * 3_600_000;
 
 type PaymentRow = NonNullable<
   Awaited<ReturnType<PrismaService['client']['payment']['findUnique']>>
@@ -466,6 +472,10 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
    * Charges an organization's kept payment method (auto-recharge, card 35.1). The payment row is
    * created first and settled like any other, so the credit is posted once and a failed charge
    * only marks its own row. Never throws for a refused or unreachable provider.
+   *
+   * The answer's `status` is `succeeded`, `failed`, or `pending` when the outcome is not known
+   * yet (the provider did not answer, or the bank is still processing the charge). A pending
+   * charge is resolved by `reconcileOnce` and credited exactly once if it went through.
    */
   async chargeStored(input: {
     organizationId: string;
@@ -498,31 +508,98 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
         origin: 'auto_recharge',
       },
     });
-    let state: PaymentState;
-    try {
-      const charged = await provider.chargeStored({
-        paymentId: id,
-        amountMinor,
-        description: `DiRouter auto-recharge USD ${fromUnits(amount)}`,
-        method: input.method,
-      });
-      if (charged.providerRef)
-        await this.db.payment.update({
-          where: { id },
-          data: { providerRef: charged.providerRef },
-        });
-      state = charged.state;
-    } catch (error) {
-      if (!(error instanceof PaymentProviderError)) throw error;
-      this.logger.warn({ paymentId: id, err: error }, 'stored payment method charge failed');
-      state = { state: 'failed', reason: error.message };
-    }
-    const status = await this.settle(id, state);
+    const charged = await this.#chargeStoredOnce(
+      { id, amountUsd: fromUnits(amount), amountMinor },
+      provider,
+      input.method,
+    );
+    const status = await this.settle(id, charged.state);
     return {
       paymentId: id,
       status,
-      reason: state.state === 'failed' || state.state === 'expired' ? state.reason : undefined,
+      reason:
+        charged.state.state === 'failed' || charged.state.state === 'expired'
+          ? charged.state.reason
+          : charged.unknown,
     };
+  }
+
+  /**
+   * Asks the provider to charge a kept method for a payment row, with the payment id as the
+   * idempotency key. Used for the first attempt and, by reconciliation, to find out what became
+   * of an attempt whose answer never arrived: the same request returns the same result.
+   *
+   * An unreachable provider is not a failure. The card may have been charged, so the payment
+   * stays `pending` (with the reason kept on the row) until the provider says what happened.
+   */
+  async #chargeStoredOnce(
+    payment: { id: string; amountUsd: string; amountMinor: bigint },
+    provider: PaymentProvider & StoredMethodProvider,
+    method: StoredMethod,
+  ): Promise<{ state: PaymentState; unknown?: string | undefined }> {
+    try {
+      const charged = await provider.chargeStored({
+        paymentId: payment.id,
+        amountMinor: payment.amountMinor,
+        // Part of the idempotent request: it must be the same text on every attempt.
+        description: `DiRouter auto-recharge USD ${payment.amountUsd}`,
+        method,
+      });
+      if (charged.providerRef)
+        await this.db.payment.updateMany({
+          where: { id: payment.id, providerRef: null },
+          data: { providerRef: charged.providerRef },
+        });
+      return { state: charged.state };
+    } catch (error) {
+      if (!(error instanceof PaymentProviderError)) throw error;
+      this.logger.warn(
+        { paymentId: payment.id, err: error },
+        'stored payment method charge has no known outcome; left pending',
+      );
+      await this.db.payment.updateMany({
+        where: { id: payment.id, status: 'PENDING' },
+        data: { failureReason: error.message },
+      });
+      return { state: { state: 'pending' }, unknown: error.message };
+    }
+  }
+
+  /**
+   * Reconciliation of a stored-method charge that has no provider reference: the request was
+   * sent (or was about to be) and no answer came back. The same request is sent again; the
+   * provider answers with the first attempt's result, or carries the charge out now if the
+   * first attempt never reached it. Either way the card is charged at most once.
+   */
+  async #resumeStoredCharge(payment: PaymentRow, now: number): Promise<PaymentState> {
+    const provider = this.#providers.get(payment.provider as PaymentProviderName);
+    // Past the provider's idempotency window the same key would be a new charge.
+    if (now - payment.createdAt.getTime() >= STORED_CHARGE_RETRY_MS) return { state: 'pending' };
+    if (!supportsStoredMethods(provider)) return { state: 'pending' };
+    const method = await this.db.storedPaymentMethod.findUnique({
+      where: {
+        organizationId_provider: {
+          organizationId: payment.organizationId,
+          provider: payment.provider,
+        },
+      },
+    });
+    // Without the method the request cannot be repeated as it was sent.
+    if (!method) return { state: 'pending' };
+    const charged = await this.#chargeStoredOnce(
+      {
+        id: payment.id,
+        amountUsd: payment.amountUsd.toFixed(8),
+        amountMinor: payment.amountMinor,
+      },
+      provider,
+      {
+        customerRef: method.customerRef,
+        methodRef: method.methodRef,
+        label: method.label ?? undefined,
+      },
+    );
+    return charged.state;
   }
 
   /** Keeps the payment method of a paid checkout that asked for it; best effort. */
@@ -754,7 +831,11 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
     });
     const outcome: Record<string, number> = {};
     for (const payment of pending) {
-      let state = await this.#confirm(payment);
+      // A stored-method charge without a reference was never answered: ask by repeating it.
+      let state =
+        !payment.providerRef && payment.origin === 'auto_recharge'
+          ? await this.#resumeStoredCharge(payment, now)
+          : await this.#confirm(payment);
       // A verify-only gateway refuses to verify an unpaid session; only give up once it can no
       // longer be paid.
       const abandonAfterMs = isProviderName(payment.provider)
