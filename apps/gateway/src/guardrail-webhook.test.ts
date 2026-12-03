@@ -237,6 +237,14 @@ describe('webhook decisions (card 39.2)', () => {
     expect(closed.ms).toBeLessThan(300 + 1_500);
   });
 
+  it('a webhook without a signing secret is never called unsigned', async () => {
+    kit.setPolicies([webhook({ secret: undefined }, { failMode: 'closed' })]);
+    const res = await ask('hello');
+    expect(res.status).toBe(400);
+    expect(res.text).toMatch(/webhook is unavailable/);
+    expect(deliveries).toHaveLength(0);
+  });
+
   it('an error status, an unknown decision or a bad signature is a failure', async () => {
     kit.setPolicies([webhook({}, { failMode: 'closed' })]);
     expect((await ask('[[crash]]')).status).toBe(400);

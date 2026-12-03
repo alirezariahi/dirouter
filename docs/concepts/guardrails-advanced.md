@@ -103,7 +103,7 @@ Any logic of the customer's own can act as a guardrail (card 39.2). `config.url`
 }
 ```
 
-`tool` is present on the tool stages, and `toolCalls` on `tool_call`. On `tool_call` the segments are the keys, strings and numbers of the arguments, in order. The request is signed like DiRouter's other customer webhooks: `x-dirouter-timestamp`, `x-dirouter-delivery`, and `x-dirouter-signature: v1=<hex HMAC-SHA256 of "<timestamp>.<delivery>.<body>">` with the policy's secret. A webhook without a secret of its own gets one generated, returned once in the create answer (`secret`). A receiver should refuse an old timestamp and a delivery id it has already seen.
+`tool` is present on the tool stages, and `toolCalls` on `tool_call`. On `tool_call` the segments are the keys, strings and numbers of the arguments, in order. The request is signed like DiRouter's other customer webhooks: `x-dirouter-timestamp`, `x-dirouter-delivery`, and `x-dirouter-signature: v1=<hex HMAC-SHA256 of "<timestamp>.<delivery>.<body>">` with the policy's secret. A webhook without a secret of its own gets one generated, returned once in the answer (`secret`): when it is created, and when a `PATCH` turns another policy into a webhook. A configuration import cannot bring a webhook that has no stored secret (a new one, or a policy turned into one): create it through the guardrails API. The gateway never calls a webhook unsigned; one without a secret is a failure, settled by its fail mode. A receiver should refuse an old timestamp and a delivery id it has already seen.
 
 The answer is one of:
 
@@ -116,7 +116,7 @@ The answer is one of:
 
 Anything else (a non-2xx status, invalid JSON, an unknown decision, a redirect) is a failure, and the policy's `failMode` decides. A replacement is applied with the `block` and `redact` actions; with `flag` or in monitor mode it is only recorded. In a stream with a webhook on the answer, the answer is held until it is complete, judged, and sent as the webhook left it.
 
-**SSRF.** The URL must be http(s) without credentials. Unless `NODE_ENV` is exactly `development` or `test`, it must also use https, and every address the host resolves to must be public: no loopback, private, link-local (cloud metadata), carrier-grade NAT or multicast range. This is checked when the policy is saved, and again by the gateway when it connects, on every call (DNS rebinding). Redirects are never followed. The platform organization may reach private addresses, for example an internal Presidio for a baseline policy. The same rules apply to the addresses of `external` services.
+**SSRF.** The URL must be http(s) without credentials. Unless `NODE_ENV` is exactly `development` or `test`, it must also use https, and every address the host resolves to must be public: no loopback, private, link-local (cloud metadata), carrier-grade NAT or multicast range. This is checked when the policy is saved and when a configuration import brings it, and again by the gateway when it connects, on every call (DNS rebinding). Redirects are never followed. The platform organization may reach private addresses, for example an internal Presidio for a baseline policy. The same rules apply to the addresses of `external` services.
 
 ## Platform baseline and monitor mode
 

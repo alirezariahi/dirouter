@@ -188,6 +188,48 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('guardrails over HTTP (sprint 7)',
       expect((await as('PATCH', `/${hook?.id ?? ''}`, { secret: '' })).statusCode).toBe(400);
     });
 
+    it('a policy that becomes a webhook gets a signing secret, shown once', async () => {
+      const created = await as('POST', '', {
+        name: 'Becomes a webhook',
+        type: 'keyword',
+        config: { terms: ['x'] },
+      });
+      const id = created.json<{ id: string; hasSecret: boolean }>().id;
+      const patched = await as('PATCH', `/${id}`, {
+        type: 'webhook',
+        config: { url: 'https://hooks.example.com/check' },
+      });
+      expect(patched.statusCode).toBe(200);
+      const body = patched.json<{ secret?: string; hasSecret: boolean }>();
+      expect(body.secret).toMatch(/^whsec_/);
+      expect(body.hasSecret).toBe(true);
+      const stored = (await snapshot()).find((g) => g.id === id);
+      expect(decrypt(parseKeyring(MASTER_KEY), stored?.secret ?? '', `guardrail:${id}`)).toBe(
+        body.secret,
+      );
+      // A later change keeps it and shows nothing.
+      const again = await as('PATCH', `/${id}`, { name: 'Still a webhook' });
+      expect(again.json<{ secret?: string }>().secret).toBeUndefined();
+      await as('DELETE', `/${id}`);
+    });
+
+    it('a config import checks the addresses of services and webhooks as a save does', async () => {
+      await app.get(SnapshotService).rebuild('test: before export');
+      const exported = await call('GET', `orgs/${A}/config/export.yaml`, tenant);
+      expect(exported.statusCode).toBe(200);
+      const doc = JSON.parse(exported.json<{ yaml: string }>().yaml) as {
+        guardrails: { type: string; config: Record<string, unknown> }[];
+      };
+      const hook = doc.guardrails.find((g) => g.type === 'webhook');
+      expect(hook).toBeDefined();
+      if (hook) hook.config = { ...hook.config, url: 'https://user:pw@hooks.example.com/check' };
+      const imported = await call('POST', `orgs/${A}/config/import.yaml`, tenant, {
+        yaml: JSON.stringify(doc),
+      });
+      expect(imported.statusCode).toBe(400);
+      expect(imported.body).toMatch(/credentials/);
+    });
+
     it('validates the configuration of the new types', async () => {
       const bad = [
         { type: 'external', config: { provider: 'acme' } },

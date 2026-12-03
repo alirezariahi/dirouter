@@ -114,6 +114,9 @@ export function webhookVerdict(answer: unknown, segments: readonly string[]): Ex
 }
 
 export async function callWebhook(call: WebhookCall): Promise<ExternalVerdict> {
+  // A webhook is always signed (the control plane gives every one a secret): one without a
+  // secret is never called unsigned, it is a failure settled by the fail mode.
+  if (!call.secret) throw new GuardrailServiceError('webhook: the policy has no signing secret');
   const deliveryId = randomUUID();
   const body = JSON.stringify({
     id: deliveryId,

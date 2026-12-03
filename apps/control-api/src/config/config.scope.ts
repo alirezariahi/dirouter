@@ -286,6 +286,13 @@ export function prepareImport(
     const { secret, ...rest } = guardrail;
     if (secret !== undefined && secret !== SECRET_PLACEHOLDER && secret !== stored?.secret)
       problem(`${path}.secret`, 'secrets cannot be changed through import');
+    // A webhook is always signed (card 39.2), and a document cannot bring a secret: a new webhook,
+    // or a policy turned into one, is created through the guardrails API, which generates it.
+    else if (guardrail.type === 'webhook' && stored?.secret === undefined)
+      problem(
+        `${path}.secret`,
+        'a webhook guardrail needs a signing secret; create it through the guardrails API',
+      );
     return [{ ...rest, ...(stored?.secret !== undefined ? { secret: stored.secret } : {}) }];
   });
   guardrails.push(...(mine.guardrails as Json[]).filter((g) => g.baselineOf !== undefined));
