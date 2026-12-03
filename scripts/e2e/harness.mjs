@@ -57,8 +57,20 @@ export async function valkey(...args) {
   return stdout.trim();
 }
 
+/**
+ * The public portal routes allow 120 requests a minute per address, and every scenario of a run
+ * comes from one address: a 429 there that the caller did not ask for is the suite's own pace, so
+ * it waits for the next minute and asks once more. Other 429s (key limits) are never retried.
+ */
+const PUBLIC_ROUTE = /\/api\/v1\/portal\//;
+
 export async function request(url, options = {}, expected) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(30_000), ...options });
+  let response = await fetch(url, { signal: AbortSignal.timeout(30_000), ...options });
+  if (response.status === 429 && expected !== 429 && PUBLIC_ROUTE.test(String(url))) {
+    await response.body?.cancel();
+    await new Promise((resolve) => setTimeout(resolve, 61_000));
+    response = await fetch(url, { signal: AbortSignal.timeout(30_000), ...options });
+  }
   const text = await response.text();
   let body;
   try {
