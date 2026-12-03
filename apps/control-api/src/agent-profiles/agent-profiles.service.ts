@@ -158,7 +158,9 @@ export class AgentProfilesService {
       ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
     });
     // The key follows the profile's gateway-side options, such as context editing (card 43.2),
-    // including later changes to the profile.
+    // including later changes to the profile. Like every successful change under /orgs/, setup,
+    // update and removal rebuild the config snapshot once the whole request is done (the
+    // onResponse hook in bootstrap.ts), so the version published after setup has this link.
     await this.db.apiKey.update({ where: { id: key.id }, data: { agentProfileId: profile.id } });
     return { keyId: key.id, key: key.key, ...this.#files(profile, key.key) };
   }

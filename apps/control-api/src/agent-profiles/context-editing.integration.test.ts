@@ -2,6 +2,8 @@
  * Provider context editing from an agent profile (card 43.2): the profile's setting reaches the
  * keys its one-click setup created, through the config snapshot, and follows later changes.
  */
+import { isDeepStrictEqual } from 'node:util';
+
 import { generateKey } from '@dirouter/shared';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -145,4 +147,65 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('context editing from agent profil
     expect(kept).toBeDefined();
     expect(kept?.contextEditing).toBeUndefined();
   });
+
+  it('every profile change reaches the published snapshot at once, not with the periodic rebuild', async () => {
+    // The published version (what gateways load), never a fresh build(): each change must have
+    // scheduled a rebuild by itself. The periodic safety net runs every 30 s; the deadline here
+    // is far shorter.
+    const published = async (keyId: string) => {
+      const latest = await app.get(SnapshotService).latest();
+      const snapshot = latest?.snapshot as {
+        virtualKeys?: { id: string; contextEditing?: unknown }[];
+      };
+      return snapshot.virtualKeys?.find((k) => k.id === keyId);
+    };
+    const eventually = async (check: () => Promise<boolean>, deadlineMs = 5_000) => {
+      const until = Date.now() + deadlineMs;
+      for (;;) {
+        if (await check()) return;
+        if (Date.now() > until) throw new Error('the published snapshot did not follow in time');
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    };
+    const project = (await call('POST', 'projects', { name: 'Published' })).json<{ id: string }>()
+      .id;
+    const profile = (
+      await call('POST', 'agent-profiles', {
+        name: 'Published profile',
+        tool: 'claude-code',
+        mainModel: 'claude',
+        options: { contextEditing: { enabled: true, keepToolUses: 5 } },
+      })
+    ).json<{ id: string }>();
+
+    // Setup creates the key and then links it to the profile: the version published afterwards
+    // has the key with the profile's option.
+    const keyId = (
+      await call('POST', `agent-profiles/${profile.id}/setup`, { projectId: project })
+    ).json<{ keyId: string }>().keyId;
+    await eventually(async () =>
+      isDeepStrictEqual((await published(keyId))?.contextEditing, {
+        triggerInputTokens: 100_000,
+        keepToolUses: 5,
+      }),
+    );
+
+    // An update.
+    await call('PATCH', `agent-profiles/${profile.id}`, {
+      options: { contextEditing: { enabled: true, keepToolUses: 2 } },
+    });
+    await eventually(async () =>
+      isDeepStrictEqual((await published(keyId))?.contextEditing, {
+        triggerInputTokens: 100_000,
+        keepToolUses: 2,
+      }),
+    );
+
+    // A removal: the key stays, without the option.
+    expect((await call('DELETE', `agent-profiles/${profile.id}`)).statusCode).toBe(204);
+    await eventually(async () => {
+      const key = await published(keyId);
+      return key !== undefined && key.contextEditing === undefined;
+    });
+  }, 30_000);
 });
