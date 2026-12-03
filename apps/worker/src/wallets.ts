@@ -52,6 +52,9 @@ function withScripts(redis: Redis): WalletRedis {
 /** What the customer pays for the event: the sale price when present, otherwise the cost. */
 export const chargeOf = (event: UsageEvent) => event.chargeUsd ?? event.costUsd;
 
+/** Rolls back a charge whose request turned out to be charged already. */
+class AlreadyCharged extends Error {}
+
 export interface WalletChargeOutcome {
   charged: boolean;
   /** Paid from the plan allowance (card 19.4). */
@@ -91,64 +94,72 @@ export async function chargeWallet(
     return { charged: false };
   }
   const at = new Date(event.occurredAt);
-  const outcome = await db.$transaction(async (tx) => {
-    const [seen] = await tx.$queryRaw<{ n: bigint }[]>`
+  const outcome = await db
+    .$transaction(async (tx) => {
+      const [seen] = await tx.$queryRaw<{ n: bigint }[]>`
       SELECT (SELECT count(*) FROM "subscription_usage" WHERE "request_id" = ${event.requestId})
            + (SELECT count(*) FROM "wallet_transactions" WHERE "idempotency_key" = ${`usage:${event.requestId}`}) AS "n"`;
-    if (Number(seen?.n ?? 0) > 0) return undefined;
+      if (Number(seen?.n ?? 0) > 0) return undefined;
 
-    let covered = 0n;
-    const sub = await activeSubscription(tx, event.organizationId, at, true);
-    if (sub) {
-      const left = leftOf(sub);
-      covered = left < amount ? left : amount;
-      if (covered > 0n) {
-        await tx.$executeRaw`
+      let covered = 0n;
+      const sub = await activeSubscription(tx, event.organizationId, at, true);
+      if (sub) {
+        const left = leftOf(sub);
+        covered = left < amount ? left : amount;
+        if (covered > 0n) {
+          await tx.$executeRaw`
           INSERT INTO "subscription_usage" ("request_id", "subscription_id", "amount_usd", "period_start")
           VALUES (${event.requestId}, ${sub.id}, ${fromUnits(covered)}::numeric, ${sub.period_start})`;
-        await tx.$executeRaw`
+          await tx.$executeRaw`
           UPDATE "subscriptions" SET "used_usd" = "used_usd" + ${fromUnits(covered)}::numeric,
                  "updated_at" = CURRENT_TIMESTAMP WHERE "id" = ${sub.id}`;
+        }
       }
-    }
-    const remainder = amount - covered;
-    let charged: Awaited<ReturnType<typeof chargeUsageInTransaction>> | undefined;
-    let state: { balanceUsd: string; version: number };
-    if (remainder > 0n) {
-      charged = await chargeUsageInTransaction(tx, {
-        requestId: event.requestId,
-        walletId,
-        amountUsd: fromUnits(remainder),
-        // Credit grants (card 35.2) pay first, when they allow this model and were still valid.
-        modelId: event.resolvedModelId,
-        at,
-        metadata: {
-          organizationId: event.organizationId,
-          projectId: event.projectId,
-          apiKeyId: event.virtualKeyId,
-          model: event.resolvedModelId,
-          costUsd: event.costUsd,
-          chargeUsd: fromUnits(amount),
-          ...(covered > 0n ? { allowanceUsd: fromUnits(covered) } : {}),
-        },
-      });
-      const w = charged.wallets.find((x) => x.walletId === walletId);
-      state = { balanceUsd: w?.balanceUsd ?? '0', version: w?.version ?? -1 };
-    } else {
-      // Paid entirely from the allowance: no money moves, but Valkey must see the new allowance.
-      const [w] = await tx.$queryRaw<{ balance: string; version: number }[]>`
+      const remainder = amount - covered;
+      let charged: Awaited<ReturnType<typeof chargeUsageInTransaction>> | undefined;
+      let state: { balanceUsd: string; version: number };
+      if (remainder > 0n) {
+        charged = await chargeUsageInTransaction(tx, {
+          requestId: event.requestId,
+          walletId,
+          amountUsd: fromUnits(remainder),
+          // Credit grants (card 35.2) pay first, when they allow this model and were still valid.
+          modelId: event.resolvedModelId,
+          at,
+          metadata: {
+            organizationId: event.organizationId,
+            projectId: event.projectId,
+            apiKeyId: event.virtualKeyId,
+            model: event.resolvedModelId,
+            costUsd: event.costUsd,
+            chargeUsd: fromUnits(amount),
+            ...(covered > 0n ? { allowanceUsd: fromUnits(covered) } : {}),
+          },
+        });
+        // A duplicate that passed the check above while the first charge was still open: the ledger
+        // saw it under the wallet lock. Nothing of this transaction may stay.
+        if (!charged.created) throw new AlreadyCharged();
+        const w = charged.wallets.find((x) => x.walletId === walletId);
+        state = { balanceUsd: w?.balanceUsd ?? '0', version: w?.version ?? -1 };
+      } else {
+        // Paid entirely from the allowance: no money moves, but Valkey must see the new allowance.
+        const [w] = await tx.$queryRaw<{ balance: string; version: number }[]>`
         UPDATE "wallets" SET "version" = "version" + 1, "updated_at" = CURRENT_TIMESTAMP
          WHERE "id" = ${walletId} RETURNING "balance_usd"::text AS "balance", "version"`;
-      state = { balanceUsd: w?.balance ?? '0', version: w?.version ?? -1 };
-    }
-    return {
-      state,
-      quota: await allowanceLeft(tx, event.organizationId, new Date()),
-      grants: await mirroredGrants(tx, walletId),
-      covered,
-      charged,
-    };
-  });
+        state = { balanceUsd: w?.balance ?? '0', version: w?.version ?? -1 };
+      }
+      return {
+        state,
+        quota: await allowanceLeft(tx, event.organizationId, new Date()),
+        grants: await mirroredGrants(tx, walletId),
+        covered,
+        charged,
+      };
+    })
+    .catch((error: unknown) => {
+      if (error instanceof AlreadyCharged) return undefined;
+      throw error;
+    });
   if (!outcome) {
     // Already charged (a retry): only make sure the reservation is gone.
     await release();

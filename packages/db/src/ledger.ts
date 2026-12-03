@@ -270,6 +270,9 @@ export interface UsageChargeResult extends PostResult {
  * Credit grants (card 35.2) pay first, the one expiring soonest first, but only grants that were
  * still valid when the request happened and that allow its model. The plain balance pays the rest;
  * credit held by other grants is never touched, so a shortfall there is written off instead.
+ *
+ * Idempotent by request id: a second charge of the same request, also one that runs at the same
+ * time as the first, posts nothing and takes nothing from any grant (`created` is false).
  */
 export async function chargeUsage(
   db: PrismaClient,
@@ -289,6 +292,20 @@ export async function chargeUsageInTransaction(
   const wallet = locked.get(charge.walletId);
   if (wallet?.kind !== 'customer')
     throw new LedgerError('wallet_not_found', `${charge.walletId} is not a customer wallet`);
+  // A repeated request must change nothing, its grants included. Every charge of a request waits
+  // for the wallet lock above, so a duplicate that raced the first one sees its posting here.
+  const idempotencyKey = `usage:${charge.requestId}`;
+  const [posted] = await tx.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "wallet_transactions" WHERE "idempotency_key" = ${idempotencyKey}`;
+  if (posted)
+    return {
+      transactionId: posted.id,
+      created: false,
+      wallets: [],
+      collectedUsd: fromUnits(0n),
+      fromGrantsUsd: fromUnits(0n),
+      writtenOffUsd: fromUnits(0n),
+    };
   const balance = toUnits(wallet.balance);
   const at = charge.at ?? new Date();
   const grants = await tx.$queryRaw<
@@ -330,7 +347,7 @@ export async function chargeUsageInTransaction(
     legs.push({ walletId: SYSTEM_WALLETS.writeoff, amountUsd: fromUnits(-writtenOff) });
   const result = await postInTransaction(tx, {
     kind: 'usage',
-    idempotencyKey: `usage:${charge.requestId}`,
+    idempotencyKey,
     legs,
     spendsGrants: true,
     metadata: {

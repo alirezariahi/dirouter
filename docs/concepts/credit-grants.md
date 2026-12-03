@@ -36,6 +36,8 @@ Every other debit (a plan fee, a refund, a manual debit by the operator) may spe
 
 The ledger transaction of a usage charge records which grants paid, in `metadata.grants` (`[{ "id": "grt_…", "amountUsd": "…" }]`).
 
+A request is charged once. The charge takes the wallet's row lock first and then looks for the request's posting (`usage:<requestId>`), so a usage event that is delivered again, also while the first delivery is still being charged, posts nothing and takes nothing from any grant.
+
 ## At the gateway
 
 The gateway reserves credit in Valkey before it calls a provider (see `packages/contracts/src/wallet.ts`). The wallet hash carries a `grants` field next to `balance`: a JSON array of `[units, expiresAtMs or 0, [modelId, …]]`, one entry per grant with a condition. The reservation script leaves out of the available balance:
