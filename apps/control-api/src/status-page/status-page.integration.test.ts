@@ -16,6 +16,7 @@ import { PrismaService } from '../infra/prisma.service.js';
 import { ValkeyService } from '../infra/valkey.service.js';
 import {
   MAX_DELIVERY_FAILURES,
+  MAX_SUBSCRIPTIONS_PER_HOST,
   StatusPageService,
   SUBSCRIPTIONS_PER_HOUR,
 } from './status-page.service.js';
@@ -355,6 +356,41 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('status page over HTTP', () => {
     ).toBe(404);
   });
 
+  it('one webhook URL has one spelling, and a host gets a few subscriptions at most', async () => {
+    const subscribe = (url: string, ip: string) =>
+      inject('POST', 'portal/status/subscriptions', { body: { url }, ip });
+    const first = await subscribe(
+      'HTTP://Hooks.Example.TEST:80/Path?Key=Value#section',
+      '10.36.6.60',
+    );
+    expect(first.statusCode, first.body).toBe(201);
+    // Stored and answered in the canonical form: host in lower case, no default port, no
+    // fragment; path and query untouched.
+    expect(first.json<{ url: string }>().url).toBe('http://hooks.example.test/Path?Key=Value');
+    for (const same of [
+      'http://hooks.example.test/Path?Key=Value',
+      'http://HOOKS.example.test./Path?Key=Value#other',
+      'http://hooks.example.test:80/Path?Key=Value',
+    ])
+      expect((await subscribe(same, '10.36.6.61')).statusCode, same).toBe(409);
+    // Another path or port is another webhook of the same host, up to the cap per host.
+    expect(
+      (await subscribe('http://hooks.example.test/path?Key=Value', '10.36.6.61')).statusCode,
+    ).toBe(201);
+    expect((await subscribe('http://hooks.example.test:8080/third', '10.36.6.61')).statusCode).toBe(
+      201,
+    );
+    expect(MAX_SUBSCRIPTIONS_PER_HOST).toBe(3);
+    const fourth = await subscribe('https://HOOKS.example.test/fourth', '10.36.6.62');
+    expect(fourth.statusCode).toBe(409);
+    expect(fourth.json<{ detail: string }>().detail).toContain('host');
+    // A host that only starts with the same letters is another host.
+    expect(
+      (await subscribe('http://hooks.example.test.other.test/x', '10.36.6.62')).statusCode,
+    ).toBe(201);
+    await db.statusSubscription.deleteMany({ where: { url: { contains: 'hooks.example.test' } } });
+  });
+
   it('webhook subscriptions are validated, rate limited and disabled when they keep failing', async () => {
     const subscribe = (url: string, ip: string) =>
       inject('POST', 'portal/status/subscriptions', { body: { url }, ip });
@@ -366,10 +402,26 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('status page over HTTP', () => {
     expect((await subscribe(failing, '10.36.6.51')).statusCode).toBe(201);
     expect((await subscribe(failing, '10.36.6.52')).statusCode).toBe(409);
     for (let i = 1; i < SUBSCRIPTIONS_PER_HOUR; i++)
-      expect((await subscribe(`http://127.0.0.1:9/h${String(i)}`, '10.36.6.51')).statusCode).toBe(
-        201,
-      );
-    expect((await subscribe('http://127.0.0.1:9/one-too-many', '10.36.6.51')).statusCode).toBe(429);
+      expect(
+        (await subscribe(`http://h${String(i)}.hooks.example.test/h`, '10.36.6.51')).statusCode,
+      ).toBe(201);
+    // The limit is counted before the host is looked up: a refused request costs no DNS query.
+    const lookups: string[] = [];
+    const realCheck = service.outboundCheck;
+    service.outboundCheck = (url, options) => {
+      lookups.push(String(url));
+      return realCheck(url, options);
+    };
+    expect((await subscribe('http://late.hooks.example.test/h', '10.36.6.51')).statusCode).toBe(
+      429,
+    );
+    expect(lookups).toEqual([]);
+    expect((await subscribe('http://first.hooks.example.test/h', '10.36.6.53')).statusCode).toBe(
+      201,
+    );
+    expect(lookups).toEqual(['http://first.hooks.example.test/h']);
+    service.outboundCheck = realCheck;
+    await db.statusSubscription.deleteMany({ where: { url: { contains: 'first.hooks' } } });
 
     // One more failure after nine disables the webhook; the healthy ones keep receiving.
     broken.add(failing);
@@ -390,7 +442,7 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('status page over HTTP', () => {
       lastError: 'HTTP 500',
     });
     expect(
-      await db.statusSubscription.findUnique({ where: { url: 'http://127.0.0.1:9/h1' } }),
+      await db.statusSubscription.findUnique({ where: { url: 'http://h1.hooks.example.test/h' } }),
     ).toMatchObject({ enabled: true, failures: 0 });
     expect((await status()).state).toBe('maintenance');
     delivered.length = 0;

@@ -46,11 +46,31 @@ export type IncidentImpact = (typeof INCIDENT_IMPACTS)[number];
 /** Webhook subscriptions one client address may create per hour, and the most there can be. */
 export const SUBSCRIPTIONS_PER_HOUR = 5;
 export const MAX_SUBSCRIPTIONS = 1000;
+/** Webhooks one host can have: the page must not become a way to aim many requests at one site. */
+export const MAX_SUBSCRIPTIONS_PER_HOST = 3;
 /** Consecutive failed deliveries after which a webhook is disabled. */
 export const MAX_DELIVERY_FAILURES = 10;
 const DAY_MS = 86_400_000;
 const sha256 = (value: string) => createHash('sha256').update(value).digest('base64url');
 const iso = (value: unknown) => (value instanceof Date ? value.toISOString() : null);
+
+/**
+ * One spelling of a webhook URL, so the "already subscribed" and per-host rules cannot be walked
+ * around by writing the same address differently: scheme and host in lower case and without a
+ * default port or a trailing dot, no fragment (it is never sent). Path and query are kept as they
+ * are, since they can be case sensitive on the receiving side. Undefined for what is not a URL.
+ */
+export function canonicalWebhookUrl(raw: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    return undefined;
+  }
+  url.hash = '';
+  if (url.hostname.endsWith('.')) url.hostname = url.hostname.replace(/\.+$/, '');
+  return url.toString();
+}
 
 export interface IncidentInput {
   title: string;
@@ -108,6 +128,8 @@ export class StatusPageService {
   readonly #cache = new TtlCache();
   /** Deliveries still on their way; awaited by `idle()` in tests and on shutdown. */
   readonly #pending = new Set<Promise<unknown>>();
+  /** The DNS part of the outbound URL policy; replaced in tests to see when it is asked. */
+  outboundCheck: typeof checkOutboundUrl = checkOutboundUrl;
   /** Replaced in tests so no delivery leaves the process. */
   fetchImpl: typeof fetch = (...args) => fetch(...args);
 
@@ -321,13 +343,15 @@ export class StatusPageService {
    * Subscribes a webhook. The answer is the only time the signing secret and the unsubscribe token
    * are shown. Subscribing the same URL again is refused, so nobody can reset another's secret.
    */
-  async subscribe(url: string, ip: string) {
+  async subscribe(raw: string, ip: string) {
     const production = this.env.NODE_ENV === 'production';
-    const check = checkUrlSyntax(url, production);
-    // In production the host must also resolve to public addresses only, now and at every delivery.
-    const allowed = check.ok ? await checkOutboundUrl(url, { production }) : check;
-    if (!allowed.ok)
-      throw new DiRouterError('invalid_request', { message: `url: ${allowed.error}`, status: 400 });
+    const refuse = (error: string) =>
+      new DiRouterError('invalid_request', { message: `url: ${error}`, status: 400 });
+    const check = checkUrlSyntax(raw, production);
+    const url = check.ok ? canonicalWebhookUrl(raw) : undefined;
+    if (!check.ok || !url) throw refuse(check.ok ? 'url is not a valid absolute URL' : check.error);
+    // Counted before anything that costs a lookup: an anonymous visitor must not be able to make
+    // the server resolve names without limit.
     const key = `portal:status-subscribe:${ip}`;
     const count = await this.valkey.client.incr(key).catch(() => 0);
     if (count === 1) await this.valkey.client.expire(key, 3_600).catch(() => undefined);
@@ -342,6 +366,22 @@ export class StatusPageService {
       });
     if (await this.db.statusSubscription.findUnique({ where: { url }, select: { id: true } }))
       throw new DiRouterError('conflict', { message: 'This URL is already subscribed' });
+    // Stored URLs are canonical, so every URL of a host starts with one of these.
+    const { hostname } = new URL(url);
+    const sameHost = await this.db.statusSubscription.count({
+      where: {
+        OR: ['http', 'https'].flatMap((scheme) =>
+          ['/', ':'].map((end) => ({ url: { startsWith: `${scheme}://${hostname}${end}` } })),
+        ),
+      },
+    });
+    if (sameHost >= MAX_SUBSCRIPTIONS_PER_HOST)
+      throw new DiRouterError('conflict', {
+        message: `This host already has ${String(MAX_SUBSCRIPTIONS_PER_HOST)} webhook subscriptions`,
+      });
+    // In production the host must also resolve to public addresses only, now and at every delivery.
+    const allowed = await this.outboundCheck(url, { production });
+    if (!allowed.ok) throw refuse(allowed.error);
     const secret = randomBytes(24).toString('base64url');
     const token = randomBytes(24).toString('base64url');
     const row = await this.db.statusSubscription.create({
