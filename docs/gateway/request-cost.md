@@ -55,7 +55,12 @@ The gateway prices a request once per use with one function, `billRequest`: for 
 
 ## Request id header
 
-Every response of the gateway has `x-request-id`, on errors and streams too. A client may send its own `x-request-id` (letters, digits, `.`, `_`, `-`, up to 128 characters) and gets it back; otherwise the gateway creates one (`req_…`). The id is the request's id in the request log, in traces and in the lookup. Ids sent by clients are unique only within their own organization.
+Every response of the gateway has two id headers, on errors and streams too:
+
+- **`x-dirouter-request-id`** is the request's id: always created by the gateway (`req_…`), never chosen by the client. It is the id in the request log, in traces and in the wallet ledger, and the key that makes a request billed exactly once.
+- **`x-request-id`** is for correlation. A client may send its own `x-request-id` (letters, digits, `.`, `_`, `-`, up to 128 characters) and gets it back; without one, the header carries the gateway's id. The value the client sent is kept with the request (`clientRequestId` on the usage event, `client_request_id` in the request log) and the lookup below accepts it.
+
+A client's id is not a key. Sending the same `x-request-id` twice makes two requests, each with its own id, each billed. (Before, the client's value was the request id itself, and a repeated value made the worker drop the later requests as duplicates of the first: answered, but not charged.) The lookup by a client's id returns the latest request sent with it, and only within the caller's own organization and project.
 
 ## Lookup: `GET /v1/requests/:id`
 

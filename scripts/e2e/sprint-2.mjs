@@ -159,10 +159,15 @@ const sseEvents = (text) =>
     .filter(Boolean);
 const mockStats = async () => (await request(`${mock}/__mock/stats`, {}, 200)).body;
 const mockReset = () => request(`${mock}/__mock/reset`, { method: 'POST' }, 200);
-/** The request-log row of a request, once the worker has written it. */
+/**
+ * The request-log row of a request, once the worker has written it: by the gateway's own id
+ * (`x-dirouter-request-id`) or by the `x-request-id` the scenario sent with the request.
+ */
 const logRow = (requestId, columns = 'status') =>
   waitFor(`request_log row for ${requestId}`, async () => {
-    const row = await sql(`SELECT ${columns} FROM request_log WHERE id = '${requestId}' LIMIT 1`);
+    const row = await sql(
+      `SELECT ${columns} FROM request_log WHERE id = '${requestId}' OR client_request_id = '${requestId}' ORDER BY created_at DESC LIMIT 1`,
+    );
     return row === '' ? undefined : row;
   });
 

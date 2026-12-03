@@ -2,8 +2,8 @@
  * Builds the gateway server. The /v1 routes run directly on Fastify (no heavy pipeline);
  * ADR-001: no global hook or middleware on the hot path.
  */
-import type { IncomingMessage } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
+import type { IncomingMessage } from 'node:http';
 import { hostname } from 'node:os';
 
 import {
@@ -47,6 +47,12 @@ import {
 import { balanceForProbe } from './balance.js';
 import { handleCountTokens, handleProxy } from './proxy.js';
 import { RecentRequests, requestDetails, RequestLogClient } from './request-cost.js';
+import {
+  clientRequestIdOf,
+  innerRequestIdOf,
+  REQUEST_ID_HEADER,
+  SERVER_REQUEST_ID_HEADER,
+} from './request-id.js';
 import { BudgetGuard } from './budget-guard.js';
 import { WalletGuard } from './wallet-guard.js';
 import { McpGateway } from './mcp/gateway.js';
@@ -325,17 +331,17 @@ export function buildGateway(opts: GatewayOptions) {
     // A request that arrives on an open connection during shutdown is still served (not 503); the time cap
     // is controlled by drain itself.
     return503OnClosing: false,
-    genReqId: (req: IncomingMessage) => {
-      const incoming = req.headers['x-request-id'];
-      return typeof incoming === 'string' && /^[\w.-]{1,128}$/.test(incoming)
-        ? incoming
-        : prefixedId('req');
-    },
+    // Always the gateway's own id (request-id.ts): it keys billing, so a client must not be able
+    // to choose or repeat it. The client's `x-request-id` is kept apart, as a correlation id.
+    genReqId: (req: IncomingMessage) => innerRequestIdOf(req.headers) ?? prefixedId('req'),
   });
 
   let inFlight = 0;
   app.addHook('onRequest', async (req, reply) => {
-    void reply.header('x-request-id', req.id).header('x-dirouter-instance', deps.instance);
+    void reply
+      .header(REQUEST_ID_HEADER, clientRequestIdOf(req.headers) ?? req.id)
+      .header(SERVER_REQUEST_ID_HEADER, req.id)
+      .header('x-dirouter-instance', deps.instance);
     // During drain every response closes its connection so Traefik opens a new one (to a healthy replica).
     if (lifecycle.draining) void reply.header('connection', 'close');
     // `/v1beta/` (Gemini) and `/v2/` (Cohere rerank) requests are drained like every other API call.

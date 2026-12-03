@@ -32,6 +32,7 @@ import { z } from 'zod';
 import { type Attribution, attributionFields, requestAttribution } from '../attribution.js';
 import { authenticate, extractApiKey } from '../auth.js';
 import { errorPayload, handleProxy, type ProxyDeps } from '../proxy.js';
+import { INNER_REQUEST_ID_HEADER, sealInnerRequestId } from '../request-id.js';
 import { admitRequest } from '../spend-guard.js';
 import type { WebSearchExtension } from '../web-search.js';
 import { FetchRefused, type FetchedPage, fetchPage } from './fetch.js';
@@ -526,9 +527,12 @@ export class WebServices {
     for (const [name, value] of Object.entries(req.headers))
       if (typeof value === 'string' && !DROPPED_INNER_HEADERS.has(name)) headers[name] = value;
     headers['content-type'] = 'application/json';
-    // The model call is logged under the client's request id; later rounds of a search loop get
-    // their own (usage events are idempotent by request id).
-    headers['x-request-id'] = round === 0 ? req.id : `${req.id}.r${String(round)}`;
+    // The model call is logged under this request's id; later rounds of a search loop get their
+    // own (usage events are idempotent by request id). The id is named in a header only this
+    // process can produce (request-id.ts); the client's own `x-request-id` travels on as it is.
+    headers[INNER_REQUEST_ID_HEADER] = sealInnerRequestId(
+      round === 0 ? req.id : `${req.id}.r${String(round)}`,
+    );
     return this.#app.inject({ method: 'POST', url, headers, payload });
   }
 

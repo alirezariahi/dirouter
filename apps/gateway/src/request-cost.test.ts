@@ -123,15 +123,82 @@ describe('request cost in the answer and by lookup', () => {
   it('every answer has the request id header, and a client id is kept', async () => {
     const res = await post('/v1/chat/completions', chat);
     expect(res.headers.get('x-request-id')).toMatch(/^req_/);
+    // Without a client id both headers are the gateway's id.
+    expect(res.headers.get('x-dirouter-request-id')).toBe(res.headers.get('x-request-id'));
     await res.text();
     const own = await post('/v1/chat/completions', chat, { 'x-request-id': 'my-trace.42' });
+    // The client's id comes back as it was sent; the request's own id is still the gateway's.
     expect(own.headers.get('x-request-id')).toBe('my-trace.42');
+    const served = own.headers.get('x-dirouter-request-id');
+    expect(served).toMatch(/^req_/);
     await own.text();
-    expect((await eventOf('my-trace.42')).requestId).toBe('my-trace.42');
+    expect(await eventOf(served)).toMatchObject({
+      requestId: served,
+      idempotencyKey: served,
+      clientRequestId: 'my-trace.42',
+    });
+    // Only the gateway itself can name the id of a request (an in-process inner request).
+    for (const forged of ['req_forged', `${'A'.repeat(32)}.req_forged`]) {
+      const inner = await post('/v1/chat/completions', chat, {
+        'x-dirouter-inner-request-id': forged,
+      });
+      expect(inner.headers.get('x-dirouter-request-id')).toMatch(/^req_[0-9A-Z]{26}$/);
+      await inner.text();
+    }
+    // A value the gateway does not accept as an id is not echoed and not kept.
+    const odd = await post('/v1/chat/completions', chat, { 'x-request-id': 'no spaces/allowed' });
+    expect(odd.headers.get('x-request-id')).toMatch(/^req_/);
+    await odd.text();
+    expect((await eventOf(odd.headers.get('x-request-id'))).clientRequestId).toBeUndefined();
     const refused = await post('/v1/chat/completions', { model: 'missing', messages: [] });
     expect(refused.status).toBeGreaterThanOrEqual(400);
     expect(refused.headers.get('x-request-id')).toMatch(/^req_/);
     await refused.text();
+  });
+
+  it('a repeated client request id is a new request every time, billed every time', async () => {
+    const sent = 'same-id.every-time';
+    const paths: [string, unknown, Record<string, string>][] = [
+      ['/v1/chat/completions', chat, {}],
+      ['/v1/chat/completions', chat, {}],
+      ['/v1/chat/completions', { ...chat, stream: true }, {}],
+      ['/v1/embeddings', { model: 'embed', input: 'again' }, {}],
+    ];
+    const served: string[] = [];
+    for (const [path, body, headers] of paths) {
+      const res = await post(path, body, { ...headers, 'x-request-id': sent });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('x-request-id')).toBe(sent);
+      served.push(res.headers.get('x-dirouter-request-id') ?? '');
+      await res.text();
+    }
+    // Four requests, four ids of the gateway's own: none of them is the client's value.
+    expect(new Set(served).size).toBe(4);
+    for (const id of served) expect(id).toMatch(/^req_/);
+    const events = await Promise.all(served.map((id) => eventOf(id)));
+    // The billing key of every event is unique, so the worker charges each of them: an event
+    // whose idempotency key it has seen is dropped as a duplicate.
+    expect(new Set(events.map((e) => e.idempotencyKey)).size).toBe(4);
+    for (const event of events) {
+      expect(event.idempotencyKey).toBe(event.requestId);
+      expect(event.clientRequestId).toBe(sent);
+      expect(event.status).toBe('success');
+      expect(parseUsd(event.chargeUsd ?? '0')).toBeGreaterThan(0n);
+    }
+    // No usage event is keyed by what the client sent.
+    expect(g.usage.some((e) => e.requestId === sent || e.idempotencyKey === sent)).toBe(false);
+
+    // The lookup still works with the client's id (the latest request sent with it), within the
+    // caller's project and organization only; and with the gateway's id for each request.
+    const get = (id: string, raw: string = KEYS.teamA) =>
+      fetch(`${g.base}/v1/requests/${id}`, { headers: { authorization: `Bearer ${raw}` } });
+    const latest = await get(sent);
+    expect(latest.status).toBe(200);
+    expect(await latest.json()).toMatchObject({ id: served[3], api: 'openai.embeddings' });
+    const first = await get(served[0] ?? '');
+    expect(await first.json()).toMatchObject({ id: served[0], api: 'openai.chat' });
+    expect((await get(sent, KEYS.teamB)).status).toBe(404);
+    expect((await get(sent, KEYS.other)).status).toBe(404);
   });
 
   it('the cost in a chat completion is the charge of the same request in its usage event', async () => {
@@ -378,6 +445,23 @@ describe('cost helpers', () => {
     expect(recent.find('a', 'r3')).toBeUndefined();
     now = 2_000;
     expect(recent.find('a', 'r2')).toBeUndefined();
+  });
+
+  it('finds a recent request by the id the client sent, in its own organization only', () => {
+    const recent = new RecentRequests({ max: 10 });
+    const event = (organizationId: string, requestId: string, clientRequestId?: string) =>
+      ({ organizationId, requestId, clientRequestId }) as UsageEvent;
+    recent.remember(event('a', 'req_1', 'mine'));
+    recent.remember(event('a', 'req_2', 'mine'));
+    recent.remember(event('b', 'req_3', 'mine'));
+    // The latest request of the organization with that id.
+    expect(recent.find('a', 'mine')?.requestId).toBe('req_2');
+    expect(recent.find('b', 'mine')?.requestId).toBe('req_3');
+    expect(recent.find('c', 'mine')).toBeUndefined();
+    // The gateway's own id still finds each request; it wins over a client id of the same text.
+    expect(recent.find('a', 'req_1')?.requestId).toBe('req_1');
+    recent.remember(event('a', 'req_4', 'req_1'));
+    expect(recent.find('a', 'req_1')?.requestId).toBe('req_1');
   });
 });
 

@@ -51,6 +51,7 @@ import {
 } from './byok.js';
 import { chargeUnits } from './pricing.js';
 import { COST_HEADER, wantsCost } from './request-cost.js';
+import { clientRequestIdField } from './request-id.js';
 import { type ProxyDeps, toClientError } from './proxy.js';
 import { admitRequest, type Spent } from './spend-guard.js';
 import { attributionFields, requestAttribution } from './attribution.js';
@@ -483,6 +484,8 @@ export async function runMetered<T>(
       eventId: ulid(),
       idempotencyKey: requestId,
       requestId,
+      // A nested call (a guardrail's model call) is not the client's request.
+      ...(input.nested ? {} : clientRequestIdField(req.headers)),
       occurredAt: new Date(started).toISOString(),
       gatewayInstance: deps.instance,
       configVersion: config.version,

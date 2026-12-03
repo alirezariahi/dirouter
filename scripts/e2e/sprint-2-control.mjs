@@ -686,12 +686,16 @@ export default async function controlScenarios(scenario, t) {
         { 'x-request-id': id },
       );
       assert.equal(res.response.status, 200);
+      assert.equal(res.response.headers.get('x-request-id'), id);
+      // The live view shows the gateway's own id of the request.
+      const served = res.response.headers.get('x-dirouter-request-id');
+      assert.match(served, /^req_/);
       const done = Date.now();
       await waitFor(
         `request ${id} in the live view`,
         async () => {
           const body = (await org('GET', 'stats/live')).body;
-          return JSON.stringify(body).includes(id);
+          return JSON.stringify(body).includes(served);
         },
         10_000,
       );

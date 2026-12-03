@@ -35,6 +35,7 @@ interface Pending {
 export function toRequestLogRow(e: UsageEvent) {
   return {
     id: e.requestId,
+    clientRequestId: e.clientRequestId ?? null,
     createdAt: new Date(e.occurredAt),
     organizationId: e.organizationId,
     teamId: e.teamId,

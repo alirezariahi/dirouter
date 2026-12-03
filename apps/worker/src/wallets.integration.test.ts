@@ -286,6 +286,64 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('wallet ledger on real services', 
     );
     expect(await balance()).toBe(fromUnits(toUnits('0.45') - toUnits('0.00670801')));
   });
+
+  it('requests that carry the same client request id are each logged and charged', async () => {
+    // The gateway gives every request an id of its own; what the client sent in `x-request-id`
+    // is only a correlation id. Before, it was the idempotency key, and a client that repeated
+    // it was answered every time and charged once.
+    const before = toUnits(await balance());
+    const sent = `client_${RUN}`;
+    const events = [1, 2, 3].map((n): UsageEvent => ({
+      schemaVersion: USAGE_EVENT_SCHEMA_VERSION,
+      eventId: `01JCW000000000000000SAME0${String(n)}`,
+      idempotencyKey: `req_${RUN}_same_${String(n)}`,
+      requestId: `req_${RUN}_same_${String(n)}`,
+      clientRequestId: sent,
+      occurredAt: new Date().toISOString(),
+      gatewayInstance: 'test',
+      configVersion: 1,
+      organizationId: `org_wallet_${RUN}`,
+      teamId: null,
+      projectId: 'prj',
+      virtualKeyId: 'vk',
+      walletId,
+      inboundApi: 'openai.chat',
+      requestedModel: 'm',
+      resolvedModelId: 'm',
+      providerId: 'p',
+      credentialId: 'c',
+      stream: false,
+      status: 'success',
+      httpStatus: 200,
+      usage: {
+        inputTokens: 10,
+        outputTokens: 10,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+      },
+      costUsd: '0.00500000',
+      chargeUsd: '0.01000000',
+      usageEstimated: false,
+      latencyMs: 1,
+      attempts: [],
+    }));
+    await (db as unknown as UsageDb).requestLog.createMany({
+      data: events.map(toRequestLogRow),
+      skipDuplicates: true,
+    });
+    for (const event of events)
+      expect(await chargeWallet(db, redis, event, logger)).toMatchObject({ charged: true });
+    // Three rows under the one client id, three debits.
+    const rows = await db.requestLog.findMany({ where: { clientRequestId: sent } });
+    expect(rows.map((r) => r.id).sort()).toEqual(events.map((e) => e.requestId).sort());
+    expect(toUnits(await balance())).toBe(before - 3n * toUnits('0.01'));
+    // A redelivered event (the same gateway id) is still charged once.
+    const [first] = events;
+    if (!first) throw new Error('no event');
+    expect(await chargeWallet(db, redis, first, logger)).toMatchObject({ charged: false });
+    expect(toUnits(await balance())).toBe(before - 3n * toUnits('0.01'));
+  });
 });
 
 describe.skipIf(!DATABASE_URL || !VALKEY_URL)('plan allowance on real services', () => {

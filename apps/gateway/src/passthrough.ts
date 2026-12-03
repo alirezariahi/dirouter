@@ -67,6 +67,7 @@ import { authenticate, extractApiKey } from './auth.js';
 import { resolveCredentialKey } from './credential-tokens.js';
 import { evaluateGuardrails, policiesFor } from './guardrails.js';
 import { chargeUsd } from './pricing.js';
+import { clientRequestIdOf } from './request-id.js';
 import { errorPayload, type ProxyDeps } from './proxy.js';
 import { planErrorToClient, routingFromRequest } from './route-request.js';
 import { admitRequest } from './spend-guard.js';
@@ -655,6 +656,8 @@ function dearestModel(
 
 interface EventBase {
   requestId: string;
+  /** The client's `x-request-id`, for correlation (request-id.ts). */
+  clientRequestId?: string | undefined;
   started: number;
   key: VirtualKeyConfig;
   provider: ProviderConfig;
@@ -684,6 +687,7 @@ function baseEvent(
     eventId: ulid(),
     idempotencyKey: e.requestId,
     requestId: e.requestId,
+    ...(e.clientRequestId ? { clientRequestId: e.clientRequestId } : {}),
     occurredAt: new Date(e.started).toISOString(),
     gatewayInstance: deps.instance,
     configVersion: config.version,
@@ -917,6 +921,7 @@ export async function handlePassthrough(
   if (credentials.length === 0) {
     emitFailure(deps, config, {
       requestId,
+      clientRequestId: clientRequestIdOf(req.headers),
       started,
       key,
       provider,
@@ -1032,7 +1037,15 @@ export async function handlePassthrough(
       ? chargeUsd(usage, priced, { groupMultiplier: key.priceMultiplier })
       : '0.00000000';
     const event: UsageEvent = {
-      ...baseEvent(deps, config, { requestId, started, key, provider, requestedModel, stream }),
+      ...baseEvent(deps, config, {
+        requestId,
+        clientRequestId: clientRequestIdOf(req.headers),
+        started,
+        key,
+        provider,
+        requestedModel,
+        stream,
+      }),
       ...attributionFields(attribution),
       resolvedModelId: model?.id ?? null,
       credentialId: outcome.credentialId,

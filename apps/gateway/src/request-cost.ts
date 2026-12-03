@@ -16,7 +16,9 @@
  *   videos, Realtime and pass-through do not carry the cost in the answer; their requests are
  *   read with the lookup endpoint.
  * - `GET /v1/requests/:id` (also `GET /v1/generation?id=`) returns cost, provider and tokens of
- *   one request by the id of its `x-request-id` response header. Requests this replica served in
+ *   one request by the id of its `x-dirouter-request-id` response header (the gateway's own id)
+ *   or of its `x-request-id` header (the id the client sent, when it sent one: then the latest
+ *   request with that id; see request-id.ts). Requests this replica served in
  *   the last minutes are answered from memory; older ones, and those of other replicas, from the
  *   request log through the control plane.
  */
@@ -226,6 +228,8 @@ export function requestDetails(event: UsageEvent, snapshot: ConfigSnapshot): Req
  */
 export class RecentRequests {
   readonly #events = new Map<string, { event: UsageEvent; at: number }>();
+  /** `organization\0clientRequestId` → key of the latest event sent with that id. */
+  readonly #byClientId = new Map<string, string>();
   readonly #max: number;
   readonly #ttlMs: number;
   readonly #now: () => number;
@@ -246,6 +250,16 @@ export class RecentRequests {
     const id = `${event.organizationId}\u0000${event.requestId}`;
     this.#events.delete(id);
     this.#events.set(id, { event, at: this.#now() });
+    // The client's own id finds the latest request it was sent with, in its organization only.
+    if (event.clientRequestId) {
+      const alias = `${event.organizationId}\u0000${event.clientRequestId}`;
+      this.#byClientId.delete(alias);
+      this.#byClientId.set(alias, id);
+      if (this.#byClientId.size > this.#max) {
+        const oldest = this.#byClientId.keys().next();
+        if (!oldest.done) this.#byClientId.delete(oldest.value);
+      }
+    }
     if (this.#events.size > this.#max) {
       const oldest = this.#events.keys().next();
       if (!oldest.done) this.#events.delete(oldest.value);
@@ -254,7 +268,9 @@ export class RecentRequests {
 
   /** The event of this organization's request, when this replica served it recently. */
   find(organizationId: string, requestId: string): UsageEvent | undefined {
-    const id = `${organizationId}\u0000${requestId}`;
+    const direct = `${organizationId}\u0000${requestId}`;
+    // The gateway's own id first; then the id the client sent (its latest request with it).
+    const id = this.#events.has(direct) ? direct : (this.#byClientId.get(direct) ?? direct);
     const entry = this.#events.get(id);
     if (!entry) return undefined;
     if (this.#now() - entry.at > this.#ttlMs) {

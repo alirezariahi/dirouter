@@ -421,7 +421,13 @@ export class StatsService {
    */
   async requestDetails(organizationId: string, id: string, projectId?: string) {
     const row = await this.db.requestLog.findFirst({
-      where: { id, organizationId, ...(projectId ? { projectId } : {}) },
+      // By the gateway's own id, or by the id the client sent with the request (not unique: the
+      // latest request with it), always within the organization.
+      where: {
+        organizationId,
+        ...(projectId ? { projectId } : {}),
+        OR: [{ id }, { clientRequestId: id }],
+      },
       orderBy: { createdAt: 'desc' },
     });
     if (!row) throw new DiRouterError('not_found', { message: 'Request not found' });

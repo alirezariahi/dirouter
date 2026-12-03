@@ -769,11 +769,15 @@ model RequestLog {
   serviceTier      String?  @map("service_tier")
   /// The customer's own provider key that served the request (BYOK, card 35.8); the charge is the fee.
   byokKeyId        String?  @map("byok_key_id")
+  /// The `x-request-id` the client sent, for lookup within its organization. Not unique and never
+  /// a key: `id` is the gateway's own id of the request.
+  clientRequestId  String?  @map("client_request_id")
 
   @@id([id, createdAt])
   @@index([projectId, createdAt])
   @@index([apiKeyId, createdAt])
   @@index([organizationId, createdAt])
+  @@index([organizationId, clientRequestId])
   @@index([status])
   @@map("request_log")
 }

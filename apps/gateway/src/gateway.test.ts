@@ -244,10 +244,15 @@ describe('gateway end-to-end against the mock provider', () => {
       }),
     });
     expect(res.status).toBe(200);
+    // The client's id is echoed and kept for correlation; the request's own id is the gateway's.
     expect(res.headers.get('x-request-id')).toBe('req_observability_test');
+    const served = res.headers.get('x-dirouter-request-id');
+    expect(served).toMatch(/^req_/);
+    expect(served).not.toBe('req_observability_test');
     const event = await waitForEvent();
-    expect(event?.requestId).toBe('req_observability_test');
-    expect(completed.map((e) => e.requestId)).toEqual(['req_observability_test']);
+    expect(event?.requestId).toBe(served);
+    expect(event?.clientRequestId).toBe('req_observability_test');
+    expect(completed.map((e) => e.requestId)).toEqual([served]);
     const metrics = await (await fetch(`${base}/metrics`)).text();
     expect(metrics).toContain(
       'dirouter_gateway_requests_total{provider="good",model="good-m",status="success"}',

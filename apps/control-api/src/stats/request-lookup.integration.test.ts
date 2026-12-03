@@ -120,6 +120,17 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('request lookup by id', () => {
         // The same id sent by another organization's client: ids are only unique per caller.
         row('req_lookup_1', OTHER, 'prj_a', '9.00000000'),
         row('req_lookup_2', org, 'prj_b', '0.00000001'),
+        // Three requests sent with the same client `x-request-id`: each has the gateway's own id.
+        {
+          ...row('req_lookup_c1', org, 'prj_a', '0.00000100'),
+          clientRequestId: 'client-trace-1',
+          createdAt: new Date(Date.now() - 60_000),
+        },
+        { ...row('req_lookup_c2', org, 'prj_a', '0.00000200'), clientRequestId: 'client-trace-1' },
+        {
+          ...row('req_lookup_c3', OTHER, 'prj_a', '7.00000000'),
+          clientRequestId: 'client-trace-1',
+        },
       ],
     });
   }, 120_000);
@@ -182,6 +193,22 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('request lookup by id', () => {
     expect(
       (await internal('req_lookup_1', { organizationId: org, projectId: 'prj_a' }, 'wrong'))
         .statusCode,
+    ).toBe(404);
+  });
+
+  it('finds a request by the id its client sent, within the organization and project', async () => {
+    // Not unique: the latest request sent with that id.
+    const mine = await internal('client-trace-1', { organizationId: org, projectId: 'prj_a' });
+    expect(mine.statusCode).toBe(200);
+    expect(mine.json()).toMatchObject({ id: 'req_lookup_c2', cost_usd: '0.00000200' });
+    // Each of them is still found by the gateway's own id.
+    const first = await internal('req_lookup_c1', { organizationId: org, projectId: 'prj_a' });
+    expect(first.json()).toMatchObject({ id: 'req_lookup_c1', cost_usd: '0.00000100' });
+    // Another organization that sent the same id reads its own request, never this one.
+    const other = await internal('client-trace-1', { organizationId: OTHER, projectId: 'prj_a' });
+    expect(other.json()).toMatchObject({ id: 'req_lookup_c3', cost_usd: '7.00000000' });
+    expect(
+      (await internal('client-trace-1', { organizationId: org, projectId: 'prj_b' })).statusCode,
     ).toBe(404);
   });
 

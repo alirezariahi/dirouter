@@ -101,6 +101,13 @@ describe('usage batch writer', () => {
     expect(hourOf('2026-11-07T10:59:59.999Z')).toBe('2026-11-07T10:00:00.000Z');
   });
 
+  it('keeps the id the client sent apart from the id of the row', () => {
+    const row = toRequestLogRow(event(6, { clientRequestId: 'my-trace.42' }));
+    expect(row).toMatchObject({ id: 'req_6', clientRequestId: 'my-trace.42' });
+    expect(toLedgerRow(event(6, { clientRequestId: 'my-trace.42' })).requestId).toBe('req_6');
+    expect(toRequestLogRow(event(7)).clientRequestId).toBeNull();
+  });
+
   it('keeps the media units of image and audio requests (card 21.1)', () => {
     const row = toRequestLogRow(
       event(2, { inboundApi: 'openai.transcriptions', media: { seconds: 2.5 } }),

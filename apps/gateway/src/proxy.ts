@@ -163,6 +163,7 @@ import { resolveCredentialKey, tokenFailure } from './credential-tokens.js';
 import { callUpstream, mergeTimeouts, readErrorBody, UpstreamTimeout } from './upstream.js';
 import { applyRoutingRules, applyTrafficSplit } from './routing-policy.js';
 import { type AutoControls, autoControls } from './auto-controls.js';
+import { clientRequestIdField, clientRequestIdOf } from './request-id.js';
 import { type ShadowRunner, shadowPolicyFor } from './shadow.js';
 import type { WebSearchExtension } from './web-search.js';
 import {
@@ -524,6 +525,7 @@ async function proxyRequest(
       eventId: ulid(),
       idempotencyKey: requestId,
       requestId,
+      ...clientRequestIdField(req.headers),
       occurredAt: new Date(started).toISOString(),
       gatewayInstance: deps.instance,
       configVersion: deps.store.current?.version ?? 0,
@@ -981,6 +983,7 @@ async function proxyRequest(
     if (policy?.split) {
       observed = true;
       emitUsageEvent(deps, config, {
+        clientRequestId: clientRequestIdOf(req.headers),
         api,
         requestId,
         key,
@@ -1345,6 +1348,7 @@ async function proxyRequest(
       finishReason: cached.finishReason,
     });
     const cachedCharge = emitUsageEvent(deps, config, {
+      clientRequestId: clientRequestIdOf(req.headers),
       attribution,
       api,
       requestId,
@@ -2185,6 +2189,7 @@ async function runRoute(
   const resolvedModel = config.snapshot.models.find((m) => m.id === candidate?.model.id);
   const resolvedProvider = config.snapshot.providers.find((p) => p.id === candidate?.provider.id);
   const { costUsd, chargeUsd } = emitUsageEvent(deps, config, {
+    clientRequestId: clientRequestIdOf(req.headers),
     ...(ctx.attribution ? { attribution: ctx.attribution } : {}),
     api,
     requestId,
@@ -2342,7 +2347,8 @@ async function pipeStream(
       'cache-control': 'no-cache',
       connection: opts.draining() ? 'close' : 'keep-alive',
       'x-accel-buffering': 'no',
-      'x-request-id': opts.requestId,
+      // The client's own id when it sent one (request-id.ts), set with the request's headers.
+      'x-request-id': base['x-request-id'] ?? opts.requestId,
       'x-dirouter-model': candidate.model.slug,
       'x-dirouter-provider': candidate.provider.slug,
       ...opts.extraHeaders?.(),
@@ -2591,6 +2597,8 @@ function emitUsageEvent(
     serviceTier?: string | undefined;
     /** The customer's own key served the request (BYOK, card 35.8): charged the fee only. */
     byok?: { keyId: string; feePercent: string };
+    /** The client's `x-request-id`, for correlation (request-id.ts). */
+    clientRequestId?: string | undefined;
   },
 ): { costUsd: string; chargeUsd: string } {
   try {
@@ -2619,6 +2627,7 @@ function emitUsageEvent(
       eventId: ulid(),
       idempotencyKey: e.requestId,
       requestId: e.requestId,
+      ...(e.clientRequestId ? { clientRequestId: e.clientRequestId } : {}),
       occurredAt: new Date(e.started).toISOString(),
       gatewayInstance: deps.instance,
       configVersion: config.version,

@@ -716,11 +716,9 @@ export class RealtimeGateway {
 
   async #upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
     const deps = this.deps;
-    const incoming = req.headers['x-request-id'];
-    const sessionId =
-      typeof incoming === 'string' && /^[\w.-]{1,100}$/.test(incoming)
-        ? incoming
-        : prefixedId('req');
+    // The session id keys the wallet hold and every usage event of the session, so it is always
+    // the gateway's own (request-id.ts); a client's `x-request-id` is not a key.
+    const sessionId = prefixedId('req');
     const url = new URL(req.url ?? '/', 'http://gateway');
     if (url.pathname !== '/v1/realtime' && url.pathname !== '/realtime') {
       refuse(socket, new NotFoundError('not_found', { message: 'Not found' }), sessionId);

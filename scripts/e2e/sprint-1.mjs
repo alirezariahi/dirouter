@@ -275,16 +275,26 @@ try {
         'ls /repo/.data/gateway/outbox/usage-*.ndjson 2>/dev/null',
       ]);
       assert.ok(files.trim(), 'usage was not persisted to the local outbox');
-      assert.equal(await sql(`SELECT count(*) FROM request_log WHERE id='${id}'`), '0');
+      // The id the client sends is a correlation id; the row's own id is the gateway's.
+      assert.equal(
+        await sql(`SELECT count(*) FROM request_log WHERE client_request_id='${id}'`),
+        '0',
+      );
       await docker('valkey', ['start', 'valkey']);
       stopped.delete('valkey');
       await waitFor('Valkey readiness', async () => (await sql('SELECT 1')) === '1');
       await waitFor(
         'usage replay into request_log',
-        async () => (await sql(`SELECT count(*) FROM request_log WHERE id='${id}'`)) === '1',
+        async () =>
+          (await sql(`SELECT count(*) FROM request_log WHERE client_request_id='${id}'`)) === '1',
         45_000,
       );
-      assert.equal(await sql(`SELECT count(*) FROM usage_ledger WHERE request_id='${id}'`), '1');
+      assert.equal(
+        await sql(
+          `SELECT count(*) FROM usage_ledger WHERE request_id IN (SELECT id FROM request_log WHERE client_request_id='${id}')`,
+        ),
+        '1',
+      );
       assert.equal((await request(`${gateway}/readyz`, {}, 200)).body.status, 'ok');
     },
   );

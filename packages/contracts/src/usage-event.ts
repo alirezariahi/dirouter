@@ -92,7 +92,13 @@ export const UsageEvent = z.object({
   eventId: Ulid,
   /** Unique key to prevent counting cost twice (usually the same as requestId). */
   idempotencyKey: z.string().min(1),
+  /** The gateway's own id of the request; never chosen by the client. */
   requestId: z.string().min(1),
+  /**
+   * The `x-request-id` the client sent, for correlation and lookup within its organization.
+   * Not unique and never a key: the same value on two requests means two requests.
+   */
+  clientRequestId: z.string().min(1).max(128).optional(),
   occurredAt: IsoDateTime,
   gatewayInstance: z.string(),
   /** Snapshot version; 0 means no snapshot had been loaded yet. */
