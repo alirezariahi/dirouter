@@ -65,10 +65,11 @@ An upstream server asks its client for input in one of two ways: a legacy server
 
 ## Conformance suite
 
-The official suite is [`@modelcontextprotocol/conformance`](https://github.com/modelcontextprotocol/conformance) (npm package, run with `npx`; it tests clients and servers). It is not a dependency of this repository and was not run: it would have to be downloaded. The gateway's own tests above cover the same requirements against the fake servers.
+The official suite is [`@modelcontextprotocol/conformance`](https://github.com/modelcontextprotocol/conformance) (npm package, run with `npx`; it tests clients and servers). It is not a dependency of this repository. Version 0.1.16 was run once against the gateway (card 39.6): it has no 2026-07-28 scenarios yet, every protocol check of what the gateway offers passed, the other failures are fixtures of its reference server or features the gateway does not offer, and the gateway does not validate `Origin`. See [the conformance run](conformance-2026-07-28.md).
 
 ## Tests
 
 - `apps/gateway/src/mcp/versions.test.ts`: a client on each supported version connects (`2024-11-05` to `2026-07-28`) and lists tools of a legacy and a modern server; refused modern requests (headers, version, capabilities, `ping`, resource-not-found codes); `x-mcp-header` both ways; a server that asks for elicitation through the gateway, for every client and server era, with a stolen and a forged state refused; sampling, and what a client without the capability gets.
 - `apps/gateway/src/mcp/relay.test.ts` (with `INTEGRATION_VALKEY_URL`): two replicas; a held call resumed by a retry that reached the other replica, and a legacy client's answer POSTed to the other replica.
+- End to end on the dev stack: `scripts/e2e/sprint-7/38.3.mjs`, with the official MCP client (`@modelcontextprotocol/sdk`) answering elicitation and sampling through the gateway, and a hand-written 2026-07-28 client.
 - The fake servers: `POST /mcp/elicit…` (legacy, tools `confirm` and `summarize` ask on the SSE stream) and `POST /mcp-modern/:name` (2026-07-28 only; MRTR `confirm` and `summarize`, `region` with `x-mcp-header`); see [the mock provider](../mock-provider.md).
