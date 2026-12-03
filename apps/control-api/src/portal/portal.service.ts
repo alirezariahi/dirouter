@@ -647,8 +647,10 @@ export class PortalService {
     const telegram = this.#telegram;
     if (!telegram) throw new DiRouterError('not_found');
     const profile = verifyTelegramLogin(data, telegram.token);
+    // Hex compares equal in either case, so the single-use key is taken from one spelling:
+    // otherwise the same signed set would be accepted again with its hash in capitals.
     const first = await this.valkey.client.set(
-      `portal:telegram:${sha256(data.hash)}`,
+      `portal:telegram:${sha256(data.hash.toLowerCase())}`,
       '1',
       'EX',
       TELEGRAM_MAX_AGE_SECONDS + 60,

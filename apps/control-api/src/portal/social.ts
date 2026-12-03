@@ -137,7 +137,9 @@ export function verifyTelegramLogin(
     .join('\n');
   const secret = createHash('sha256').update(botToken).digest();
   const expected = createHmac('sha256', secret).update(check).digest();
-  const presented = /^[0-9a-f]{64}$/i.test(data.hash) ? Buffer.from(data.hash, 'hex') : undefined;
+  // One spelling of the hash everywhere: it is also the key that makes a signed set single use.
+  const hash = data.hash.toLowerCase();
+  const presented = /^[0-9a-f]{64}$/.test(hash) ? Buffer.from(hash, 'hex') : undefined;
   if (!presented || !timingSafeEqual(expected, presented))
     throw refused('The Telegram sign-in data is not signed by this bot');
   const authDate = Number(data.auth_date);

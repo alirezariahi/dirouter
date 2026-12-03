@@ -750,6 +750,10 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)(
       const replay = await login(signed);
       expect(replay.statusCode).toBe(401);
       expect(replay.json<Problem>().detail).toContain('already used');
+      // The same signed set with its hash in capitals is the same sign-in, not a new one.
+      const shouted = await login({ ...signed, hash: signed.hash.toUpperCase() });
+      expect(shouted.statusCode).toBe(401);
+      expect(shouted.json<Problem>().detail).toContain('already used');
 
       const account = await workspace(first.json<SessionBody>().accessToken);
       // No address and no number yet: keys are allowed, the welcome credit waits for the number.
