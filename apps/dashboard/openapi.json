@@ -15968,7 +15968,7 @@
                   "telegramChatId": {
                     "nullable": true,
                     "type": "string",
-                    "pattern": "^(-?\\d{1,20}|@[A-Za-z0-9_]{5,32})$"
+                    "pattern": "^-?\\d{1,20}$"
                   },
                   "lowBalanceUsd": {
                     "nullable": true,
@@ -22519,6 +22519,16 @@
               "minLength": 1,
               "maxLength": 512
             }
+          },
+          {
+            "name": "mfaCode",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 6,
+              "maxLength": 16
+            }
           }
         ],
         "responses": {
@@ -22868,6 +22878,11 @@
                     "type": "string",
                     "minLength": 8,
                     "maxLength": 32
+                  },
+                  "captchaToken": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
                   }
                 },
                 "required": [

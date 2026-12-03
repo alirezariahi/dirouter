@@ -7028,7 +7028,7 @@ export type NotificationsControllerUpdatePreferencesBody = {
   webhookSecret?: string | null;
   /**
      * @nullable
-     * @pattern ^(-?\d{1,20}|@[A-Za-z0-9_]{5,32})$
+     * @pattern ^-?\d{1,20}$
      */
   telegramChatId?: string | null;
   /**
@@ -8449,6 +8449,11 @@ export type PortalSigninControllerOauthCallbackParams = {
    * @maxLength 512
    */
   state: string;
+  /**
+   * @minLength 6
+   * @maxLength 16
+   */
+  mfaCode?: string;
 };
 
 export type PortalSigninControllerOauthCallback200User = {
@@ -8576,6 +8581,11 @@ export type PortalSigninControllerPhoneLinkStartBody = {
      * @maxLength 32
      */
   phone: string;
+  /**
+     * @minLength 1
+     * @maxLength 4096
+     */
+  captchaToken?: string;
 };
 
 export type PortalSigninControllerPhoneLinkStart200 = {
