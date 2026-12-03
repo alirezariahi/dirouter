@@ -573,8 +573,6 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
    */
   async #resumeStoredCharge(payment: PaymentRow, now: number): Promise<PaymentState> {
     const provider = this.#providers.get(payment.provider as PaymentProviderName);
-    // Past the provider's idempotency window the same key would be a new charge.
-    if (now - payment.createdAt.getTime() >= STORED_CHARGE_RETRY_MS) return { state: 'pending' };
     if (!supportsStoredMethods(provider)) return { state: 'pending' };
     const method = await this.db.storedPaymentMethod.findUnique({
       where: {
@@ -584,8 +582,10 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
         },
       },
     });
-    // Without the method the request cannot be repeated as it was sent.
-    if (!method) return { state: 'pending' };
+    // Past the provider's idempotency window the same key would be a new charge, and without the
+    // method the request cannot be repeated as it was sent: the charge is looked up instead.
+    if (now - payment.createdAt.getTime() >= STORED_CHARGE_RETRY_MS || !method)
+      return this.#findStoredCharge(payment, provider);
     const charged = await this.#chargeStoredOnce(
       {
         id: payment.id,
@@ -600,6 +600,34 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
       },
     );
     return charged.state;
+  }
+
+  /**
+   * Finds what became of a stored-method charge by its payment id, without charging anything.
+   * A charge found is followed like any other (its reference is kept, so `confirm` reads it from
+   * then on); none found, or no answer, leaves the payment pending.
+   */
+  async #findStoredCharge(
+    payment: PaymentRow,
+    provider: PaymentProvider & StoredMethodProvider,
+  ): Promise<PaymentState> {
+    let found;
+    try {
+      found = await provider.findStoredCharge({
+        paymentId: payment.id,
+        amountMinor: payment.amountMinor,
+      });
+    } catch (error) {
+      if (!(error instanceof PaymentProviderError)) throw error;
+      this.logger.warn({ paymentId: payment.id, err: error }, 'stored charge lookup failed');
+      return { state: 'pending' };
+    }
+    if (!found) return { state: 'pending' };
+    await this.db.payment.updateMany({
+      where: { id: payment.id, providerRef: null },
+      data: { providerRef: found.providerRef },
+    });
+    return found.state;
   }
 
   /** Keeps the payment method of a paid checkout that asked for it; best effort. */

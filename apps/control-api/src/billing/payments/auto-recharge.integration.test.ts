@@ -19,7 +19,7 @@ import {
   backoffMs,
   MAX_CONSECUTIVE_FAILURES,
 } from './auto-recharge.service.js';
-import { PaymentsService } from './payments.service.js';
+import { PaymentsService, STORED_CHARGE_RETRY_MS } from './payments.service.js';
 
 const DATABASE_URL = process.env.INTEGRATION_DATABASE_URL;
 const VALKEY_URL = process.env.INTEGRATION_VALKEY_URL;
@@ -466,6 +466,54 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('auto-recharge and the low-balance
       await reconcile(t1);
       expect(await only()).toMatchObject({ status: 'FAILED', transactionId: null });
       expect(Number(await balance())).toBe(before + 5);
+      expect(await checkLedger(db())).toMatchObject(CLEAN);
+    });
+
+    it('a charge whose answer was lost is found by its payment id once the request can no longer be repeated', async () => {
+      // The card was removed after the charge: the request cannot be sent again as it was.
+      let before = await fresh();
+      await hook('stripe/intents/next', { lostAnswer: 1 });
+      let t0 = Date.now();
+      expect(await run(t0)).toMatchObject({ pending: 1 });
+      let payment = await only();
+      const card = await db().storedPaymentMethod.findFirstOrThrow({
+        where: { organizationId: CUSTOMER },
+      });
+      await db().storedPaymentMethod.delete({ where: { id: card.id } });
+      try {
+        await reconcile(t0);
+      } finally {
+        await db().storedPaymentMethod.create({ data: card });
+      }
+      let settled = await only();
+      expect(settled.status).toBe('SUCCEEDED');
+      expect(settled.providerRef).toBe((await charges(payment.id))[0]?.id);
+      expect(await charges(payment.id)).toHaveLength(1);
+      expect(Number(await balance())).toBe(before + 5);
+
+      // The gateway stays down past the idempotency window: repeating the request now would be a
+      // second charge, so the first one is looked up instead.
+      before = await fresh();
+      await hook('stripe/intents/next', { lostAnswer: 1 });
+      t0 = Date.now();
+      expect(await run(t0)).toMatchObject({ pending: 1 });
+      payment = await only();
+      await hook('outage', { provider: 'stripe', down: true });
+      try {
+        await reconcile(t0 + 60 * MINUTE);
+        expect((await only()).status).toBe('PENDING');
+      } finally {
+        await hook('outage', { provider: 'stripe', down: false });
+      }
+      await reconcile(t0 + STORED_CHARGE_RETRY_MS);
+      settled = await only();
+      expect(settled.status).toBe('SUCCEEDED');
+      expect(await charges(payment.id)).toHaveLength(1);
+      expect(Number(await balance())).toBe(before + 5);
+      await reconcile(t0 + STORED_CHARGE_RETRY_MS + MINUTE);
+      expect(
+        await db().walletTransaction.count({ where: { idempotencyKey: `payment:${payment.id}` } }),
+      ).toBe(1);
       expect(await checkLedger(db())).toMatchObject(CLEAN);
     });
   });

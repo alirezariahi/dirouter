@@ -41,7 +41,7 @@ Payment reconciliation (every five minutes, for payments older than two minutes)
 - A payment **with** a gateway reference (a `processing` PaymentIntent) is read back. `succeeded` credits it, a declined or cancelled intent fails it, `processing` leaves it pending.
 - A payment **without** a reference never got an answer. Reconciliation sends **the same request again with the same idempotency key** (the payment id). Stripe then returns the result of the first attempt, or, if the first attempt never arrived, carries the charge out now. Either way the card is charged at most once, and a charge that went through is credited exactly once by the ordinary `settle` (`payment:<id>`).
 
-The request is repeated only while the gateway still remembers the key: for 23 hours (Stripe keeps idempotency keys for 24). It needs the stored card it was first sent with; if the customer removed the card in the meantime it cannot be repeated.
+The request is repeated only while the gateway still remembers the key: for 23 hours (Stripe keeps idempotency keys for 24). It also needs the stored card it was first sent with. When it can no longer be repeated (the window has passed, or the customer removed the card), the charge is **looked up instead**: Stripe's PaymentIntent search on `metadata['paymentId']`, which every off-session charge carries. A charge found is followed like any other (its PaymentIntent becomes the payment's reference and is credited once if it succeeded); nothing is charged by the lookup.
 
 ## The run
 
@@ -65,7 +65,7 @@ The threshold typed in the portal is kept as an ordinary [alert rule](alerts.md)
 
 The mock provider's Stripe keeps cards and accepts off-session charges (`POST /stripe/v1/payment_intents`). `POST /__payments/stripe/customers/:id/decline` with `{ "declined": true }` makes a customer's card refuse later charges, which is how the failure path is exercised; see [mock-provider.md](mock-provider.md).
 
-The unknown outcomes are exercised with `POST /__payments/stripe/intents/next`: `{ "lostAnswer": 1 }` makes the mock carry out the next off-session charge and answer 503, `{ "processing": 1 }` leaves the next intent `processing`, and `POST /__payments/stripe/intents/:id/settle` with `{ "status": "succeeded" }` or `{ "status": "requires_payment_method" }` is the bank's late answer. `GET /__payments` lists the off-session charges under `stripeIntents`, with the payment id each one was made for.
+The unknown outcomes are exercised with `POST /__payments/stripe/intents/next`: `{ "lostAnswer": 1 }` makes the mock carry out the next off-session charge and answer 503, `{ "processing": 1 }` leaves the next intent `processing`, and `POST /__payments/stripe/intents/:id/settle` with `{ "status": "succeeded" }` or `{ "status": "requires_payment_method" }` is the bank's late answer. `GET /stripe/v1/payment_intents/search?query=metadata['paymentId']:'…'` finds the charge of a payment, and `GET /__payments` lists the off-session charges under `stripeIntents`, with the payment id each one was made for.
 
 ## Tests
 

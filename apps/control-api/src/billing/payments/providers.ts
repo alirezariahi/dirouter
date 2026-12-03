@@ -109,6 +109,18 @@ export interface StoredMethodProvider {
     description: string;
     method: StoredMethod;
   }): Promise<{ providerRef: string | undefined; state: PaymentState }>;
+  /**
+   * Looks up the charge made for one of our payments by its `paymentId` (sent with the charge),
+   * without charging anything. It resolves a charge whose answer was lost once the request can
+   * no longer be repeated (the idempotency key expired, or the kept method is gone).
+   *
+   * Answers `undefined` when the provider has no charge for the payment; it **throws**
+   * `PaymentProviderError` when it cannot tell (unreachable).
+   */
+  findStoredCharge(payment: {
+    paymentId: string;
+    amountMinor: bigint;
+  }): Promise<{ providerRef: string; state: PaymentState } | undefined>;
 }
 
 export function supportsStoredMethods(
@@ -440,17 +452,31 @@ export class StripeProvider implements PaymentProvider, StoredMethodProvider {
           reason: body.error?.message ?? `HTTP ${String(status)}`,
         },
       };
-    const state = intentState(body, request.amountMinor);
-    if (state.state !== 'pending') return { providerRef: body.id, state };
-    // The bank has the charge and has not answered yet: it may still take the money, so this
-    // is not a failure. The intent is confirmed later (`confirm` reads it back).
-    if (body.status === 'processing') return { providerRef: body.id, state };
-    // Any other open state waits for the payer (3-D Secure), and nobody is there: without that
-    // step no money moves, so it is a failure here.
-    return {
-      providerRef: body.id,
-      state: { state: 'failed', reason: `the card needs the payer (${body.status ?? 'unknown'})` },
-    };
+    return { providerRef: body.id, state: offSessionState(body, request.amountMinor) };
+  }
+
+  /**
+   * Stripe's PaymentIntent search on `metadata['paymentId']`. Search results lag a write by up to
+   * a minute, so the caller only trusts "no charge" for an attempt older than that.
+   */
+  async findStoredCharge(payment: {
+    paymentId: string;
+    amountMinor: bigint;
+  }): Promise<{ providerRef: string; state: PaymentState } | undefined> {
+    const query = new URLSearchParams({
+      query: `metadata['paymentId']:'${payment.paymentId.replace(/['\\]/g, '')}'`,
+    });
+    const { status, body } = (await this.#request(
+      'GET',
+      `payment_intents/search?${query.toString()}`,
+    )) as StripeReply<{ data?: StripeIntent[]; error?: { message?: string } }>;
+    if (status >= 400)
+      throw new PaymentProviderError(this.name, body.error?.message ?? `HTTP ${String(status)}`);
+    const found = (body.data ?? []).filter((intent) => intent.id);
+    // Only one charge is ever made per payment; should there be more, a paid one decides.
+    const intent = found.find((i) => i.status === 'succeeded') ?? found[0];
+    if (!intent?.id) return undefined;
+    return { providerRef: intent.id, state: offSessionState(intent, payment.amountMinor) };
   }
 
   /** Verifies `Stripe-Signature` (HMAC-SHA256 of `t.payload`) and parses the event. */
@@ -502,6 +528,17 @@ export function intentState(intent: StripeIntent, amountMinor: bigint): PaymentS
       reason: intent.last_payment_error?.message ?? `payment intent ${intent.status}`,
     };
   return { state: 'pending' };
+}
+
+/** An off-session PaymentIntent to payment state: nobody is there to complete a 3-D Secure step. */
+function offSessionState(intent: StripeIntent, amountMinor: bigint): PaymentState {
+  const state = intentState(intent, amountMinor);
+  // The bank has the charge and has not answered yet: it may still take the money, so this is
+  // not a failure. The intent is confirmed later (`confirm` reads it back).
+  if (state.state !== 'pending' || intent.status === 'processing') return state;
+  // Any other open state waits for the payer (3-D Secure), and nobody is there: without that
+  // step no money moves, so it is a failure here.
+  return { state: 'failed', reason: `the card needs the payer (${intent.status ?? 'unknown'})` };
 }
 
 /** Signs a payload like Stripe does (tests and the dev mock). */

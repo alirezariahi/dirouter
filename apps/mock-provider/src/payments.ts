@@ -11,7 +11,8 @@
  *   GET /__payments.
  *   Stored cards (card 35.1): a session created with `customer_creation=always` keeps a customer
  *   and a payment method; POST /stripe/v1/payment_intents charges it off-session, GET
- *   /stripe/v1/payment_intents/:id and /stripe/v1/payment_methods/:id read them back.
+ *   /stripe/v1/payment_intents/:id and /stripe/v1/payment_methods/:id read them back, and GET
+ *   /stripe/v1/payment_intents/search?query=metadata['paymentId']:'…' finds the charge of a payment.
  * Zibal (card 35.4): POST /zibal/v1/{request,verify,inquiry} and the payer's page
  *   GET /zibal/start/:trackId?result=OK|NOK.
  * NextPay: POST /nextpay/nx/gateway/{token,verify} (form-encoded, tomans) and the payer's page
@@ -546,6 +547,20 @@ export function registerPayments(app: FastifyInstance, options: PaymentMockOptio
       });
     return intentView(intent);
   });
+
+  // Search, only on `metadata['paymentId']:'…'` (how a charge whose answer was lost is found).
+  app.get<{ Querystring: { query?: string } }>(
+    '/stripe/v1/payment_intents/search',
+    (req, reply) => {
+      if (!req.headers.authorization?.startsWith('Bearer sk_'))
+        return reply.status(401).send({ error: { message: 'Invalid API Key provided' } });
+      const paymentId = /^metadata\['paymentId'\]:'([^']*)'$/.exec(req.query.query ?? '')?.[1];
+      if (paymentId === undefined)
+        return reply.status(400).send({ error: { message: 'Unsupported search query' } });
+      const data = [...intents.values()].filter((i) => i.paymentId === paymentId).map(intentView);
+      return { object: 'search_result', data, has_more: false };
+    },
+  );
 
   app.get<{ Params: { id: string } }>('/stripe/v1/payment_intents/:id', (req, reply) => {
     const intent = intents.get(req.params.id);

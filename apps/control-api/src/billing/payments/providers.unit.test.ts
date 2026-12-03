@@ -103,6 +103,35 @@ describe('Stripe charge of a stored method', () => {
       await expect(charge(answer)).rejects.toThrow(PaymentProviderError);
     },
   );
+
+  it('finds the charge of a payment by its id without charging, and tells "none" from "no answer"', async () => {
+    const find = async (answer: { status: number; body: unknown }) => {
+      const fetching = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValue(new Response(JSON.stringify(answer.body), { status: answer.status }));
+      try {
+        const found = await stripe.findStoredCharge({ paymentId: 'pay_1', amountMinor: 500n });
+        const [url, init] = fetching.mock.calls[0] ?? [];
+        expect(init?.method).toBe('GET');
+        expect(decodeURIComponent(url as string)).toContain(
+          "payment_intents/search?query=metadata['paymentId']:'pay_1'",
+        );
+        return found;
+      } finally {
+        fetching.mockRestore();
+      }
+    };
+    expect(
+      await find({
+        status: 200,
+        body: { data: [{ id: 'pi_5', status: 'succeeded', amount: 500 }] },
+      }),
+    ).toEqual({ providerRef: 'pi_5', state: { state: 'paid', providerTxId: 'pi_5' } });
+    expect(await find({ status: 200, body: { data: [] } })).toBeUndefined();
+    await expect(find({ status: 400, body: { error: { message: 'bad' } } })).rejects.toThrow(
+      PaymentProviderError,
+    );
+  });
 });
 
 describe('Stripe webhooks', () => {
