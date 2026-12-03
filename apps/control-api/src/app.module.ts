@@ -4,6 +4,7 @@ import { type DynamicModule, Module } from '@nestjs/common';
 import { AuthModule } from './auth/auth.module.js';
 import { BodiesModule } from './bodies/bodies.module.js';
 import { CacheControlModule } from './cache-control/cache-control.module.js';
+import { ContextSettingsModule } from './context-settings/context-settings.module.js';
 import { RoutingPoliciesModule } from './routing-policies/routing-policies.module.js';
 import { AlertsModule } from './alerts/alerts.module.js';
 import { BillingModule } from './billing/billing.module.js';
@@ -74,6 +75,7 @@ export class AppModule {
         ProvisioningModule,
         ByokModule,
         CacheControlModule,
+        ContextSettingsModule,
       ],
       controllers: [HealthController],
       providers: [

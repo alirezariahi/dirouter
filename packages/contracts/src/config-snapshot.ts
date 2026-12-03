@@ -558,6 +558,17 @@ export const VirtualKeyConfig = z.object({
   cacheMaxTtlSeconds: z.int().positive().optional(),
   /** Provider context editing from the key's agent profile (card 43.2); absent means off. */
   contextEditing: ContextEditingConfig.optional(),
+  /**
+   * The organization's choice when no candidate has enough context (card 43.3): drop the oldest
+   * turns, or summarize them with `summaryModel`. Absent means the request fails as before.
+   */
+  contextOverflow: z
+    .object({
+      mode: z.enum(['truncate', 'summarize']),
+      /** Model, alias or combo that writes the summary, called through the gateway itself. */
+      summaryModel: z.string().min(1).max(256).optional(),
+    })
+    .optional(),
 });
 export type VirtualKeyConfig = z.infer<typeof VirtualKeyConfig>;
 

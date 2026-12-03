@@ -136,6 +136,7 @@ import {
 } from './cache-control.js';
 import { compressRequest } from './compress.js';
 import { withBeta, withContextEditing } from './context-editing.js';
+import { overflowPolicyFor, shortenForContext, TRUNCATION_HEADER } from './context-overflow.js';
 import {
   aliasPolicyFor,
   dropParamsFor,
@@ -229,6 +230,15 @@ export interface ProxyDeps {
    * online mode (search, inject the results, return the sources) for the `:online` suffix.
    */
   web?: WebServices;
+  /**
+   * Writes the summary of the oldest turns of a conversation too long for every candidate
+   * (card 43.3), with the organization's summary model through the gateway itself.
+   */
+  summarizeWithModel?: (
+    model: string,
+    transcript: string,
+    req: FastifyRequest,
+  ) => Promise<string | undefined>;
   /** Asks a small model for the task type when the rules are unsure (card 20.4). */
   classifyWithModel?: (
     model: string,
@@ -745,7 +755,7 @@ async function proxyRequest(
     requestId,
   );
 
-  const estimatedInputTokens = estimateRequestTokens(canonical, roughTokens);
+  let estimatedInputTokens = estimateRequestTokens(canonical, roughTokens);
   model = canonical.model;
   // Sticky sessions (card 12.4): the configured header (default x-dirouter-session) identifies a
   // conversation; the pin is per key so two keys never share a target.
@@ -881,6 +891,35 @@ async function proxyRequest(
   if (requestRouting.clientIgnored) void reply.header('x-dirouter-preferences', 'locked');
   // Routing explanation (card 32.7): only for keys whose policy allows it, and only on request.
   const explainAllowed = requestRouting.policy.explain && wantsExplanation(req.headers);
+  // Context overflow (card 43.3): when no model the request may go to has the context for it, the
+  // organization may have chosen to drop or summarize the oldest turns instead of failing.
+  let contextOverflow: RouteDecision['contextOverflow'];
+  const overflowPolicy = overflowPolicyFor(key, req.headers);
+  if (overflowPolicy) {
+    const shortened = await shortenForContext(canonical, overflowPolicy, {
+      models: [routing?.target ?? routeName, ...(requestRouting.fallbackModels ?? [])].flatMap(
+        (name) => config.router.modelsFor(key, name) ?? [],
+      ),
+      estimate: (request) => estimateRequestTokens(request, roughTokens),
+      summarize: (summaryModel, transcript) =>
+        deps.summarizeWithModel?.(summaryModel, transcript, req) ?? Promise.resolve(undefined),
+    });
+    if (shortened) {
+      canonical = shortened.request;
+      estimatedInputTokens = shortened.inputTokensAfter;
+      contextOverflow = {
+        mode: shortened.mode,
+        removedMessages: shortened.removedMessages,
+        inputTokensBefore: shortened.inputTokensBefore,
+        inputTokensAfter: shortened.inputTokensAfter,
+      };
+      void reply.header(
+        TRUNCATION_HEADER,
+        `${shortened.mode}; removed=${String(shortened.removedMessages)}`,
+      );
+      deps.logger.info({ requestId, contextOverflow }, 'context truncated');
+    }
+  }
   // Same planner as the routing simulator (cards 12.5 and 32.1): resolve, fallback models, then
   // provider preferences.
   const planInput = {
@@ -1439,7 +1478,10 @@ async function proxyRequest(
         ...(routing ? { routing } : {}),
         attribution,
         ...(policy ? { policy } : {}),
-        routeDecision: routeDecisionOf(explanation),
+        routeDecision: {
+          ...routeDecisionOf(explanation),
+          ...(contextOverflow ? { contextOverflow } : {}),
+        },
         ...(explainAllowed ? { explanation } : {}),
         finishSpan,
         ...(span ? { span } : {}),

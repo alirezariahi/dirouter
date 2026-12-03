@@ -1,0 +1,52 @@
+# Context overflow: truncation and summary
+
+> Code: `apps/gateway/src/context-overflow.ts`, the check before route planning in `apps/gateway/src/proxy.ts`, `summarizeWithModel` in `apps/gateway/src/server.ts`, `apps/control-api/src/context-settings/`, the dashboard's Organization page (card 43.3).
+
+When a request needs more tokens (prompt estimate plus `max_tokens`) than the largest context window of every model it may go to, it fails with `context_length_exceeded`. An organization can choose instead to make such a request fit.
+
+| Mode                  | What happens                                                                                                                                 |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `error` (the default) | The request fails with 400 `context_length_exceeded`, exactly as before.                                                                     |
+| `truncate`            | The oldest messages are removed until the request fits.                                                                                      |
+| `summarize`           | The oldest messages are removed and replaced by a summary written by the organization's summary model; if that fails, they are only removed. |
+
+## What is kept
+
+- The system prompt and the tool definitions, always whole.
+- The most recent user turn and everything after it. If even that does not fit, the request fails with the same error as in `error` mode.
+- Tool pairs: messages are only removed from the front, and only at a point where no tool call is separated from its result. A `tool_use` and its `tool_result` (including parallel calls answered by several results) are removed together or not at all, so providers never see an unpaired call.
+- A short user message is put first: `[DiRouter: the N oldest messages of this conversation were removed to fit the model's context window.]`, or, in `summarize` mode, the same notice followed by the summary. The model knows the history is incomplete, and the conversation still starts with a user turn.
+
+The target is the largest window among the enabled models the request names (the model, every target of a combo, and the request's `models` fallbacks), less `max_tokens` and a margin of 2% of the window (at least 256 tokens). A model without a known `contextWindow` is never skipped for its context, so nothing is shortened then. Token counts use the same estimate the router uses.
+
+## Summary model
+
+In `summarize` mode the removed messages are turned into a plain-text transcript (each text, tool call and tool result clipped to 2000 characters, the whole to its most recent 48000 characters) and sent to the organization's summary model through the gateway's own `/v1/chat/completions`, with the caller's key and `x-dirouter-context-overflow: error`. The summary is therefore routed, rate limited, budgeted and billed like any other request of that key, and logged as its own request; the key must be allowed to use the summary model. The call has 30 seconds and up to 1024 output tokens. A failure, a timeout, or a summary too long to fit falls back to `truncate`, with a `context summary failed; dropping the turns instead` warning.
+
+## How it is marked
+
+- Response header: `x-dirouter-context-truncated: truncate; removed=12` (or `summarize; removed=12`).
+- Gateway log: `context truncated` with `requestId` and `contextOverflow` (`mode`, `removedMessages`, `inputTokensBefore`, `inputTokensAfter`).
+- Request log: the same object under `route_decision.contextOverflow`.
+
+A client that prefers the error for one request sends `x-dirouter-context-overflow: error`.
+
+## Settings
+
+```http
+GET /api/v1/orgs/:orgId/context/settings   → { "overflow": "error", "summaryModel": null }   (config:read)
+PUT /api/v1/orgs/:orgId/context/settings   { "overflow": "summarize", "summaryModel": "openai/gpt-4.1-mini" }   (config:write)
+```
+
+`summarize` needs a `summaryModel` (422 otherwise). The choice reaches the gateway on every key of the organization with the next config snapshot (`contextOverflow` on the key; absent means `error`). Changes are audited as `context.settings_updated`. In the dashboard: Organization → Context overflow.
+
+## Verification
+
+| Behaviour                                                                 | Test                                                                                                                                                                                           |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A tool_use and its tool_result are never separated                        | `apps/gateway/src/context-overflow.test.ts` › "a tool_use and its tool_result are never separated, whatever the cut", and through the gateway (the mock refuses unpaired calls like Anthropic) |
+| The answer has the `x-dirouter-context-truncated` header and the log mark | `apps/gateway/src/context-overflow.test.ts` › "truncates: the answer says so in a header and the log, and tool pairs stay whole"                                                               |
+| The default is still the current error                                    | `apps/gateway/src/context-overflow.test.ts` › "the default is still the current error"                                                                                                         |
+| Summary through the gateway, and the fallback when it fails               | `apps/gateway/src/context-overflow.test.ts` › "summarizes the dropped turns …", "falls back to dropping the turns …"                                                                           |
+| Settings API and the snapshot                                             | `apps/control-api/src/context-settings/context-settings.integration.test.ts`                                                                                                                   |
+| Dashboard form                                                            | `apps/dashboard/src/components/context-overflow-settings.test.tsx`                                                                                                                             |

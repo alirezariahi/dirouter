@@ -17,6 +17,7 @@ import { upstreamServicesFa } from './upstream-services';
 import { playgroundStreamFa } from './playground-stream';
 import { routingPoliciesFa } from './routing-policies';
 import { cachePageFa } from './cache-page';
+import { contextOverflowFa } from './context-overflow';
 export const fa = {
   app: { name: 'دی‌روتر', tagline: 'درگاه هوشمند مدل‌های زبانی' },
   nav: {
@@ -278,6 +279,7 @@ export const fa = {
   playgroundStream: playgroundStreamFa,
   routingPolicies: routingPoliciesFa,
   cachePage: cachePageFa,
+  contextOverflow: contextOverflowFa,
 } as const;
 
 export type Messages = typeof fa;

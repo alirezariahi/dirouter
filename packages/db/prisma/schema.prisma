@@ -46,6 +46,11 @@ model Organization {
   /// Ceiling on how long the gateway keeps an exact-cache answer of this organization (card 43.1),
   /// in seconds; caps the configured TTL and the client's `x-dirouter-cache-ttl`. Null: no cap.
   cacheMaxTtlSeconds Int? @map("cache_max_ttl_seconds")
+  /// What the gateway does when no candidate has enough context for a request (card 43.3):
+  /// error (the request fails, as before) | truncate (drop the oldest turns) | summarize.
+  contextOverflow     String  @default("error") @map("context_overflow")
+  /// Model, alias or combo that summarizes the dropped turns in `summarize` mode.
+  contextSummaryModel String? @map("context_summary_model")
 
   memberships  Membership[]
   invitations  Invitation[]

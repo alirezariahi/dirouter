@@ -18,6 +18,7 @@ import { upstreamServicesEn } from './upstream-services';
 import { playgroundStreamEn } from './playground-stream';
 import { routingPoliciesEn } from './routing-policies';
 import { cachePageEn } from './cache-page';
+import { contextOverflowEn } from './context-overflow';
 
 type Widen<T> = { [K in keyof T]: T[K] extends string ? string : Widen<T[K]> };
 
@@ -281,4 +282,5 @@ export const en: Widen<Messages> = {
   playgroundStream: playgroundStreamEn,
   routingPolicies: routingPoliciesEn,
   cachePage: cachePageEn,
+  contextOverflow: contextOverflowEn,
 };

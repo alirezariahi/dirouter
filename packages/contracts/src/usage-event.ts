@@ -84,6 +84,15 @@ export const RouteDecision = z.object({
     .optional(),
   /** Estimated price on the first candidate (input estimate + output cap). */
   estimatedCostUsd: z.string().optional(),
+  /** The conversation was shortened to fit the largest context window (card 43.3). */
+  contextOverflow: z
+    .object({
+      mode: z.enum(['truncate', 'summarize']),
+      removedMessages: NonNegativeInt,
+      inputTokensBefore: NonNegativeInt,
+      inputTokensAfter: NonNegativeInt,
+    })
+    .optional(),
 });
 export type RouteDecision = z.infer<typeof RouteDecision>;
 

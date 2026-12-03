@@ -62,6 +62,7 @@ import { A2aAgent } from './a2a/agent.js';
 import { RateLimiter } from './rate-limiter.js';
 import { ExactCache, SemanticCacheClient } from './cache.js';
 import { CachePurgeSync } from './cache-purge-sync.js';
+import { OVERFLOW_HEADER, SUMMARY_SYSTEM_PROMPT } from './context-overflow.js';
 import { handleModerations } from './classifiers.js';
 import { handleCompletions } from './completions.js';
 import { handleEmbeddings, handleGeminiEmbeddings } from './embeddings.js';
@@ -299,6 +300,50 @@ export function buildGateway(opts: GatewayOptions) {
         .choices?.[0]?.message?.content?.toLowerCase();
       return /\b(coding|reasoning|summarization|chat)\b/.exec(answer ?? '')?.[1] as
         TaskType | undefined;
+    },
+    // Summary of the turns a too-long conversation drops (card 43.3): through the gateway's own
+    // endpoint with the caller's key, so it is routed, limited and billed like any request. The
+    // call itself never shortens anything (`x-dirouter-context-overflow: error`). Slow (over
+    // 30 s) or failed means the turns are dropped without a summary.
+    summarizeWithModel: async (model: string, transcript: string, req: FastifyRequest) => {
+      const call = app.inject({
+        method: 'POST',
+        url: '/v1/chat/completions',
+        headers: {
+          authorization: req.headers.authorization ?? `Bearer ${extractApiKey(req.headers) ?? ''}`,
+          'content-type': 'application/json',
+          [OVERFLOW_HEADER]: 'error',
+        },
+        payload: {
+          model,
+          temperature: 0,
+          max_tokens: 1_024,
+          messages: [
+            { role: 'system', content: SUMMARY_SYSTEM_PROMPT },
+            { role: 'user', content: transcript },
+          ],
+        },
+      });
+      const res = await Promise.race([
+        call,
+        new Promise<undefined>((resolve) => {
+          setTimeout(() => {
+            resolve(undefined);
+          }, 30_000).unref();
+        }),
+      ]);
+      if (res?.statusCode !== 200) {
+        opts.logger.warn(
+          { model, status: res?.statusCode ?? 'timeout' },
+          'context summary failed; dropping the turns instead',
+        );
+        return undefined;
+      }
+      return (
+        res
+          .json<{ choices?: { message?: { content?: string | null } }[] }>()
+          .choices?.[0]?.message?.content?.trim() || undefined
+      );
     },
     // Response caches and tracing (cards 13.1, 13.2 and 17.2); settings are read per snapshot.
     cache: exactCache,

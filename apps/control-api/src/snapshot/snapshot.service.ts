@@ -337,6 +337,24 @@ export class SnapshotService implements OnModuleInit, OnModuleDestroy {
         return editing ? [[p.id, editing] as const] : [];
       }),
     );
+    // Organizations that shorten a conversation too long for every model (card 43.3).
+    const overflowOf = new Map(
+      (
+        await db.organization.findMany({
+          where: { contextOverflow: { in: ['truncate', 'summarize'] }, deletedAt: null },
+          select: { id: true, contextOverflow: true, contextSummaryModel: true },
+        })
+      ).map(
+        (o) =>
+          [
+            o.id,
+            // Without a summary model, summarize can only drop the turns.
+            o.contextOverflow === 'summarize' && o.contextSummaryModel
+              ? { mode: 'summarize' as const, summaryModel: o.contextSummaryModel }
+              : { mode: 'truncate' as const },
+          ] as const,
+      ),
+    );
     // Organizations with a ceiling on the exact-cache TTL (card 43.1).
     const cacheCaps = new Map(
       (
@@ -571,6 +589,9 @@ export class SnapshotService implements OnModuleInit, OnModuleDestroy {
             : {}),
           ...(k.agentProfileId && profileEditing.has(k.agentProfileId)
             ? { contextEditing: profileEditing.get(k.agentProfileId) }
+            : {}),
+          ...(overflowOf.has(k.organizationId)
+            ? { contextOverflow: overflowOf.get(k.organizationId) }
             : {}),
           ...rateLimit(k),
           budgets: budgetsFor('API_KEY', k.id),

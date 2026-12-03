@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { ContextOverflowSettings } from '../components/context-overflow-settings';
 import { ScopeLimitsCard } from '../components/scope-limits';
 import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
@@ -657,6 +658,8 @@ export default function OrganizationPage() {
           canManage={canManage}
         />
       ) : null}
+
+      {orgId ? <ContextOverflowSettings orgId={orgId} canManage={canManage} /> : null}
     </section>
   );
 }
