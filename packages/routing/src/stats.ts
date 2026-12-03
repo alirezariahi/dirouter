@@ -5,7 +5,6 @@
  * Everything is in-memory and per replica: routing decisions never wait on the network, and a
  * restart only loses a short warm-up window.
  */
-import type { ModelConfig } from '@dirouter/contracts';
 
 export interface ModelStatsSnapshot {
   latencyMs?: number;
@@ -187,19 +186,5 @@ export class RouterStats {
 }
 
 /** Estimated price in micro-dollars for a request (input estimate + output cap). */
-export function estimateMicroUsd(
-  model: ModelConfig,
-  inputTokens: number,
-  outputTokens: number,
-): number {
-  const perM = (value: string | undefined) => (value ? Number(value) : 0);
-  const input = (inputTokens / 1_000_000) * perM(model.pricing.inputPerMTok);
-  const output = (outputTokens / 1_000_000) * perM(model.pricing.outputPerMTok);
-  return Math.round((input + output) * 1_000_000);
-}
-
-/** Remaining context capacity after the request (negative means it does not fit). */
-export function headroom(model: ModelConfig, neededTokens: number): number {
-  if (model.contextWindow === undefined) return Number.MAX_SAFE_INTEGER;
-  return model.contextWindow - neededTokens;
-}
+// The cost and headroom estimates are shared with the dashboard's preview.
+export { estimateMicroUsd, headroom } from './order.js';

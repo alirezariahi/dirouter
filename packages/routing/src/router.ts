@@ -15,7 +15,8 @@ import type {
 import { DEFAULT_FALLBACK_ON } from '@dirouter/contracts';
 
 import type { HealthRegistry } from './health.js';
-import { estimateMicroUsd, headroom, RouterStats } from './stats.js';
+import { orderBy, staticOrder, weightedOrder } from './order.js';
+import { RouterStats } from './stats.js';
 
 export interface Candidate {
   model: ModelConfig;
@@ -178,26 +179,6 @@ export interface RouterOptions {
   now?: () => number;
 }
 
-/** Weighted random ordering without replacement. */
-function weightedOrder<T>(items: T[], weight: (t: T) => number, random: Random): T[] {
-  const pool = items.map((item) => ({ item, w: Math.max(0, weight(item)) }));
-  const out: T[] = [];
-  while (pool.length > 0) {
-    const total = pool.reduce((s, p) => s + p.w, 0);
-    let pick = 0;
-    if (total > 0) {
-      let r = random() * total;
-      for (; pick < pool.length - 1; pick++) {
-        r -= pool[pick]?.w ?? 0;
-        if (r < 0) break;
-      }
-    }
-    const [chosen] = pool.splice(pick, 1);
-    if (chosen) out.push(chosen.item);
-  }
-  return out;
-}
-
 export class Router {
   readonly #index: RouteIndex;
   readonly #health: HealthRegistry;
@@ -262,16 +243,25 @@ export class Router {
       const targets = c.targets
         .map((t) => ({ t, model: this.#index.modelsById.get(t.modelId) }))
         .filter((x): x is { t: Target; model: ModelConfig } => x.model !== undefined);
-      const byOrder = [...targets].sort((a, b) => a.t.order - b.t.order);
-      if (c.strategy === 'weighted') {
-        models = weightedOrder(byOrder, (x) => x.t.weight, random).map((x) => x.model);
-      } else if (c.strategy === 'round-robin') {
+      const byOrder = [...targets]
+        .sort((a, b) => a.t.order - b.t.order)
+        .map((x) => ({ order: x.t.order, weight: x.t.weight, model: x.model }));
+      let rotation = 0;
+      if (c.strategy === 'round-robin') {
         const rrKey = `${c.id}:${key.id}`;
-        const n = this.#rr.get(rrKey) ?? 0;
+        rotation = this.#rr.get(rrKey) ?? 0;
         // A second view of the same request (`ignoreHealth`) must not move the rotation on.
-        if (!options.ignoreHealth && !options.peek) this.#rr.set(rrKey, n + 1);
-        const start = byOrder.length ? n % byOrder.length : 0;
-        models = [...byOrder.slice(start), ...byOrder.slice(0, start)].map((x) => x.model);
+        if (!options.ignoreHealth && !options.peek) this.#rr.set(rrKey, rotation + 1);
+      }
+      // The static strategies share their order with the dashboard's preview (order.ts).
+      const fixed = staticOrder(c.strategy, byOrder, {
+        random,
+        rotation,
+        estimatedInputTokens: options.estimatedInputTokens ?? 0,
+        maxOutputTokens: options.maxOutputTokens ?? 0,
+      });
+      if (fixed) {
+        models = fixed.map((x) => x.model);
       } else if (c.strategy === 'latency') {
         if (options.p2c) {
           // P2C: two samples, keep the faster; the rest follow by PeakEWMA.
@@ -285,24 +275,12 @@ export class Router {
             (m) => latencyKey(this.stats, m.id),
           );
         }
-      } else if (c.strategy === 'cost') {
-        models = orderBy(
-          byOrder.map((x) => x.model),
-          (m) =>
-            estimateMicroUsd(m, options.estimatedInputTokens ?? 0, options.maxOutputTokens ?? 0),
-        );
-      } else if (c.strategy === 'least-used') {
+      } else {
+        // least-used
         models = orderBy(
           byOrder.map((x) => x.model),
           (m) => this.stats.recentRequests(m.id) + this.stats.inFlight(m.id),
         );
-      } else if (c.strategy === 'headroom') {
-        models = orderBy(
-          byOrder.map((x) => x.model),
-          (m) => -headroom(m, needed),
-        );
-      } else {
-        models = byOrder.map((x) => x.model);
       }
     }
 
@@ -471,10 +449,6 @@ export class Router {
   ): ResolvedRoute | RouteError {
     return this.resolve(key, requested, options);
   }
-}
-
-function orderBy<T>(items: T[], key: (item: T) => number): T[] {
-  return [...items].sort((a, b) => key(a) - key(b));
 }
 
 /** Unknown models sort last; in-flight pressure raises the score. */

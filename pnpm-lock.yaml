@@ -169,6 +169,9 @@ importers:
 
   apps/dashboard:
     dependencies:
+      '@dirouter/routing':
+        specifier: workspace:*
+        version: link:../../packages/routing
       '@dirouter/shared':
         specifier: workspace:*
         version: link:../../packages/shared

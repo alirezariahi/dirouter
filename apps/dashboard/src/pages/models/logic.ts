@@ -1,4 +1,5 @@
 import { type RequestPolicy } from '../../lib/request-policy';
+import { estimateMicroUsd, staticOrder } from '@dirouter/routing/order';
 
 /**
  * Types, drafts, validation and the routing preview of the models page (no React). All
@@ -17,8 +18,6 @@ export const STRATEGIES = [
   'headroom',
 ] as const;
 export type Strategy = (typeof STRATEGIES)[number];
-/** Strategies whose order depends on live gateway statistics rather than on the saved combo. */
-const LIVE_STRATEGIES: readonly Strategy[] = ['latency', 'least-used'];
 export type Capability =
   | 'streaming'
   | 'tools'
@@ -280,20 +279,18 @@ type PreviewModel = Pick<Model, 'id' | 'contextWindow' | 'pricing'>;
 /** Token counts the cost preview assumes for one request. */
 export const PREVIEW_TOKENS = { input: 1000, output: 1000 };
 
-/** Estimated micro-dollars of one preview request, the same formula as the router's estimateMicroUsd. */
+/** Estimated micro-dollars of one preview request: the router's own estimate. */
 export function previewCost(model: PreviewModel | undefined): number {
   if (!model) return Number.POSITIVE_INFINITY;
-  const perM = (value: string | undefined) => (value ? Number(value) : 0);
-  return Math.round(
-    (PREVIEW_TOKENS.input / 1_000_000) * perM(model.pricing.inputPerMTok) * 1_000_000 +
-      (PREVIEW_TOKENS.output / 1_000_000) * perM(model.pricing.outputPerMTok) * 1_000_000,
-  );
+  return estimateMicroUsd(model, PREVIEW_TOKENS.input, PREVIEW_TOKENS.output);
 }
 
 /**
- * Equivalent to the Router's target ordering for every strategy. Latency and least-used depend on
- * live statistics the dashboard does not have, so they return the tie-break (saved) order; the
- * gateway simulation in the editor shows their real result.
+ * The router's target order (the same `staticOrder` the gateway runs) for the saved draft.
+ * Latency and least-used depend on live statistics the dashboard does not have, so they return
+ * the saved order; the gateway simulation in the editor shows their real result. A target whose
+ * model is unknown here keeps its place for the strategies that ignore the model and sorts last
+ * for cost and headroom (the router leaves it out).
  */
 export function executionOrder(
   draft: ComboDraft,
@@ -301,41 +298,30 @@ export function executionOrder(
   random = Math.random,
   models: PreviewModel[] = [],
 ): Target[] {
-  const pool = draft.targets.map((target) => ({ target, weight: Math.max(0, target.weight) }));
-  const result: Target[] = [];
-  const byOrder = [...draft.targets].sort((a, b) => a.order - b.order);
   const byId = new Map(models.map((model) => [model.id, model]));
-  // Array.prototype.sort is stable, so equal keys keep the saved order, as in the router.
-  if (draft.strategy === 'priority' || LIVE_STRATEGIES.includes(draft.strategy)) return byOrder;
-  if (draft.strategy === 'cost')
-    return byOrder.sort(
-      (a, b) => previewCost(byId.get(a.modelId)) - previewCost(byId.get(b.modelId)),
-    );
-  if (draft.strategy === 'headroom') {
-    const room = (target: Target) => {
-      const model = byId.get(target.modelId);
-      if (!model) return Number.NEGATIVE_INFINITY;
-      return model.contextWindow ?? Number.MAX_SAFE_INTEGER;
-    };
-    return byOrder.sort((a, b) => room(b) - room(a));
-  }
-  if (draft.strategy === 'round-robin') {
-    const ordered = [...draft.targets].sort((a, b) => a.order - b.order);
-    const start = ordered.length === 0 ? 0 : requestNumber % ordered.length;
-    return [...ordered.slice(start), ...ordered.slice(0, start)];
-  }
-  while (pool.length > 0) {
-    const total = pool.reduce((sum, entry) => sum + entry.weight, 0);
-    let pick = 0;
-    if (total > 0) {
-      let value = random() * total;
-      for (; pick < pool.length - 1; pick++) {
-        value -= pool[pick]?.weight ?? 0;
-        if (value < 0) break;
-      }
-    }
-    const [chosen] = pool.splice(pick, 1);
-    if (chosen) result.push(chosen.target);
-  }
-  return result;
+  const unknown: PreviewModel = {
+    id: '',
+    contextWindow: null,
+    pricing: { inputPerMTok: '', outputPerMTok: '' },
+  };
+  const byOrder = [...draft.targets]
+    .sort((a, b) => a.order - b.order)
+    .map((target) => ({
+      target,
+      order: target.order,
+      weight: target.weight,
+      model: byId.get(target.modelId) ?? unknown,
+      known: byId.has(target.modelId),
+    }));
+  const needsModel = draft.strategy === 'cost' || draft.strategy === 'headroom';
+  const entries = needsModel ? byOrder.filter((entry) => entry.known) : byOrder;
+  const ordered =
+    staticOrder(draft.strategy, entries, {
+      random,
+      rotation: requestNumber,
+      estimatedInputTokens: PREVIEW_TOKENS.input,
+      maxOutputTokens: PREVIEW_TOKENS.output,
+    }) ?? entries;
+  const rest = needsModel ? byOrder.filter((entry) => !entry.known) : [];
+  return [...ordered, ...rest].map((entry) => entry.target);
 }

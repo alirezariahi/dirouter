@@ -78,6 +78,11 @@ export const react = [
                 'Node-only in the browser; import a browser-safe subpath such as @dirouter/shared/money.',
             },
             { name: '@dirouter/shared/mail', message: 'Node-only (SMTP); not for the browser.' },
+            {
+              name: '@dirouter/routing',
+              message:
+                'Node-only in the browser; the static target order is @dirouter/routing/order.',
+            },
           ],
           patterns: [
             { group: ['node:*'], message: 'Node built-ins are not available in the browser.' },
