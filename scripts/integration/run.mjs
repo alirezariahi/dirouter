@@ -1,6 +1,7 @@
 /* eslint-disable no-console */
 import { spawn } from 'node:child_process';
-import { dirname, resolve } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { GenericContainer, Wait } from 'testcontainers';
@@ -37,6 +38,40 @@ async function stop() {
     }
   }
 }
+
+/**
+ * The gateway names its service-backed test files one by one (its unit tests share the tree and
+ * would compete for Valkey if all ran together). A file that reads an INTEGRATION_ variable but is
+ * missing from that list would only ever skip, so the run stops before any container starts.
+ */
+function assertGatewayIntegrationList() {
+  const app = join(root, 'apps/gateway');
+  const script = JSON.parse(readFileSync(join(app, 'package.json'), 'utf8')).scripts[
+    'test:integration'
+  ];
+  const listed = new Set(script.split(/\s+/).filter((part) => part.endsWith('.ts')));
+  const missing = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (
+        /\.test\.ts$/.test(entry.name) &&
+        readFileSync(path, 'utf8').includes('process.env.INTEGRATION_')
+      ) {
+        const name = relative(app, path);
+        if (!listed.has(name)) missing.push(name);
+      }
+    }
+  };
+  walk(join(app, 'src'));
+  if (missing.length > 0)
+    throw new Error(
+      `apps/gateway test:integration does not list: ${missing.join(', ')} (they would only skip)`,
+    );
+}
+
+assertGatewayIntegrationList();
 
 let postgres;
 let valkey;
