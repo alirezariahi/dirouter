@@ -346,4 +346,94 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('official invoices of top-ups', ()
       driftedWallets: 0,
     });
   });
+
+  it('refunds: none for a payment refunded in full, the net for a partial one, and the credit notes of an issued one', async () => {
+    type Refunded = Issued & {
+      paidUsd: string;
+      paidMinor: string;
+      refundedUsd: string;
+      refundedMinor: string;
+      creditNotes: { number: string; amountUsd: string; deducted: boolean }[];
+    };
+    /** Zibal cannot refund: the operator pays out and records the reference. */
+    const refund = async (paymentId: string, amountUsd?: string) => {
+      const res = await call('POST', `orgs/${platform}/billing/refunds`, operator, {
+        paymentId,
+        ...(amountUsd ? { amountUsd } : {}),
+        payoutReference: `payout-${paymentId}`,
+      });
+      expect(res.status).toBe(201);
+      expect(await res.json()).toMatchObject({ status: 'succeeded' });
+    };
+    const issuedBefore = await db().topupInvoice.count();
+
+    // Refunded in full: nothing is left to invoice, and no number is used.
+    const full = await topUp('OK');
+    await refund(full);
+    const refused = await request(full);
+    expect(refused.status).toBe(422);
+    expect(JSON.stringify(await refused.json())).toContain('refunded in full');
+
+    // Two of the five dollars refunded: invoiced for three, and the document says so.
+    const partial = await topUp('OK');
+    await refund(partial, '2');
+    const res = await request(partial);
+    expect(res.status).toBe(200);
+    const net = (await res.json()) as Refunded;
+    expect(net).toMatchObject({
+      amountUsd: '3.00000000',
+      amountMinor: '3150000',
+      amountRials: '3150000',
+      paidUsd: '5.00000000',
+      paidMinor: '5250000',
+      refundedUsd: '2.00000000',
+      refundedMinor: '2100000',
+      creditNotes: [{ amountUsd: '2.00000000', deducted: true }],
+    });
+    const pdf = await call('GET', `orgs/${CUSTOMER}/official-invoices/${net.id}/pdf`, customer);
+    const { lines } = readPdf(Buffer.from(await pdf.arrayBuffer()));
+    expect(lines.map(rtlReading).some((l) => l.includes(noSpace('پس از کسر بازپرداخت')))).toBe(
+      true,
+    );
+    expect(lines.map(visualText).some((l) => l.includes(faInteger(3_150_000)))).toBe(true);
+    expect(lines.map(visualText).some((l) => l.includes(faInteger(5_250_000)))).toBe(false);
+
+    // While a refund is still being decided the amount is not known: no invoice yet.
+    const asking = await topUp('OK');
+    const asked = await call('POST', `orgs/${CUSTOMER}/wallet/refunds`, customer, {
+      paymentId: asking,
+    });
+    const { id: refundId, status } = (await asked.json()) as { id: string; status: string };
+    expect(status).toBe('pending');
+    expect((await request(asking)).status).toBe(409);
+    expect(
+      (
+        await call('POST', `orgs/${platform}/billing/refunds/${refundId}/reject`, operator, {
+          reason: 'not eligible',
+        })
+      ).status,
+    ).toBe(200);
+    expect(await request(asking).then((r) => r.json())).toMatchObject({
+      amountUsd: '5.00000000',
+      refundedUsd: '0.00000000',
+      creditNotes: [],
+    });
+
+    // An invoice issued before a refund stays as it was and lists the credit note correcting it.
+    await refund(paid, '1');
+    const listed = (await (
+      await call('GET', `orgs/${CUSTOMER}/official-invoices`, customer)
+    ).json()) as Refunded[];
+    const first = listed.find((i) => i.paymentId === paid);
+    expect(first).toMatchObject({ amountUsd: '5.00000000', refundedUsd: '0.00000000' });
+    expect(first?.creditNotes).toMatchObject([{ amountUsd: '1.00000000', deducted: false }]);
+    expect(first?.creditNotes[0]?.number).toMatch(/^CN-/);
+
+    expect(await db().topupInvoice.count()).toBe(issuedBefore + 2);
+    expect(await checkLedger(db())).toMatchObject({
+      totalUsd: '0.00000000',
+      unbalancedTransactions: 0,
+      driftedWallets: 0,
+    });
+  });
 });

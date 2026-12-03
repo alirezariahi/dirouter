@@ -17,7 +17,11 @@ export interface TopupInvoicePdfInput {
   paidAt: string;
   provider: string;
   providerTxId: string | null;
+  /** The amount invoiced: what was paid less `refundedUsd`. */
   amountUsd: string;
+  /** What was paid and the refunds deducted from it when the invoice was issued. */
+  paidUsd?: string | undefined;
+  refundedUsd?: string | undefined;
   currency: string;
   amountMinor: string;
   exchangeRate: string;
@@ -92,7 +96,13 @@ export async function renderTopupInvoicePdf(input: TopupInvoicePdfInput): Promis
     rials?.vat ?? null,
   );
   page.rule(page.y - 3, MARGIN, RIGHT, RULE, 0.8);
-  row('جمع کل پرداخت‌شده', input.grossUsd, rials?.gross ?? null, true);
+  const refunded = toUnits(input.refundedUsd ?? '0') > 0n;
+  row(
+    refunded ? 'جمع کل پس از کسر بازپرداخت' : 'جمع کل پرداخت‌شده',
+    input.grossUsd,
+    rials?.gross ?? null,
+    true,
+  );
   page.y += 6;
 
   // ── Payment ──
@@ -112,6 +122,15 @@ export async function renderTopupInvoicePdf(input: TopupInvoicePdfInput): Promis
       `نرخ تبدیل ثبت‌شده در لحظهٔ پرداخت: هر دلار آمریکا ${faDecimal(input.exchangeRate, 0)} ریال`,
     );
   else if (rials) fact('مبلغ ریالی با نرخ تبدیل روز صدور این صورتحساب محاسبه شده است.');
+  // A partly refunded payment is invoiced for what was kept, and the document says so.
+  if (refunded) {
+    page.y += page.paragraph(
+      `مبلغ پرداخت‌شده ${usd(input.paidUsd ?? input.amountUsd)} دلار بود که ${usd(input.refundedUsd ?? '0')} دلار آن پیش از صدور این صورتحساب بازپرداخت شده است؛ این صورتحساب برای مبلغ خالص ${usd(input.amountUsd)} دلار صادر شده است.`,
+      MARGIN,
+      RIGHT,
+      { size: 9, bold: true },
+    );
+  }
   fact(`درگاه پرداخت: ${ltr(input.provider)}`);
   if (input.providerTxId) fact(`شمارهٔ پیگیری: ${ltr(faDigits(input.providerTxId))}`);
   fact(`شناسهٔ پرداخت: ${ltr(input.paymentId)}`);

@@ -2081,10 +2081,15 @@ model TopupInvoice {
   number         String   @unique
   organizationId String   @map("organization_id")
   paymentId      String   @unique @map("payment_id")
+  /// The amount invoiced: what was paid, less what had been refunded when it was issued.
   amountUsd      Decimal  @map("amount_usd") @db.Decimal(18, 8)
-  /// What the gateway charged: ISO currency and integer minor units (rials, cents).
+  /// What the gateway charged, less refunds: ISO currency and integer minor units (rials, cents).
   currency       String
   amountMinor    BigInt   @map("amount_minor")
+  /// Refunds of the payment already made when the invoice was issued, deducted from the amounts
+  /// above (zero when there were none).
+  refundedUsd    Decimal  @default(0) @map("refunded_usd") @db.Decimal(18, 8)
+  refundedMinor  BigInt   @default(0) @map("refunded_minor")
   /// Units of `currency` per USD recorded on the payment.
   exchangeRate   Decimal  @map("exchange_rate") @db.Decimal(24, 8)
   /// The amount in rials: what was charged for a rial payment, otherwise converted at the rial

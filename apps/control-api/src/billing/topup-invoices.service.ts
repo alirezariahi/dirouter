@@ -4,13 +4,20 @@
  * legal details as they were at that moment, the amount paid and the exchange rate recorded on
  * the payment. Nothing is posted to the ledger: the credit was booked when the payment settled,
  * and VAT is booked by the monthly invoice when the credit is used (card 26.1).
+ *
+ * Refunds: a payment refunded in full gets no official invoice, one partly refunded is invoiced
+ * for what was kept (paid less refunded, said on the document), and none is issued while a
+ * refund of the payment is still undecided. A refund made after the invoice is corrected by its
+ * credit note, which the invoice's view lists.
  */
 import {
   effectiveIrrRate,
+  fromUnits,
   invoiceParty,
   type InvoiceParty,
   invoiceTerms,
   splitVat,
+  toUnits,
   usdToRials,
 } from '@dirouter/db';
 import { DiRouterError, prefixedId } from '@dirouter/shared';
@@ -25,16 +32,41 @@ import { renderTopupInvoicePdf } from './pdf/topup-invoice-pdf.js';
 const NUMBERING_LOCK = 734_116;
 
 type Row = Awaited<ReturnType<PrismaService['client']['topupInvoice']['findUniqueOrThrow']>>;
+type NoteRow = Awaited<ReturnType<PrismaService['client']['creditNote']['findUniqueOrThrow']>>;
 
-export function topupInvoiceView(i: Row) {
+/** Refunds that took money back (decided) and those still open; failed and rejected ones did not. */
+const REFUNDED = ['SUCCEEDED'] as const;
+const UNDECIDED = ['PENDING', 'PROCESSING'] as const;
+
+export function topupInvoiceView(i: Row, notes: NoteRow[] = []) {
   return {
     id: i.id,
     number: i.number,
     organizationId: i.organizationId,
     paymentId: i.paymentId,
+    /** What the invoice is for: the payment less `refundedUsd`. */
     amountUsd: i.amountUsd.toFixed(8),
     currency: i.currency,
     amountMinor: i.amountMinor.toString(),
+    /** What was paid, and the refunds already made when the invoice was issued. */
+    paidUsd: fromUnits(toUnits(i.amountUsd.toFixed(8)) + toUnits(i.refundedUsd.toFixed(8))),
+    paidMinor: (i.amountMinor + i.refundedMinor).toString(),
+    refundedUsd: i.refundedUsd.toFixed(8),
+    refundedMinor: i.refundedMinor.toString(),
+    /**
+     * The credit notes of the payment's refunds. `deducted` marks one already taken off this
+     * invoice's amount; any other corrects the invoice (a refund made after it was issued).
+     */
+    creditNotes: notes.map((n) => ({
+      id: n.id,
+      number: n.number,
+      refundId: n.refundId,
+      amountUsd: n.amountUsd.toFixed(8),
+      currency: n.currency,
+      amountMinor: n.amountMinor.toString(),
+      issuedAt: n.createdAt.toISOString(),
+      deducted: n.createdAt <= i.createdAt,
+    })),
     exchangeRate: i.exchangeRate.toFixed(8),
     amountRials: i.amountRials?.toString() ?? null,
     vatPercent: i.vatPercent.toFixed(2),
@@ -75,7 +107,24 @@ export class TopupInvoicesService {
       orderBy: { createdAt: 'desc' },
       take: 500,
     });
-    return rows.map(topupInvoiceView);
+    const notes = await this.#notes(rows.map((r) => r.paymentId));
+    return rows.map((r) => topupInvoiceView(r, notes.get(r.paymentId)));
+  }
+
+  /** The credit notes of these payments' refunds, oldest first, by payment. */
+  async #notes(paymentIds: string[]): Promise<Map<string, NoteRow[]>> {
+    const byPayment = new Map<string, NoteRow[]>();
+    if (paymentIds.length === 0) return byPayment;
+    const notes = await this.db.creditNote.findMany({
+      where: { paymentId: { in: paymentIds } },
+      orderBy: { createdAt: 'asc' },
+    });
+    for (const n of notes) byPayment.set(n.paymentId, [...(byPayment.get(n.paymentId) ?? []), n]);
+    return byPayment;
+  }
+
+  async #view(row: Row) {
+    return topupInvoiceView(row, (await this.#notes([row.paymentId])).get(row.paymentId));
   }
 
   /** Issues the official invoice of a successful top-up; asking again returns the same one. */
@@ -85,7 +134,7 @@ export class TopupInvoicesService {
     });
     if (!payment) throw new DiRouterError('not_found', { message: 'Payment not found' });
     const existing = await this.db.topupInvoice.findUnique({ where: { paymentId } });
-    if (existing) return { invoice: topupInvoiceView(existing), created: false };
+    if (existing) return { invoice: await this.#view(existing), created: false };
     if (payment.status !== 'SUCCEEDED')
       throw new DiRouterError('validation_failed', {
         message: 'an official invoice can only be issued for a successful payment',
@@ -105,6 +154,25 @@ export class TopupInvoicesService {
       await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(${NUMBERING_LOCK})`;
       const again = await tx.topupInvoice.findUnique({ where: { paymentId } });
       if (again) return { row: again, created: false };
+      // An open refund may still take money back: the amount to invoice is not known yet.
+      if ((await tx.refund.count({ where: { paymentId, status: { in: [...UNDECIDED] } } })) > 0)
+        throw new DiRouterError('conflict', {
+          message:
+            'a refund of this payment is still being decided; ask for the official invoice once it is',
+        });
+      const refunds = await tx.refund.findMany({
+        where: { paymentId, status: { in: [...REFUNDED] } },
+        select: { amountUsd: true, amountMinor: true },
+      });
+      const refundedUsd = refunds.reduce((sum, r) => sum + toUnits(r.amountUsd.toFixed(8)), 0n);
+      const refundedMinor = refunds.reduce((sum, r) => sum + r.amountMinor, 0n);
+      const netUsd = toUnits(payment.amountUsd.toFixed(8)) - refundedUsd;
+      const netMinor = payment.amountMinor - refundedMinor;
+      if (netUsd <= 0n || netMinor <= 0n)
+        throw new DiRouterError('validation_failed', {
+          message:
+            'this payment has been refunded in full, so no official invoice is issued for it',
+        });
       const terms = await invoiceTerms(tx);
       const platform = await tx.organization.findFirst({
         where: { isPlatform: true, deletedAt: null },
@@ -117,9 +185,9 @@ export class TopupInvoicesService {
       const irr = payment.currency === 'IRR' ? null : await effectiveIrrRate(tx);
       const amountRials =
         payment.currency === 'IRR'
-          ? payment.amountMinor
+          ? netMinor
           : irr
-            ? usdToRials(payment.amountUsd.toFixed(8), irr.rate)
+            ? usdToRials(fromUnits(netUsd), irr.rate)
             : null;
       const year = String((payment.completedAt ?? payment.createdAt).getUTCFullYear());
       const count = await tx.topupInvoice.count({
@@ -131,9 +199,11 @@ export class TopupInvoicesService {
           number: `TOP-${year}-${String(count + 1).padStart(6, '0')}`,
           organizationId: payment.organizationId,
           paymentId: payment.id,
-          amountUsd: payment.amountUsd,
+          amountUsd: fromUnits(netUsd),
           currency: payment.currency,
-          amountMinor: payment.amountMinor,
+          amountMinor: netMinor,
+          refundedUsd: fromUnits(refundedUsd),
+          refundedMinor,
           exchangeRate: payment.exchangeRate,
           amountRials,
           vatPercent: terms.vatPercent,
@@ -154,12 +224,17 @@ export class TopupInvoicesService {
           action: 'billing.topup_invoice_issued',
           targetType: 'topup_invoice',
           targetId: created.id,
-          diff: { number: created.number, paymentId: payment.id },
+          diff: {
+            number: created.number,
+            paymentId: payment.id,
+            amountUsd: fromUnits(netUsd),
+            ...(refundedUsd > 0n ? { refundedUsd: fromUnits(refundedUsd) } : {}),
+          },
         },
       });
       return { row: created, created: true };
     });
-    return { invoice: topupInvoiceView(row.row), created: row.created };
+    return { invoice: await this.#view(row.row), created: row.created };
   }
 
   async pdf(id: string, organizationId?: string): Promise<{ filename: string; body: Buffer }> {
