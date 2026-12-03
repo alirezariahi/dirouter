@@ -938,7 +938,15 @@ export class McpGateway {
           }))) as Tool[]
         ).filter((tool) => mcpToolAllowed(key.mcpTools, tool.name));
     // Tool access policies (card 38.4): a tool denied to this caller is not listed.
-    return listedByPolicy(config.snapshot, key, req, vs, tools, (n) => resolveTool(servers, vs, n));
+    return listedByPolicy(
+      config.snapshot,
+      key,
+      req,
+      vs,
+      tools,
+      (n) => resolveTool(servers, vs, n),
+      currentCall()?.user?.id,
+    );
   }
 
   /** Resources, resource templates and prompts, namespaced and filtered by the allowlist. */
@@ -973,6 +981,7 @@ export class McpGateway {
         organizationId: key.organizationId,
         projectId: key.projectId,
         virtualKeyId: key.id,
+        ...actingUser(key),
         serverId,
         tool,
         arguments: maskArguments(args),
@@ -1119,6 +1128,7 @@ export class McpGateway {
         organizationId: key.organizationId,
         projectId: key.projectId,
         virtualKeyId: key.id,
+        ...actingUser(key),
         serverId: server?.id ?? slug,
         tool: tool || name,
         arguments: maskArguments(args),
@@ -1257,6 +1267,12 @@ function normalizedOrigin(value: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** The member a call is made for, for its log entry: the token's, or the key's user. */
+function actingUser(key: VirtualKeyConfig): { userId?: string } {
+  const userId = currentCall()?.user?.id ?? key.userId;
+  return userId ? { userId } : {};
 }
 
 /** `<slug>+<uri>`: the server's resource URI, routable back to it. */

@@ -15,6 +15,11 @@ export const McpCallRecord = z.object({
   organizationId: z.string(),
   projectId: z.string(),
   virtualKeyId: z.string(),
+  /**
+   * The member the call was made for: the one X-DiRouter-User-Token named (whose per-user
+   * connection it used), or the key's user.
+   */
+  userId: z.string().optional(),
   serverId: z.string(),
   /** Tool name at the upstream server (without the `server__` prefix). */
   tool: z.string(),

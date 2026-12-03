@@ -33,5 +33,7 @@ import { McpVirtualServersService } from './virtual-servers.service.js';
     McpToolLimitsService,
     OrgGuard,
   ],
+  // Removing a member drops their per-user connections (orgs module).
+  exports: [McpVaultService],
 })
 export class McpModule {}

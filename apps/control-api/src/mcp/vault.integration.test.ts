@@ -432,4 +432,34 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('per-user MCP connections (card 38
         .statusCode,
     ).toBe(404);
   });
+
+  it('a member who leaves loses their connections, and the vault refuses a non-member', async () => {
+    const db = app.get(PrismaService).client;
+    const where = { serverId_userId: { serverId, userId: users.bob ?? '' } };
+    // Removed by an administrator: the connection leaves the vault, its tokens are revoked.
+    expect((await connect('bob')).statusCode).toBe(200);
+    const token = (await tokenFor('bob')).body.accessToken ?? '';
+    expect((await mcpAs(token, 'notes')).text).toBe('notes of bob');
+    const revokedBefore = (await stats()).revoked ?? 0;
+    expect((await call('alice', 'DELETE', `members/${users.bob ?? ''}`)).statusCode).toBe(204);
+    expect(await db.mcpUserConnection.findUnique({ where })).toBeNull();
+    expect((await stats()).revoked).toBeGreaterThanOrEqual(revokedBefore + 2);
+    expect((await mcpAs(token, 'notes')).text).toBeUndefined();
+    expect((await tokenFor('bob')).status).toBe(404);
+    const audit = await db.auditLog.findFirstOrThrow({
+      where: { action: 'member.removed', targetId: users.bob },
+    });
+    expect(audit.diff).toMatchObject({ mcpConnectionsRevoked: 1 });
+
+    // Gone some other way (SCIM, a direct change): the vault hands out nothing and drops it.
+    const membership = await db.membership.create({
+      data: { id: prefixedId('mem'), userId: users.bob ?? '', organizationId: org, role: 'MEMBER' },
+    });
+    expect((await connect('bob')).statusCode).toBe(200);
+    await db.membership.delete({ where: { id: membership.id } });
+    const refused = await tokenFor('bob');
+    expect(refused.status).toBe(404);
+    expect(refused.body).toMatchObject({ error: 'not_connected' });
+    expect(await db.mcpUserConnection.findUnique({ where })).toBeNull();
+  });
 });

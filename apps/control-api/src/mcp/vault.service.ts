@@ -356,6 +356,23 @@ export class McpVaultService {
     await this.#audit(ctx, 'mcp_connection.revoked', serverId, { userId });
   }
 
+  /**
+   * A member left the organization: their connections leave the vault, and their tokens are
+   * revoked at the authorization servers (best effort).
+   */
+  async dropMemberConnections(organizationId: string, userId: string): Promise<number> {
+    const connections = await this.#db.$transaction(async (tx) => {
+      // The renewal's row locks: a renewal in flight ends first, its new tokens are the ones read.
+      await tx.$queryRaw`SELECT id FROM mcp_user_connections WHERE organization_id = ${organizationId} AND user_id = ${userId} FOR UPDATE`;
+      const rows = await tx.mcpUserConnection.findMany({ where: { organizationId, userId } });
+      await tx.mcpUserConnection.deleteMany({ where: { id: { in: rows.map((r) => r.id) } } });
+      return rows;
+    });
+    for (const connection of connections)
+      await this.#revokeAtServer(organizationId, connection.serverId, connection);
+    return connections.length;
+  }
+
   /** RFC 7009, best effort: the authorization server forgets the refresh token too. */
   async #revokeAtServer(organizationId: string, serverId: string, connection: ConnectionRow) {
     try {
@@ -439,7 +456,17 @@ export class McpVaultService {
         const connection = await tx.mcpUserConnection.findFirst({
           where: { serverId, userId, organizationId },
         });
-        if (connection?.status !== 'connected') return { missing: true as const };
+        if (!connection) return { missing: true as const };
+        // A connection outlives nobody's membership: a member who left has none.
+        const member = await tx.membership.findUnique({
+          where: { userId_organizationId: { userId, organizationId } },
+          select: { id: true },
+        });
+        if (!member) {
+          await tx.mcpUserConnection.delete({ where: { id: connection.id } });
+          return { missing: true as const, gone: connection };
+        }
+        if (connection.status !== 'connected') return { missing: true as const };
         const access = connection.accessTokenEnc
           ? decrypt(
               this.env.MASTER_KEY,
@@ -494,6 +521,8 @@ export class McpVaultService {
       },
       { timeout: 30_000, maxWait: 10_000 },
     );
+    if ('gone' in result && result.gone)
+      await this.#revokeAtServer(organizationId, serverId, result.gone);
     if ('missing' in result)
       throw new NotConnectedError(
         'Connect your account to this MCP server first (My connections), then try again',

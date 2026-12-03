@@ -54,6 +54,10 @@ The gateway maps each `/mcp` request to a user:
 
 A key without a user reaches no per-user server: its tools are not listed and calls fail with a message saying so. Upstream clients and the cached lists are kept per user, so one user's tools never show up for another.
 
+The user found this way is the **acting user** everywhere, not only for the connection: tool access policies evaluate `identity.user` and `identity.role` for them, an approval names them (they cannot approve their own call), and the call log records them (`userId` of `mcp_tool_calls`).
+
+A connection belongs to a member. Removing a member from the organization deletes their connections and revokes their tokens at the authorization server (best effort; the audit entry `member.removed` counts them in `mcpConnectionsRevoked`). A connection whose user is no longer a member for any other reason (SCIM deprovisioning, say) is never handed out: the vault deletes it on the next request and the gateway gets "not connected".
+
 A user without a connection gets "URL elicitation required" pointing at My connections (`?connect=<server>`, the portal for customer organizations, the dashboard for the platform organization): `-32042` with `data.elicitations` for 2025-11-25 clients, an `input_required` URL elicitation for 2026-07-28 clients that declared URL elicitation (their retry runs the call again), `-32021` for modern clients that did not, and the message for older clients. See [protocol versions](protocol-versions.md).
 
 ## Not covered

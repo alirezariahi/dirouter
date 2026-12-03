@@ -138,6 +138,7 @@ export class ToolGate {
       target,
       call.args,
       'tools/call',
+      call.userId,
     );
     if (decision) fields.policy = policyTrace(decision);
     if (decision?.effect === 'deny') return refuse(fields, deniedMessage(decision, target.name));

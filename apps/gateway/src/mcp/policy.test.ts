@@ -138,3 +138,64 @@ describe('tool access policies (card 38.4)', () => {
     }
   });
 });
+
+describe('policies for the member a session token names (card 38.1)', () => {
+  let kit: McpKit;
+  beforeAll(async () => {
+    kit = await startMcpKit(controls('enforce'), {
+      mcpUserTokens: {
+        token: () => Promise.reject(new Error('no per-user servers here')),
+        resolveUser: (organizationId, token) =>
+          Promise.resolve(
+            organizationId === ORG && token === 'session-of-member' ? 'u-member' : undefined,
+          ),
+      },
+    });
+  });
+  afterAll(async () => {
+    await kit.close();
+  });
+  /** A call through the admin's key on behalf of the member the token names. */
+  const asMember = (method: string, params: object) =>
+    fetch(`${kit.base}${PATH}`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${KEYS.dev}`,
+        'x-dirouter-user-token': 'session-of-member',
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    }).then(
+      async (res) =>
+        (await res.json()) as {
+          result?: { tools?: { name: string }[] };
+          error?: { code: number; message: string };
+        },
+    );
+
+  it('evaluates and records the acting member, not the key user', async () => {
+    // The admin's key, acting for a member: the member's role decides.
+    const listed = await asMember('tools/list', {});
+    expect((listed.result?.tools ?? []).map((t) => t.name)).toEqual(['count_records']);
+    const refused = await asMember('tools/call', {
+      name: 'delete_record',
+      arguments: { text: 'row 7' },
+    });
+    expect(refused.error).toEqual({ code: -32003, message: 'Only admins may delete records' });
+    expect(kit.records.at(-1)).toMatchObject({
+      virtualKeyId: 'vk-dev',
+      userId: 'u-member',
+      status: 'denied',
+    });
+    // The same key without the token is the admin's.
+    const done = await kit.rpc(
+      KEYS.dev,
+      'tools/call',
+      { name: 'delete_record', arguments: { text: 'row 7' } },
+      PATH,
+    );
+    expect(done.body?.result?.content?.[0]?.text).toBe('row 7');
+    expect(kit.records.at(-1)).toMatchObject({ userId: 'u-admin', status: 'success' });
+  });
+});

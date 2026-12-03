@@ -49,13 +49,16 @@ function input(
   target: ToolTarget<McpServerConfig>,
   args: Record<string, unknown>,
   method: ToolPolicyInput['request']['method'],
+  userId: string | undefined,
 ): ToolPolicyInput {
   const endUser = req.headers['x-dirouter-user'];
+  // The member the call is made for: the one X-DiRouter-User-Token names, else the key's.
+  const user = userId ?? key.userId;
   return {
     identity: {
       key: key.id,
-      user: key.userId ?? '',
-      role: (key.userId && roles.get(`${key.organizationId}|${key.userId}`)) || '',
+      user: user ?? '',
+      role: (user && roles.get(`${key.organizationId}|${user}`)) || '',
       team: key.teamId ?? '',
       project: key.projectId,
       organization: key.organizationId,
@@ -75,7 +78,8 @@ function input(
 
 /**
  * The policies' decision on one tool for this caller, or undefined when the organization has no
- * policy (nothing to evaluate, nothing to record).
+ * policy (nothing to evaluate, nothing to record). `userId`: the acting member, when the request
+ * named one (X-DiRouter-User-Token); the key's user otherwise.
  */
 export function checkTool(
   snapshot: ConfigSnapshot,
@@ -85,10 +89,14 @@ export function checkTool(
   target: ToolTarget<McpServerConfig>,
   args: Record<string, unknown>,
   method: ToolPolicyInput['request']['method'],
+  userId?: string,
 ): PolicyDecision | undefined {
   const { engine, roles } = compile(snapshot);
   if (!engine.has(key.organizationId)) return undefined;
-  return engine.evaluate(key.organizationId, input(roles, key, req, vs, target, args, method));
+  return engine.evaluate(
+    key.organizationId,
+    input(roles, key, req, vs, target, args, method, userId),
+  );
 }
 
 /** The decision as stored with the call's log entry. */
@@ -121,10 +129,12 @@ export function listedByPolicy<T extends { name: string }>(
   vs: McpVirtualServerConfig | undefined,
   tools: T[],
   resolve: (name: string) => ToolTarget<McpServerConfig>,
+  userId?: string,
 ): T[] {
   if (!compile(snapshot).engine.has(key.organizationId)) return tools;
   return tools.filter(
     (tool) =>
-      checkTool(snapshot, key, req, vs, resolve(tool.name), {}, 'tools/list')?.effect !== 'deny',
+      checkTool(snapshot, key, req, vs, resolve(tool.name), {}, 'tools/list', userId)?.effect !==
+      'deny',
   );
 }

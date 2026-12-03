@@ -129,6 +129,7 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('MCP tool cost in the ledger', () 
       organizationId: ORG,
       projectId: 'prj_toolcost',
       virtualKeyId: 'key_toolcost',
+      userId: 'usr_acting',
       serverId: 'mcp_github',
       tool: 'create_issue',
       arguments: {},
@@ -139,5 +140,7 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('MCP tool cost in the ledger', () 
     });
     const row = await db.mcpToolCall.findUniqueOrThrow({ where: { id } });
     expect(row.costUsd?.toFixed(8)).toBe('0.25000000');
+    // The member the call was made for (X-DiRouter-User-Token, or the key's user).
+    expect(row.userId).toBe('usr_acting');
   });
 });

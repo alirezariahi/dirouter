@@ -11,6 +11,7 @@ import { type SessionView, SessionsService } from '../auth/sessions.service.js';
 import { hashInvite, slugify } from '../common/ids.js';
 import { ENV, type Env } from '../env.js';
 import { MailService } from '../infra/mail.service.js';
+import { McpVaultService } from '../mcp/vault.service.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
 import {
@@ -34,6 +35,7 @@ export class OrgsService {
     @Inject(ENV) private readonly env: Env,
     @Inject(SessionsService) private readonly sessions: SessionsService,
     @Inject(MailService) private readonly mail: MailService,
+    @Inject(McpVaultService) private readonly mcpVault: McpVaultService,
   ) {}
 
   get db() {
@@ -190,7 +192,15 @@ export class OrgsService {
   async removeMember(ctx: OrgContext, userId: string) {
     const target = await this.#checkMemberChange(ctx, userId);
     await this.db.membership.delete({ where: { id: target.id } });
-    await this.#audit(ctx, 'member.removed', 'user', userId);
+    // Their own connections to MCP servers (card 38.1) go with them.
+    const connections = await this.mcpVault.dropMemberConnections(ctx.organizationId, userId);
+    await this.#audit(
+      ctx,
+      'member.removed',
+      'user',
+      userId,
+      connections > 0 ? { mcpConnectionsRevoked: connections } : undefined,
+    );
   }
 
   /**

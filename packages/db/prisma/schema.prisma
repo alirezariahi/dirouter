@@ -2248,6 +2248,8 @@ model McpToolCall {
   organizationId  String   @map("organization_id")
   projectId       String   @map("project_id")
   apiKeyId        String   @map("api_key_id")
+  /// The member the call was made for (X-DiRouter-User-Token, or the key's user).
+  userId          String?  @map("user_id")
   serverId        String   @map("server_id")
   tool            String
   /// Masked by the gateway before it left: secrets replaced, long values cut.

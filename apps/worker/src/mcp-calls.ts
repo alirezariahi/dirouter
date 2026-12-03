@@ -40,6 +40,7 @@ export async function writeMcpCall(db: PrismaClient, data: unknown): Promise<voi
         organizationId: call.organizationId,
         projectId: call.projectId,
         apiKeyId: call.virtualKeyId,
+        userId: call.userId ?? null,
         serverId: call.serverId,
         tool: call.tool,
         arguments: call.arguments as Prisma.InputJsonObject,
