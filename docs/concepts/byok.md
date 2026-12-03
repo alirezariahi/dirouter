@@ -49,6 +49,11 @@ For a request of an organization that has keys, every target of the resolved rou
 
 Customer-key attempts are kept apart from platform traffic: they do not feed the platform's circuit breakers or credential cooldowns and do not take the provider's concurrency slots, so one customer's broken key cannot take a provider away from everybody else. The cost is that a broken key is tried again on every request until the customer fixes or pauses it.
 
+The separation holds in the other direction too. A customer key is another account at the provider, so the state of the platform's own account says nothing about it: the twins are built from the route's targets before the platform's circuit breakers, credential cooldowns, disabled credentials, provider and credential budgets and quota windows (card 32.6) are applied. When the platform's account at a provider is failing or out of budget, the customer's key for that provider still serves the request for the fee. What still applies to a twin is everything that is about the request or the organization itself: the key's allow-list, disabled models and providers, context windows, the data policy, provider preferences, the automatic routing policy and the organization's own budgets and rate limits on a model or provider.
+
+- **Fallback off.** No platform candidate is left in the route at all. If the customer's keys cannot serve the request (they fail, or the organization's own budgets leave none of them), the error is the answer.
+- **Fallback on.** The platform's candidates follow the customer's keys as long as the platform has a healthy one within budget; when it has none, the customer key's error is the answer.
+
 ### Isolation
 
 A twin is built only from keys whose organization is the organization of the virtual key that authenticated the request. The snapshot carries each key with its organization, the gateway indexes them per organization, and there is no lookup of a customer key by provider alone. The control plane publishes a key only for a provider of the platform organization, so a key cannot attach to another customer's provider either. In control-api every key query is filtered by the organization of the route, which the caller must be a member of; another organization's key id answers `404`.
@@ -81,10 +86,10 @@ The migration `20261202110000_customer_provider_keys` adds `customer_provider_ke
 
 - A customer key is not probed when it is saved; a wrong key shows up as failed requests (or fallbacks).
 - A customer key has no health state: it is not disabled automatically after authentication failures.
-- When a platform provider's own budget (card 32.6) has taken all of its targets out of a route, the request is rejected before customer keys are considered.
+- A provider with no platform credential at all has no targets, so a customer key for it is never used.
 
 ## Tests
 
-- `apps/gateway/src/byok.test.ts`: the fee only (usage event, cost in the answer, wallet hold on Valkey), no platform call with fallback off, the platform route with fallback on, isolation across organizations and paths, a private customer endpoint refused at connect, execution order.
+- `apps/gateway/src/byok.test.ts`: the fee only (usage event, cost in the answer, wallet hold on Valkey), no platform call with fallback off, the platform route with fallback on, isolation across organizations and paths, a private customer endpoint refused at connect, execution order, a customer key serving while the platform's breaker is open or its provider budget is used up.
 - `apps/control-api/src/byok/byok.integration.test.ts`: operator switch and fee, encryption and masking, isolation between organizations, endpoint URL checks, the snapshot, usage.
 - `apps/portal/src/app.test.tsx` and `apps/dashboard/src/pages/billing/pricing.test.tsx`: the pages.
