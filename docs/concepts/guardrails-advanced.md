@@ -26,7 +26,7 @@ Calls are counted in `dirouter_gateway_guardrail_calls_total{type, outcome}`, wh
 
 Every policy type applies to the tool stages (card 39.3). `json_schema` only checks answers and `max_input_tokens` only requests, so they do nothing there.
 
-**Tool-call arguments.** Every string in the JSON arguments is checked separately, keys excluded. A redaction replaces the value and serializes the arguments again, so they stay valid JSON. Arguments that do not parse (a call cut off by `max_tokens`) are checked as one string. In a stream, a tool call (its start and argument deltas) is held until its block ends, then checked and released as one delta. A block ends the stream with a `content_filter` error and none of the arguments are sent. A non-streamed answer whose tool call is blocked gets a `400`, like a blocked answer.
+**Tool-call arguments.** Every string, every number (as its JSON text, so `{"card": 4111111111111111}` is read like a string) and every object key in the JSON arguments is checked separately. A redaction replaces the value (a redacted number becomes a string) or renames the key (a second key redacted alike gets a `_2` suffix) and serializes the arguments again, so they stay valid JSON. Policies that make a call also get the calls themselves: a webhook receives `toolCalls` (each call's `name` and whole `arguments` as JSON text), and a service or a judge reads the tool name and the whole arguments, so arguments with no text at all (`{"amount": 1e6}`, `{}`) are still judged and a fail-closed policy never passes them unchecked. Arguments that do not parse (a call cut off by `max_tokens`) are checked as one string. In a stream, a tool call (its start and argument deltas) is held until its block ends, then checked and released as one delta. A block ends the stream with a `content_filter` error and none of the arguments are sent. A non-streamed answer whose tool call is blocked gets a `400`, like a blocked answer.
 
 **Tool results.** In chat, a `tool_result` policy checks only the tool messages (OpenAI `role: tool`, Anthropic `tool_result` blocks); the user's own message is not its business. A blocked tool result refuses the request before routing. A `request` policy still checks tool results as well, as before.
 
@@ -87,12 +87,13 @@ Any logic of the customer's own can act as a guardrail (card 39.2). `config.url`
   "projectId": "…",
   "virtualKeyId": "…",
   "tool": "server__tool",
+  "toolCalls": [{ "name": "server__tool", "arguments": "{\"amount\":1000000}" }],
   "segments": [{ "text": "first text segment" }, { "text": "second" }],
   "text": "first text segment\nsecond"
 }
 ```
 
-`tool` is present on the tool stages. The request is signed like DiRouter's other customer webhooks: `x-dirouter-timestamp`, `x-dirouter-delivery`, and `x-dirouter-signature: v1=<hex HMAC-SHA256 of "<timestamp>.<delivery>.<body>">` with the policy's secret. A webhook without a secret of its own gets one generated, returned once in the create answer (`secret`). A receiver should refuse an old timestamp and a delivery id it has already seen.
+`tool` is present on the tool stages, and `toolCalls` on `tool_call`. On `tool_call` the segments are the keys, strings and numbers of the arguments, in order. The request is signed like DiRouter's other customer webhooks: `x-dirouter-timestamp`, `x-dirouter-delivery`, and `x-dirouter-signature: v1=<hex HMAC-SHA256 of "<timestamp>.<delivery>.<body>">` with the policy's secret. A webhook without a secret of its own gets one generated, returned once in the create answer (`secret`). A receiver should refuse an old timestamp and a delivery id it has already seen.
 
 The answer is one of:
 

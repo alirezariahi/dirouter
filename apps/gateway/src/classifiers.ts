@@ -275,7 +275,17 @@ export interface VerdictContext {
   focus?: string | undefined;
   /** The tool a tool-stage text belongs to. */
   tool?: string | undefined;
+  /**
+   * On the `tool_call` stage, the calls themselves: their name and whole arguments (JSON text).
+   * Arguments with no text at all (`{"amount": 1e6}`, `{}`) are still judged: a webhook gets the
+   * calls, a service or a model gets them as text.
+   */
+  toolCalls?: readonly { name: string; arguments: string }[] | undefined;
 }
+
+/** Tool calls as text: what a service or a model reads on the `tool_call` stage. */
+const describeCalls = (calls: readonly { name: string; arguments: string }[]) =>
+  calls.map((c) => `${c.name} ${c.arguments}`).join('\n');
 
 /** The configured timeout of a policy that makes a call. */
 function callTimeout(policy: GuardrailPolicy): number {
@@ -315,9 +325,15 @@ export async function externalVerdicts(
   const verdicts = new Map<string, ExternalVerdict>();
   const pending = externalPolicies(policies, stage);
   if (pending.length === 0) return verdicts;
-  const segments = typeof text === 'string' ? [text] : text;
-  const joined = segments.filter((s) => s !== '').join('\n');
-  // Nothing to judge (an answer of tool calls only): every policy passes.
+  const textSegments = typeof text === 'string' ? [text] : text;
+  const calls = context.toolCalls ?? [];
+  // On the tool-call stage a model reads the calls (name and whole arguments), and a service the
+  // text of the arguments, or the calls when the arguments carry no text.
+  const callText = calls.length > 0 ? describeCalls(calls) : '';
+  const textJoined = textSegments.filter((s) => s !== '').join('\n');
+  const segments = textJoined.trim() === '' && callText !== '' ? [callText] : textSegments;
+  const joined = callText !== '' ? callText : textJoined;
+  // Nothing to judge (an answer of tool calls only, on the response stage): every policy passes.
   if (joined.trim() === '') {
     for (const policy of pending) verdicts.set(policy.id, { flagged: false });
     return verdicts;
@@ -382,6 +398,22 @@ export async function externalVerdicts(
       try {
         const verdict = await Promise.race([
           (async (): Promise<ExternalVerdict> => {
+            if (external && segments !== textSegments) {
+              // The calls as one text (arguments without any): nothing in the request matches it,
+              // so a masked copy has nowhere to go; the verdict counts, its replacements do not.
+              const { replacements: _none, ...verdict } = await EXTERNAL_ADAPTERS[
+                external.provider
+              ].check({
+                config: external,
+                secret: secret(),
+                segments,
+                stage,
+                fetch: fetchFor(),
+                signal: controller.signal,
+                scope: `${policy.organizationId}|${policy.id}`,
+              });
+              return verdict;
+            }
             if (external)
               return EXTERNAL_ADAPTERS[external.provider].check({
                 config: external,
@@ -399,7 +431,9 @@ export async function externalVerdicts(
                 secret: secret(),
                 policyId: policy.id,
                 stage,
-                segments,
+                // A webhook gets the text segments as they are (its replacements refer to them)
+                // and the calls themselves.
+                segments: textSegments,
                 context: { requestId: req.id, ...context },
                 fetch: fetchFor(),
                 signal: controller.signal,

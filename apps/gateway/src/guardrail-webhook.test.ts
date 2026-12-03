@@ -28,6 +28,7 @@ interface Delivery {
     text: string;
     organizationId?: string;
     tool?: string;
+    toolCalls?: { name: string; arguments: string }[];
   };
   verified: boolean;
 }
@@ -54,6 +55,18 @@ function startHook(): Promise<void> {
       };
       if (!verified) {
         send(401, { error: 'bad signature' });
+        return;
+      }
+      // A rule on the call itself: no payment over 10,000, whatever the arguments' text.
+      const amounts = (body.toolCalls ?? []).map((c) => {
+        try {
+          return Number((JSON.parse(c.arguments) as { amount?: unknown }).amount ?? 0);
+        } catch {
+          return 0;
+        }
+      });
+      if (amounts.some((a) => a > 10_000)) {
+        send(200, { decision: 'block', message: 'Amount over the limit' });
         return;
       }
       const text = body.text;
@@ -181,6 +194,26 @@ describe('webhook decisions (card 39.2)', () => {
     expect(deliveries[0]?.body).toMatchObject({ stage: 'tool_call', tool: 'demo__echo' });
     const blocked = await kit.mcp('k', 'demo__echo', { text: 'forbidden tool' });
     expect(blocked.result?.isError).toBe(true);
+  });
+
+  it('a tool call reaches the webhook with its name and whole arguments, text or not', async () => {
+    kit.setPolicies([webhook({ stage: 'tool_call' })]);
+    const big = await kit.mcp('k', 'demo__echo', { amount: 1e6 });
+    expect(big.result?.isError).toBe(true);
+    expect(big.result?.content?.[0]?.text).toBe('Amount over the limit');
+    expect(deliveries[0]?.body).toMatchObject({
+      stage: 'tool_call',
+      tool: 'demo__echo',
+      toolCalls: [{ name: 'demo__echo', arguments: '{"amount":1000000}' }],
+    });
+    // Arguments with nothing in them at all still go to the webhook, which decides by tool.
+    deliveries.length = 0;
+    await kit.mcp('k', 'demo__echo', {});
+    expect(deliveries).toHaveLength(1);
+    expect(deliveries[0]?.body).toMatchObject({
+      tool: 'demo__echo',
+      toolCalls: [{ name: 'demo__echo', arguments: '{}' }],
+    });
   });
 
   it('a slow webhook is cut at its timeout and settled by the fail mode', async () => {

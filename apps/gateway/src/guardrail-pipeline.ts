@@ -120,6 +120,12 @@ const merge = (a: GuardrailResult, b: GuardrailResult): GuardrailResult => ({
   ...(b.blocked ? { blocked: b.blocked } : a.blocked ? { blocked: a.blocked } : {}),
 });
 
+/** The tool calls an answer asks for: name and arguments. */
+const toolCallsOf = (response: CanonicalResponse) =>
+  response.content.flatMap((p) =>
+    p.type === 'tool_call' ? [{ name: p.name, arguments: p.arguments }] : [],
+  );
+
 /**
  * One stage: local policies, then the calls on the text they left and the verdicts. Rewrites the
  * request or response in place (redaction, replacement) and returns what happened.
@@ -155,6 +161,11 @@ export async function runStage(
         virtualKeyId: ctx.key.id,
         ...(opts.focus !== undefined ? { focus: opts.focus } : {}),
         ...(opts.tool !== undefined ? { tool: opts.tool } : {}),
+        // The calls themselves (name and whole arguments, as the local policies left them):
+        // arguments without any text still reach a webhook, a service or a judge.
+        ...(stage === 'tool_call' && input.response
+          ? { toolCalls: toolCallsOf(input.response) }
+          : {}),
       },
     );
     result = merge(

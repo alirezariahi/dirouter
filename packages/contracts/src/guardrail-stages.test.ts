@@ -82,7 +82,7 @@ describe('stages (card 39.3)', () => {
     expect(stageCovers(undefined, 'response')).toBe(true);
   });
 
-  it('tool_call reads every string of the arguments and redacts in place as valid JSON', () => {
+  it('tool_call reads every string, number and key of the arguments, redacting as valid JSON', () => {
     const response = answer(JSON.stringify({ q: 'x', auth: { token: SECRET }, list: [SECRET] }));
     const result = evaluateGuardrails(
       [p({ id: 's', type: 'secret', stage: 'tool_call', action: 'redact' })],
@@ -100,10 +100,67 @@ describe('stages (card 39.3)', () => {
     });
     // The text of the answer is not the tool_call stage's business.
     expect(guardrailSegments({ stage: 'tool_call', response })).toEqual([
+      'q',
       'x',
+      'auth',
+      'token',
       '[REDACTED]',
+      'list',
       '[REDACTED]',
     ]);
+  });
+
+  it('numbers and keys are text to the guardrails too', () => {
+    const card = p({
+      id: 'cc',
+      type: 'pii',
+      stage: 'tool_call',
+      action: 'redact',
+      config: { type: 'credit_card' },
+    });
+    const args = (response: CanonicalResponse) => {
+      const call = response.content[1];
+      return call?.type === 'tool_call' ? (JSON.parse(call.arguments) as unknown) : undefined;
+    };
+    // A card number as a JSON number.
+    const asNumber = answer('{"card":4111111111111111,"amount":12}');
+    expect(evaluateGuardrails([card], { stage: 'tool_call', response: asNumber }).redactions).toBe(
+      1,
+    );
+    expect(args(asNumber)).toEqual({ card: '[REDACTED]', amount: 12 });
+    // A card number as a key: renamed, its value kept; two of them stay two keys.
+    const asKey = answer('{"4111111111111111":"visa","5500005555555559":{"n":1}}');
+    evaluateGuardrails([card], { stage: 'tool_call', response: asKey });
+    expect(args(asKey)).toEqual({ '[REDACTED]': 'visa', '[REDACTED]_2': { n: 1 } });
+    // A block sees them too.
+    const block = { ...card, action: 'block' as const };
+    expect(
+      evaluateGuardrails([block], {
+        stage: 'tool_call',
+        response: answer('{"x":4111111111111111}'),
+      }).blocked,
+    ).toBeDefined();
+    expect(
+      evaluateGuardrails([block], {
+        stage: 'tool_call',
+        response: answer('{"4111111111111111":0}'),
+      }).blocked,
+    ).toBeDefined();
+    const keyword = p({
+      id: 'k',
+      type: 'keyword',
+      stage: 'tool_call',
+      config: { terms: 'drop_all' },
+    });
+    expect(
+      evaluateGuardrails([keyword], { stage: 'tool_call', response: answer('{"drop_all":true}') })
+        .blocked,
+    ).toBeDefined();
+    // A key named __proto__ stays an own key.
+    const proto = answer('{"__proto__":{"4111111111111111":1}}');
+    evaluateGuardrails([card], { stage: 'tool_call', response: proto });
+    const call = proto.content[1];
+    expect(call?.type === 'tool_call' && call.arguments).toBe('{"__proto__":{"[REDACTED]":1}}');
   });
 
   it('arguments that are not JSON are checked as one string', () => {

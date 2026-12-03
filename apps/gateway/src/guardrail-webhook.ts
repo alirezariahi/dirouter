@@ -40,6 +40,8 @@ export interface WebhookCall {
     virtualKeyId?: string | undefined;
     /** The tool a `tool_call` or `tool_result` text belongs to. */
     tool?: string | undefined;
+    /** On `tool_call`: each call's name and whole arguments (JSON text), text or not. */
+    toolCalls?: readonly { name: string; arguments: string }[] | undefined;
   };
   fetch: FetchLike;
   signal: AbortSignal;
@@ -123,6 +125,11 @@ export async function callWebhook(call: WebhookCall): Promise<ExternalVerdict> {
     ...(call.context.projectId ? { projectId: call.context.projectId } : {}),
     ...(call.context.virtualKeyId ? { virtualKeyId: call.context.virtualKeyId } : {}),
     ...(call.context.tool ? { tool: call.context.tool } : {}),
+    ...(call.context.toolCalls?.length
+      ? {
+          toolCalls: call.context.toolCalls.map((c) => ({ name: c.name, arguments: c.arguments })),
+        }
+      : {}),
     segments: call.segments.map((text) => ({ text })),
     text: call.segments.filter((s) => s !== '').join('\n'),
   });

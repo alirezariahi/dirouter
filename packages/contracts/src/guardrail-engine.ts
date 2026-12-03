@@ -872,8 +872,33 @@ function toolResultTargets(request: CanonicalRequest): Target[] {
 /** Deepest nesting of tool arguments walked; anything deeper is checked as raw JSON. */
 const MAX_ARGUMENT_DEPTH = 32;
 
+/** Sets an own property, even one named `__proto__` (JSON can carry any key). */
+function defineOwn(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+}
+
 /**
- * Every string in the arguments of a tool call, keys excluded: redaction rewrites the value and
+ * Renames a key of `target` in place, keeping the order of its keys; a name that is taken gets a
+ * suffix (`_2`, `_3`, …), so two keys redacted alike stay two keys. Returns the name used.
+ */
+function renameKey(target: Record<string, unknown>, from: string, to: string): string {
+  let name = to;
+  for (let n = 2; Object.hasOwn(target, name); n++) name = `${to}_${String(n)}`;
+  const entries = Object.entries(target);
+  for (const [key] of entries) Reflect.deleteProperty(target, key);
+  for (const [key, value] of entries) defineOwn(target, key === from ? name : key, value);
+  return name;
+}
+
+/**
+ * What the guardrails of a tool stage see in tool arguments: every string, every number (as its
+ * JSON text, so `{"card": 4111111111111111}` is read like the string) and every object key. A
+ * redaction rewrites the value or renames the key (a redacted number becomes a string) and
  * serializes the arguments again, so they stay valid JSON. Arguments that are not JSON (a model
  * cut off mid-call) are one raw string.
  */
@@ -889,14 +914,33 @@ export function argumentTargets(
   }
   const out: Target[] = [];
   const state = { tooDeep: false };
-  const walk = (holder: Record<string | number, unknown>, at: string | number, depth: number) => {
-    const value = holder[at];
+  const root = { value: parsed };
+  const serialize = () => {
+    write(JSON.stringify(root.value));
+  };
+  const walk = (get: () => unknown, set: (value: unknown) => void, depth: number) => {
+    const value = get();
     if (typeof value === 'string') {
       out.push({
-        get: () => holder[at] as string,
+        get: () => get() as string,
         set: (next) => {
-          holder[at] = next;
-          write(JSON.stringify(root.value));
+          set(next);
+          serialize();
+        },
+      });
+      return;
+    }
+    if (typeof value === 'number') {
+      const text = JSON.stringify(value);
+      out.push({
+        get: () => {
+          const now = get();
+          return typeof now === 'number' ? JSON.stringify(now) : String(now);
+        },
+        set: (next) => {
+          if (next === text) return;
+          set(next);
+          serialize();
         },
       });
       return;
@@ -907,13 +951,42 @@ export function argumentTargets(
     }
     if (Array.isArray(value))
       value.forEach((_, i) => {
-        walk(value as never, i, depth + 1);
+        walk(
+          () => value[i] as unknown,
+          (next) => {
+            value[i] = next;
+          },
+          depth + 1,
+        );
       });
-    else if (value !== null && typeof value === 'object')
-      for (const k of Object.keys(value)) walk(value as Record<string, unknown>, k, depth + 1);
+    else if (isObject(value))
+      for (const key of Object.keys(value)) {
+        // The key itself, then its value; a renamed key keeps its value reachable.
+        const slot = { key };
+        out.push({
+          get: () => slot.key,
+          set: (next) => {
+            if (next === slot.key) return;
+            slot.key = renameKey(value, slot.key, next);
+            serialize();
+          },
+        });
+        walk(
+          () => value[slot.key],
+          (next) => {
+            defineOwn(value, slot.key, next);
+          },
+          depth + 1,
+        );
+      }
   };
-  const root = { value: parsed };
-  walk(root, 'value', 0);
+  walk(
+    () => root.value,
+    (next) => {
+      root.value = next;
+    },
+    0,
+  );
   if (state.tooDeep) return [{ get: read, set: write }];
   return out;
 }
