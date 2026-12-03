@@ -10,3 +10,5 @@ export * from './valkey.js';
 export * from './network.js';
 export * from './oauth-client.js';
 export * from './cache-purge.js';
+export * from './national-id.js';
+export * from './permissions.js';

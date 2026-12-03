@@ -4,6 +4,8 @@
  * Amounts are decimal strings and the arithmetic is done in whole units of 1e-8 USD with BigInt,
  * like the server's ledger: per-token prices are tiny and floats would drift.
  */
+import { formatUsd, parseUsd } from '@dirouter/shared/money';
+
 export type ModelPrice =
   | { perRequestUsd: string }
   | { inputPerMTok: string; outputPerMTok: string; cacheReadPerMTok?: string };
@@ -20,17 +22,19 @@ export interface Workload {
 
 const SCALE = 100_000_000n;
 
-/** `"1.5"` → 150000000n (units of 1e-8); anything unreadable is zero. */
+/**
+ * `"1.5"` → 150000000n (units of 1e-8). A price the page cannot read counts as zero rather than
+ * breaking the page; only a whole amount is read (never a numeric prefix like `1.5abc`).
+ */
 export function toUnits(value: string): bigint {
-  const match = /^(\d+)(?:\.(\d{1,8}))?/.exec(value.trim());
-  if (!match) return 0n;
-  return BigInt(match[1] ?? '0') * SCALE + BigInt((match[2] ?? '').padEnd(8, '0') || '0');
+  try {
+    return parseUsd(value);
+  } catch {
+    return 0n;
+  }
 }
 
-export function fromUnits(units: bigint): string {
-  const whole = units / SCALE;
-  return `${whole.toString()}.${(units % SCALE).toString().padStart(8, '0')}`;
-}
+export const fromUnits = formatUsd;
 
 const whole = (value: number) =>
   BigInt(Math.max(0, Math.floor(Number.isFinite(value) ? value : 0)));

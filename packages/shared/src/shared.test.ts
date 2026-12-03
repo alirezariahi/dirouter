@@ -360,3 +360,25 @@ describe('ssrfGuardEnforced', () => {
     }
   });
 });
+
+describe('multiplyUsd', () => {
+  it('rounds half away from zero to eight decimals', async () => {
+    const { multiplyUsd } = await import('./money.js');
+    expect(multiplyUsd('0.00000003', '0.5')).toBe('0.00000002');
+    expect(multiplyUsd('2', '1.3')).toBe('2.60000000');
+    expect(multiplyUsd('-0.00000003', '0.5')).toBe('-0.00000002');
+    expect(() => multiplyUsd('1.5abc', '2')).toThrow(TypeError);
+  });
+});
+
+describe('national identifiers', () => {
+  it('reads the party type from the length in any digit script', async () => {
+    const { isValidNationalId, partyTypeFor } = await import('./national-id.js');
+    // 0067749828 is a valid national code; the same digits in Arabic-Indic and Persian script.
+    expect(partyTypeFor('٠٠٦٧٧٤٩٨٢٨')).toBe('natural');
+    expect(partyTypeFor('۰۰۶۷۷۴۹۸۲۸')).toBe('natural');
+    expect(isValidNationalId('٠٠٦٧٧٤٩٨٢٨')).toBe(true);
+    expect(partyTypeFor('10380284790')).toBe('legal');
+    expect(isValidNationalId('10380284790')).toBe(true);
+  });
+});

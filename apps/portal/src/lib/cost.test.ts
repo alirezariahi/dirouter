@@ -45,6 +45,9 @@ describe('cost calculator', () => {
 
   it('keeps tiny prices exact', () => {
     expect(toUnits('0.00000015')).toBe(15n);
+    // A whole amount only: no numeric prefix, and an unreadable price counts as zero.
+    expect(toUnits('1.5abc')).toBe(0n);
+    expect(toUnits('-1.5')).toBe(-150_000_000n);
     expect(
       estimateCost(
         { inputPerMTok: '0.07500000', outputPerMTok: '0.30000000' },

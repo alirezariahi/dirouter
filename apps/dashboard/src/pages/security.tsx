@@ -19,6 +19,7 @@ import { formatDate, formatNumber } from '../lib/date';
 import { errorMessage, fieldError } from '../lib/errors';
 import { can, currentOrg, useSession } from '../lib/session';
 import { useSettings } from '../settings';
+import { PERMISSIONS } from '@dirouter/shared/permissions';
 
 const ROLES = ['OWNER', 'ADMIN', 'MEMBER', 'VIEWER'] as const;
 type Role = (typeof ROLES)[number];
@@ -31,38 +32,6 @@ const parseDomains = (text: string) =>
     .split(/[\s,،]+/)
     .map((d) => d.trim().toLowerCase())
     .filter(Boolean);
-/** Mirrors PERMISSIONS in control-api (rbac/permissions.ts); the server validates the final list. */
-const PERMISSIONS = [
-  'org:read',
-  'org:write',
-  'members:read',
-  'members:write',
-  'invites:write',
-  'teams:read',
-  'teams:write',
-  'projects:read',
-  'projects:write',
-  'providers:read',
-  'providers:write',
-  'keys:read',
-  'keys:write',
-  'models:read',
-  'models:write',
-  'usage:read',
-  'audit:read',
-  'guardrails:read',
-  'guardrails:write',
-  'alerts:read',
-  'alerts:write',
-  'config:read',
-  'config:write',
-  'security:write',
-  'health:write',
-  'billing:read',
-  'billing:write',
-  'mcp:read',
-  'mcp:write',
-] as const;
 
 interface Policy {
   mfaRequiredRoles: Role[];

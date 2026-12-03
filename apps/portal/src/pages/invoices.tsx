@@ -8,7 +8,7 @@ import { type SyntheticEvent, useState } from 'react';
 import { api, download } from '../lib/api';
 import { date, usd } from '../lib/format';
 import { useI18n } from '../lib/i18n';
-import { isValidNationalId } from '../lib/national-id';
+import { isValidNationalId, partyTypeFor } from '../lib/national-id';
 import { orgId } from '../lib/session';
 import { Button, Card, Field, Mono, Notice } from '../lib/ui';
 import { OfficialInvoicesCard } from './official-invoices';
@@ -68,9 +68,9 @@ function ProfileFields({ initial }: { initial: Profile }) {
       return api<Profile>(`/orgs/${org}/billing-profile`, {
         method: 'PUT',
         body: {
-          // A person's national code has 10 digits, a company's national ID 11 (Persian or Latin).
-          partyType:
-            (form.nationalId ?? '').replace(/[^0-9۰-۹]/g, '').length === 10 ? 'natural' : 'legal',
+          // A person's national code has 10 digits, a company's national ID 11 (any digit script);
+          // the same rule picked the check the form ran.
+          partyType: partyTypeFor(form.nationalId ?? ''),
           legalName: form.legalName ?? '',
           nationalId: blank(form.nationalId),
           economicCode: blank(form.economicCode),

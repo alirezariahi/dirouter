@@ -26,8 +26,14 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
-import { ensureWallet, fromUnits, postTransaction, SYSTEM_WALLETS, toUnits } from '@dirouter/db';
-import { AuthenticationError, DiRouterError, prefixedId, RateLimitError } from '@dirouter/shared';
+import { ensureWallet, postTransaction, SYSTEM_WALLETS, toUnits } from '@dirouter/db';
+import {
+  AuthenticationError,
+  DiRouterError,
+  multiplyUsd,
+  prefixedId,
+  RateLimitError,
+} from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
 import { CaptchaService } from '../auth/captcha.js';
@@ -95,11 +101,6 @@ const secondFactorRequired = () =>
   new DiRouterError('mfa_required', {
     message: 'This account has a second factor; enter the code from your authenticator app',
   });
-
-/** Price of `perMTok` USD per million tokens scaled by a multiplier, as a decimal string. */
-function scaled(perMTok: string, multiplier: string): string {
-  return fromUnits((toUnits(perMTok) * toUnits(multiplier) + 50_000_000n) / 100_000_000n);
-}
 
 @Injectable()
 export class PortalService {
@@ -210,10 +211,10 @@ export class PortalService {
             ? { perRequestUsd: m.salePerRequestUsd.toFixed(8), ...varies }
             : {
                 ...varies,
-                inputPerMTok: scaled(m.inputPrice.toFixed(8), multiplier),
-                outputPerMTok: scaled(m.outputPrice.toFixed(8), multiplier),
+                inputPerMTok: multiplyUsd(m.inputPrice.toFixed(8), multiplier),
+                outputPerMTok: multiplyUsd(m.outputPrice.toFixed(8), multiplier),
                 ...(m.cacheReadPrice
-                  ? { cacheReadPerMTok: scaled(m.cacheReadPrice.toFixed(8), multiplier) }
+                  ? { cacheReadPerMTok: multiplyUsd(m.cacheReadPrice.toFixed(8), multiplier) }
                   : {}),
               },
         };

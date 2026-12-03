@@ -12,8 +12,7 @@
  * URL, proxy or credential), and usage is only ever a ratio, never a request count or an
  * organization. Answers are cached for `PUBLIC_CACHE_TTL_MS` (see public-access.ts).
  */
-import { fromUnits, toUnits } from '@dirouter/db';
-import { DiRouterError } from '@dirouter/shared';
+import { DiRouterError, multiplyUsd } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
 import { ENV, type Env } from '../env.js';
@@ -77,9 +76,7 @@ export interface ModelFilter {
 }
 
 /** Price of `perMTok` USD per million tokens scaled by a multiplier, as a decimal string. */
-export function scalePrice(perMTok: string, multiplier: string): string {
-  return fromUnits((toUnits(perMTok) * toUnits(multiplier) + 50_000_000n) / 100_000_000n);
-}
+export const scalePrice = multiplyUsd;
 
 const percent = (ok: number, samples: number) =>
   samples > 0 ? Math.round((ok / samples) * 10_000) / 100 : null;

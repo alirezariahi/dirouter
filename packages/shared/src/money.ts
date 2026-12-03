@@ -2,7 +2,8 @@
  * Money as BigInt fixed-point (8 decimal places, equivalent to Decimal(18,8)).
  *
  * The internal unit is a "nano-cent" where $1 = 10^8 units. No float number is used in
- * money calculations; input and output are decimal strings.
+ * money calculations; input and output are decimal strings. Browser-safe (no Node imports): the
+ * dashboard and portal use the same arithmetic through `@dirouter/shared/money`.
  */
 
 export const USD_SCALE = 8;
@@ -26,6 +27,16 @@ export function formatUsd(units: UsdUnits): string {
   const whole = abs / FACTOR;
   const fraction = (abs % FACTOR).toString().padStart(USD_SCALE, '0');
   return `${negative ? '-' : ''}${whole.toString()}.${fraction}`;
+}
+
+/**
+ * `amount × factor` (decimal strings), rounded half away from zero to 8 decimals: the sale price
+ * of a list price and its multiplier, the same figure the gateway charges.
+ */
+export function multiplyUsd(amount: string, factor: string): string {
+  const product = parseUsd(amount) * parseUsd(factor);
+  const half = product < 0n ? -FACTOR / 2n : FACTOR / 2n;
+  return formatUsd((product + half) / FACTOR);
 }
 
 /** Division with half-up rounding (for non-negative values). */

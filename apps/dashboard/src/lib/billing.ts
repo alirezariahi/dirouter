@@ -4,6 +4,7 @@
  * answers 404 to every other organization, so this keeps the menu honest rather than secure.
  */
 import { can, currentOrg, type SessionUser, useSession } from './session';
+import { formatUsd, multiplyUsd, parseUsd } from '@dirouter/shared/money';
 
 type Org = SessionUser['organizations'][number];
 
@@ -32,32 +33,13 @@ export function trimUsd(value: string): string {
   return trimmed === '-0' ? '0' : trimmed;
 }
 
-const SCALE = 100_000_000n;
-
-/** A ledger string in 10⁻⁸ dollar units, so sums stay exact (no floating point). */
-export function usdUnits(value: string): bigint {
-  const negative = value.trim().startsWith('-');
-  const [whole = '0', fraction = ''] = value.trim().replace(/^[-+]/, '').split('.');
-  const units = BigInt(whole || '0') * SCALE + BigInt(fraction.padEnd(8, '0').slice(0, 8));
-  return negative ? -units : units;
-}
-
-export function unitsToUsd(units: bigint): string {
-  const abs = units < 0n ? -units : units;
-  const fraction = (abs % SCALE).toString().padStart(8, '0');
-  return `${units < 0n ? '-' : ''}${(abs / SCALE).toString()}.${fraction}`;
-}
-
+/** Exact sum of ledger strings (10⁻⁸ dollar units, no floating point). */
 export function sumUsd(values: readonly string[]): string {
-  return unitsToUsd(values.reduce((sum, v) => sum + usdUnits(v), 0n));
+  return formatUsd(values.reduce((sum, v) => sum + parseUsd(v), 0n));
 }
 
 /** amount × multiplier, rounded half up to 8 decimals like the gateway's sale price. */
-export function multiplyUsd(amount: string, multiplier: string): string {
-  const product = usdUnits(amount) * usdUnits(multiplier);
-  const half = product < 0n ? -SCALE / 2n : SCALE / 2n;
-  return unitsToUsd((product + half) / SCALE);
-}
+export { multiplyUsd };
 
 /** `[from, to)` in whole UTC days for a picker that shows `to` inclusive. */
 export function nextDay(day: string): string {

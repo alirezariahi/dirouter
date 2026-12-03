@@ -14,6 +14,18 @@
     "./mail": {
       "types": "./dist/mail.d.ts",
       "default": "./dist/mail.js"
+    },
+    "./money": {
+      "types": "./dist/money.d.ts",
+      "default": "./dist/money.js"
+    },
+    "./national-id": {
+      "types": "./dist/national-id.d.ts",
+      "default": "./dist/national-id.js"
+    },
+    "./permissions": {
+      "types": "./dist/permissions.d.ts",
+      "default": "./dist/permissions.js"
     }
   },
   "files": [
