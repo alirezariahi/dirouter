@@ -97,18 +97,29 @@ export async function register({ scenario, cleanups, org, TAG, operatorId, key, 
   await scenario(
     '38.5 a call nobody approves is refused after its deadline and the expiry is audited',
     async () => {
-      const { policy } = await prepared();
+      const { server, caller, policy } = await prepared();
+      // The API's shortest deadline.
       await published(() =>
-        org('PATCH', `mcp/policies/${policy.id}`, { approvalTimeoutSeconds: 3 }),
+        org('PATCH', `mcp/policies/${policy.id}`, { approvalTimeoutSeconds: 10 }),
       );
       const before = await upstreamEchoes();
       const started = Date.now();
-      const { answer, pending } = await sensitiveCall(`late ${TAG}`);
-      const result = await answer;
+      const text = `late ${TAG}`;
+      // First what the gateway does on its own: hold the call, then refuse it at the deadline.
+      const result = await rpc(caller.key, 'tools/call', {
+        name: `${server.slug}__echo`,
+        arguments: { text },
+      });
       assert.equal(result.body.error?.code, -32003, result.text);
       assert.match(result.body.error.message, /not approved before the deadline/);
-      assert.ok(Date.now() - started >= 2_500, 'refused at the deadline, not before');
+      assert.ok(Date.now() - started >= 9_500, 'refused at the deadline, not before');
       assert.equal(await upstreamEchoes(), before, 'never forwarded');
+      // Then the inbox and the audit log, which the worker fills from the gateway's events.
+      const pending = await waitFor('the expired request in the inbox', async () =>
+        (await org('GET', 'mcp/approvals?status=expired')).body.find(
+          (a) => a.apiKeyId === caller.id && a.arguments?.text === text,
+        ),
+      );
       const late = await org('POST', `mcp/approvals/${pending.id}/approve`, {}, null);
       assert.equal(late.response.status, 409, late.text);
       const expired = await waitFor('mcp_approval.expired in the audit log', async () =>
