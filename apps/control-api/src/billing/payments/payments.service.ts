@@ -42,6 +42,13 @@ const RECONCILE_LOCK = 'dirouter:billing:payments:reconcile';
  * Stripe keeps a key for 24 hours; after that the same request would charge the card again.
  */
 export const STORED_CHARGE_RETRY_MS = 23 * 3_600_000;
+/**
+ * Age at which a pending payment without a provider reference expires once it is certain that
+ * nothing was paid: a checkout that never started (nobody got a page to pay on), or a stored-method
+ * charge the provider says it never received. Without a limit such a row would block the
+ * organization's auto-recharge for ever and stay at the front of reconciliation's window.
+ */
+export const UNANSWERED_EXPIRE_MS = 3_600_000;
 
 type PaymentRow = NonNullable<
   Awaited<ReturnType<PrismaService['client']['payment']['findUnique']>>
@@ -585,7 +592,7 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
     // Past the provider's idempotency window the same key would be a new charge, and without the
     // method the request cannot be repeated as it was sent: the charge is looked up instead.
     if (now - payment.createdAt.getTime() >= STORED_CHARGE_RETRY_MS || !method)
-      return this.#findStoredCharge(payment, provider);
+      return this.#findStoredCharge(payment, provider, now);
     const charged = await this.#chargeStoredOnce(
       {
         id: payment.id,
@@ -605,11 +612,14 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
   /**
    * Finds what became of a stored-method charge by its payment id, without charging anything.
    * A charge found is followed like any other (its reference is kept, so `confirm` reads it from
-   * then on); none found, or no answer, leaves the payment pending.
+   * then on). None found means the charge never reached the provider: the payment expires once
+   * it is old enough for the provider's search to be trusted (`UNANSWERED_EXPIRE_MS`). No answer
+   * leaves it pending, whatever its age: the card may have been charged.
    */
   async #findStoredCharge(
     payment: PaymentRow,
     provider: PaymentProvider & StoredMethodProvider,
+    now: number,
   ): Promise<PaymentState> {
     let found;
     try {
@@ -622,7 +632,10 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
       this.logger.warn({ paymentId: payment.id, err: error }, 'stored charge lookup failed');
       return { state: 'pending' };
     }
-    if (!found) return { state: 'pending' };
+    if (!found)
+      return now - payment.createdAt.getTime() >= UNANSWERED_EXPIRE_MS
+        ? { state: 'expired', reason: 'the charge never reached the provider' }
+        : { state: 'pending' };
     await this.db.payment.updateMany({
       where: { id: payment.id, providerRef: null },
       data: { providerRef: found.providerRef },
@@ -843,6 +856,10 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
   /**
    * Reconciliation: asks the provider about every payment still pending after two minutes.
    * One replica at a time (Valkey lock); everything it does is idempotent anyway.
+   *
+   * No payment that cannot have been paid stays pending for ever: one with a provider reference
+   * follows the provider's state (sessions and authorities expire there), and one without a
+   * reference expires here once it is certain nothing was paid (`UNANSWERED_EXPIRE_MS`).
    */
   async reconcileOnce(options: { now?: number; force?: boolean } = {}) {
     const now = options.now ?? Date.now();
@@ -859,11 +876,19 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
     });
     const outcome: Record<string, number> = {};
     for (const payment of pending) {
+      let state: PaymentState;
+      if (payment.providerRef) state = await this.#confirm(payment);
       // A stored-method charge without a reference was never answered: ask by repeating it.
-      let state =
-        !payment.providerRef && payment.origin === 'auto_recharge'
-          ? await this.#resumeStoredCharge(payment, now)
-          : await this.#confirm(payment);
+      else if (payment.origin === 'auto_recharge')
+        state = await this.#resumeStoredCharge(payment, now);
+      // A checkout without a reference never started (the process stopped between creating the
+      // row and the provider's answer): nobody was given a page to pay on, so nothing can have
+      // been paid. It expires after a while instead of blocking auto-recharge for good.
+      else
+        state =
+          now - payment.createdAt.getTime() >= UNANSWERED_EXPIRE_MS
+            ? { state: 'expired', reason: 'the checkout was never started at the provider' }
+            : { state: 'pending' };
       // A verify-only gateway refuses to verify an unpaid session; only give up once it can no
       // longer be paid.
       const abandonAfterMs = isProviderName(payment.provider)

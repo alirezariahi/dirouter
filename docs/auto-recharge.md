@@ -43,6 +43,13 @@ Payment reconciliation (every five minutes, for payments older than two minutes)
 
 The request is repeated only while the gateway still remembers the key: for 23 hours (Stripe keeps idempotency keys for 24). It also needs the stored card it was first sent with. When it can no longer be repeated (the window has passed, or the customer removed the card), the charge is **looked up instead**: Stripe's PaymentIntent search on `metadata['paymentId']`, which every off-session charge carries. A charge found is followed like any other (its PaymentIntent becomes the payment's reference and is credited once if it succeeded); nothing is charged by the lookup.
 
+A pending payment does not block auto-recharge for ever. A payment without a gateway reference expires once it is **certain that nothing was paid** and it is an hour old (`UNANSWERED_EXPIRE_MS`):
+
+- a stored-card charge the lookup says the gateway never received (the hour lets Stripe's search catch up with recent writes);
+- a checkout or payment link that never started at the gateway (the process stopped between creating the row and the gateway's answer): nobody was given a page to pay on.
+
+A charge whose outcome is still unknown (the gateway does not answer the repeat or the lookup) never expires, however old: the card may have been charged. It stays pending, and auto-recharge waits, until the gateway answers.
+
 ## The run
 
 The control-api checks every organization with auto-recharge on once a minute (one replica at a time, Valkey lock `dirouter:billing:auto-recharge:run`). The trigger is the ledger balance in PostgreSQL, so a recharge follows the charge that crossed the threshold by at most about a minute. Choose a threshold that covers a minute of your heaviest traffic.

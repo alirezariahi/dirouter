@@ -19,7 +19,11 @@ import {
   backoffMs,
   MAX_CONSECUTIVE_FAILURES,
 } from './auto-recharge.service.js';
-import { PaymentsService, STORED_CHARGE_RETRY_MS } from './payments.service.js';
+import {
+  PaymentsService,
+  STORED_CHARGE_RETRY_MS,
+  UNANSWERED_EXPIRE_MS,
+} from './payments.service.js';
 
 const DATABASE_URL = process.env.INTEGRATION_DATABASE_URL;
 const VALKEY_URL = process.env.INTEGRATION_VALKEY_URL;
@@ -515,6 +519,107 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('auto-recharge and the low-balance
         await db().walletTransaction.count({ where: { idempotencyKey: `payment:${payment.id}` } }),
       ).toBe(1);
       expect(await checkLedger(db())).toMatchObject(CLEAN);
+    });
+
+    describe('does not block auto-recharge for ever', () => {
+      const HOUR = 60 * MINUTE;
+      /** An attempt that never reached the gateway: pending, without a gateway reference. */
+      const unanswered = async () => {
+        const before = await fresh();
+        await hook('outage', { provider: 'stripe', down: true });
+        const t0 = Date.now();
+        expect(await run(t0)).toMatchObject({ pending: 1 });
+        return { before, t0, payment: await only() };
+      };
+
+      it('a charge the gateway never received expires once its lookup says so, and only then', async () => {
+        const { before, t0, payment } = await unanswered();
+        try {
+          // Hour after hour the gateway stays down: still pending, still nothing new attempted.
+          await reconcile(t0 + 22 * HOUR);
+          expect((await only()).status).toBe('PENDING');
+          expect(await run(t0 + 22 * HOUR)).toMatchObject({ pending: 1 });
+          // Past the idempotency window, with no answer to the lookup either: the card may have
+          // been charged, so the payment does not expire.
+          await reconcile(t0 + STORED_CHARGE_RETRY_MS);
+          expect((await only()).status).toBe('PENDING');
+        } finally {
+          await hook('outage', { provider: 'stripe', down: false });
+        }
+
+        // The gateway is back and has no charge for the payment: it expires, without being sent
+        // again (that would be a new charge under a forgotten key).
+        await reconcile(t0 + STORED_CHARGE_RETRY_MS + MINUTE);
+        expect(await only()).toMatchObject({
+          status: 'EXPIRED',
+          transactionId: null,
+          failureReason: 'the charge never reached the provider',
+        });
+        expect(await charges(payment.id)).toHaveLength(0);
+        expect(Number(await balance())).toBe(before);
+
+        // Auto-recharge is free again: the next run charges the card with a new payment.
+        expect(await run(t0 + STORED_CHARGE_RETRY_MS + 5 * MINUTE)).toMatchObject({ charged: 1 });
+        expect(Number(await balance())).toBe(before + 5);
+        expect(await checkLedger(db())).toMatchObject(CLEAN);
+      });
+
+      it('a charge that cannot be repeated because the card was removed expires after an hour if the gateway never got it', async () => {
+        const { before, t0, payment } = await unanswered();
+        await hook('outage', { provider: 'stripe', down: false });
+        const card = await db().storedPaymentMethod.findFirstOrThrow({
+          where: { organizationId: CUSTOMER },
+        });
+        await db().storedPaymentMethod.delete({ where: { id: card.id } });
+        try {
+          // Too young for the gateway's search to be trusted.
+          await reconcile(t0);
+          expect((await only()).status).toBe('PENDING');
+          await reconcile(t0 + UNANSWERED_EXPIRE_MS);
+          expect(await only()).toMatchObject({
+            status: 'EXPIRED',
+            failureReason: 'the charge never reached the provider',
+          });
+          expect(await charges(payment.id)).toHaveLength(0);
+          expect(Number(await balance())).toBe(before);
+        } finally {
+          await db().storedPaymentMethod.create({ data: card });
+        }
+        expect(await checkLedger(db())).toMatchObject(CLEAN);
+      });
+
+      it('a checkout that never started at the gateway expires after an hour', async () => {
+        await fresh();
+        // The process stopped between creating the row and the gateway's answer.
+        const stuck = await db().payment.create({
+          data: {
+            id: `pay_stuck_${String(Date.now())}`,
+            organizationId: CUSTOMER,
+            provider: 'zarinpal',
+            amountUsd: '5',
+            currency: 'IRR',
+            amountMinor: 5_000_000n,
+            exchangeRate: '1000000',
+            origin: 'auto_recharge_link',
+          },
+        });
+        const t0 = Date.now();
+        try {
+          expect(await run(t0)).toMatchObject({ pending: 1 });
+          await reconcile(t0 + 30 * MINUTE);
+          expect(await run(t0 + 35 * MINUTE)).toMatchObject({ pending: 1 });
+
+          await reconcile(t0 + UNANSWERED_EXPIRE_MS);
+          expect(await db().payment.findUniqueOrThrow({ where: { id: stuck.id } })).toMatchObject({
+            status: 'EXPIRED',
+            failureReason: 'the checkout was never started at the provider',
+          });
+          expect(await run(t0 + UNANSWERED_EXPIRE_MS + 5 * MINUTE)).toMatchObject({ charged: 1 });
+        } finally {
+          await db().payment.delete({ where: { id: stuck.id } });
+        }
+        expect(await checkLedger(db())).toMatchObject(CLEAN);
+      });
     });
   });
 
