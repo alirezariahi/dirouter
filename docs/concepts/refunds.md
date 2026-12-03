@@ -42,7 +42,7 @@ The rule is checked when the refund is quoted and again inside the refund's tran
 3. **Result.**
    - Success: the refund becomes `succeeded` and its credit note is issued in the same transaction.
    - The provider refuses: every leg of the debit is posted back (`refund-reversal:<id>`), the credit is in the wallet again and the refund is `failed` with the provider's reason. No credit note is issued.
-   - The provider cannot be reached: the refund stays `processing` with the credit out of the wallet. Approving it again repeats the provider call with the same idempotency key.
+   - The provider cannot be reached: the refund stays `processing` with the credit out of the wallet. Approving it again repeats the provider call with the same idempotency key. While a package refund is `processing`, the [expiry run](credit-grants.md#expiry) leaves the package's grant alone, so a refusal that arrives after the grant's date still finds a grant to put the credit back into; that grant then expires in the ordinary way.
 
 Step 1 takes its locks in the order every other wallet operation uses: the refund and payment rows, then the wallet, then the wallet's credit grants (a usage charge and the expiry run take the wallet and then the grants). If PostgreSQL still rolls the transaction back as a deadlock victim or for a serialization failure, the step is run again, up to four times. Only a **refusal** (nothing left to refund, the payment not completed, the package used) closes a request as `failed`. A database error says nothing about the refund: nothing was posted, the request stays `pending`, the API answers 503, and approving it again carries it out.
 

@@ -96,6 +96,23 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)(
       const wallet = await t.db.wallet.findUniqueOrThrow({ where: { organizationId: org } });
       return { org, token, paymentId: paid.paymentId, walletId: wallet.id };
     };
+    /** A fresh customer that bought a package of 10 with a 20% bonus (a grant of 12). */
+    const pkgBuyer = async (name: string) => {
+      const pkg = await admin<{ id: string }>('POST', 'packages', {
+        name,
+        priceUsd: '10',
+        bonusPercent: '20',
+        validityDays: 30,
+      });
+      const org = `org_refund_${String(++n)}`;
+      const token = await t.customer(org);
+      const paid = await t.pay(org, token, { provider: 'stripe', packageId: pkg.body.id });
+      const wallet = await t.db.wallet.findUniqueOrThrow({ where: { organizationId: org } });
+      const grant = await t.db.creditGrant.findFirstOrThrow({
+        where: { sourceRef: paid.paymentId },
+      });
+      return { org, paymentId: paid.paymentId, walletId: wallet.id, grantId: grant.id };
+    };
     const quote = async (org: string, token: string, paymentId: string) =>
       (await t.json<Quote>('GET', `orgs/${org}/wallet/payments/${paymentId}/refund-quote`, token))
         .body;
@@ -660,23 +677,100 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)(
       expect(await ledgerOk()).toMatchObject({ ok: true, totalUsd: '0.00000000' });
     });
 
-    describe('locking', () => {
-      const pkgBuyer = async (name: string) => {
-        const pkg = await admin<{ id: string }>('POST', 'packages', {
-          name,
-          priceUsd: '10',
-          bonusPercent: '20',
-          validityDays: 30,
+    describe('a package refund that is still in progress when its grant expires', () => {
+      const HOUR = 3_600_000;
+      const stripeDown = (down: boolean) =>
+        fetch(`${t.mockUrl}/__payments/outage`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ provider: 'stripe', down }),
         });
-        const org = `org_refund_${String(++n)}`;
-        const token = await t.customer(org);
-        const paid = await t.pay(org, token, { provider: 'stripe', packageId: pkg.body.id });
-        const wallet = await t.db.wallet.findUniqueOrThrow({ where: { organizationId: org } });
-        const grant = await t.db.creditGrant.findFirstOrThrow({
-          where: { sourceRef: paid.paymentId },
-        });
-        return { org, paymentId: paid.paymentId, walletId: wallet.id, grantId: grant.id };
+      const grantOf = (id: string) => t.db.creditGrant.findUniqueOrThrow({ where: { id } });
+      const expiredAccount = async () =>
+        (
+          await t.db.walletEntry.aggregate({
+            where: { walletId: SYSTEM_WALLETS.expired },
+            _sum: { amountUsd: true },
+          })
+        )._sum.amountUsd?.toFixed(8) ?? '0.00000000';
+      /** A package refund left `processing` because the provider cannot be reached. */
+      const stuckRefund = async (name: string) => {
+        const c = await pkgBuyer(name);
+        await stripeDown(true);
+        const refund = await refundByOperator({ paymentId: c.paymentId });
+        await stripeDown(false);
+        expect(refund.body).toMatchObject({ status: 'processing' });
+        expect(await t.balance(c.org)).toBe('0.00000000');
+        return { ...c, refundId: refund.body.id };
       };
+      const refuse = async (refundId: string) => {
+        await fetch(`${t.mockUrl}/__payments/stripe/refunds/fail?count=1`, { method: 'POST' });
+        return admin<RefundView>('POST', `refunds/${refundId}/approve`, {});
+      };
+
+      it('the expiry run leaves the grant alone until the refund is decided, then expires what came back', async () => {
+        const c = await stuckRefund('Expires mid-refund');
+        // The grant's date passes while the provider still has not answered.
+        await t.db.creditGrant.update({
+          where: { id: c.grantId },
+          data: { expiresAt: new Date(Date.now() - HOUR) },
+        });
+        await admin('POST', 'grants/expire');
+        expect((await grantOf(c.grantId)).expiredAt).toBeNull();
+
+        // The provider refuses: the credit is back, in the grant, which is still open.
+        expect((await refuse(c.refundId)).body).toMatchObject({ status: 'failed' });
+        expect(await t.balance(c.org)).toBe('12.00000000');
+        expect((await grantOf(c.grantId)).remainingUsd.toFixed(8)).toBe('12.00000000');
+
+        // The next run expires it like any other grant: nothing stays locked in the wallet.
+        const before = await expiredAccount();
+        await admin('POST', 'grants/expire');
+        expect(await t.balance(c.org)).toBe('0.00000000');
+        const closed = await grantOf(c.grantId);
+        expect(closed.remainingUsd.toFixed(8)).toBe('0.00000000');
+        expect(closed.expiredAt).not.toBeNull();
+        expect(toUnits(await expiredAccount()) - toUnits(before)).toBe(toUnits('12'));
+        expect(await ledgerOk()).toMatchObject({ ok: true, totalUsd: '0.00000000' });
+      });
+
+      it('a refund that succeeds lets the emptied grant be closed', async () => {
+        const c = await stuckRefund('Refunded after expiry');
+        await t.db.creditGrant.update({
+          where: { id: c.grantId },
+          data: { expiresAt: new Date(Date.now() - HOUR) },
+        });
+        await admin('POST', 'grants/expire');
+        expect((await grantOf(c.grantId)).expiredAt).toBeNull();
+        const done = await admin<RefundView>('POST', `refunds/${c.refundId}/approve`, {});
+        expect(done.body).toMatchObject({ status: 'succeeded' });
+        await admin('POST', 'grants/expire');
+        expect((await grantOf(c.grantId)).expiredAt).not.toBeNull();
+        expect(await t.balance(c.org)).toBe('0.00000000');
+        expect(await ledgerOk()).toMatchObject({ ok: true, totalUsd: '0.00000000' });
+      });
+
+      it('credit that comes back to a grant that is already closed expires in the same transaction', async () => {
+        const c = await stuckRefund('Closed mid-refund');
+        // Closed by other means than the expiry run (which would have waited).
+        await t.db.creditGrant.update({
+          where: { id: c.grantId },
+          data: { expiresAt: new Date(Date.now() - HOUR), expiredAt: new Date() },
+        });
+        const before = await expiredAccount();
+        expect((await refuse(c.refundId)).body).toMatchObject({ status: 'failed' });
+        expect(await t.balance(c.org)).toBe('0.00000000');
+        expect((await grantOf(c.grantId)).remainingUsd.toFixed(8)).toBe('0.00000000');
+        expect(toUnits(await expiredAccount()) - toUnits(before)).toBe(toUnits('12'));
+        const posting = await t.db.walletTransaction.findUniqueOrThrow({
+          where: { idempotencyKey: `refund-reversal-expiry:${c.refundId}` },
+        });
+        expect(posting.kind).toBe('expiry');
+        expect(await ledgerOk()).toMatchObject({ ok: true, totalUsd: '0.00000000' });
+      });
+    });
+
+    describe('locking', () => {
       const waiting = async () => {
         const [row] = await t.db.$queryRaw<{ n: bigint }[]>`
           SELECT count(*) AS "n" FROM pg_stat_activity

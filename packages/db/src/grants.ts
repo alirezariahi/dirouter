@@ -118,6 +118,8 @@ export interface ExpiryResult {
  * `graceMs` delays the posting a little: a request made just before the expiry is charged when
  * its usage event arrives, and by then the grant must still be there. The grant stops paying at
  * `expiresAt` either way (the charge and the gateway both compare against the request's time).
+ *
+ * A grant whose payment has a refund in progress is left for a later run: see the check below.
  */
 export async function expireGrants(
   db: PrismaClient,
@@ -138,10 +140,22 @@ export async function expireGrants(
     const outcome = await db.$transaction(async (tx) => {
       // Same lock order as a usage charge: the wallet first, then its grants.
       await tx.$queryRaw`SELECT 1 FROM "wallets" WHERE "id" = ${grant.walletId} FOR UPDATE`;
-      const [row] = await tx.$queryRaw<{ remaining: string; expired_at: Date | null }[]>`
-        SELECT "remaining_usd"::text AS "remaining", "expired_at"
+      const [row] = await tx.$queryRaw<
+        { remaining: string; expired_at: Date | null; source_ref: string | null }[]
+      >`
+        SELECT "remaining_usd"::text AS "remaining", "expired_at", "source_ref"
           FROM "credit_grants" WHERE "id" = ${grant.id} FOR UPDATE`;
       if (!row || row.expired_at) return undefined;
+      // A refund of the grant's payment is under way: it has taken credit out of the grant and
+      // will put it back if the provider refuses. Closing the grant now would leave that credit
+      // in the wallet with no grant to expire it, so the grant waits for the refund's outcome.
+      // (The refund takes the same wallet lock before it becomes `processing`.)
+      if (row.source_ref) {
+        const [inFlight] = await tx.$queryRaw<{ id: string }[]>`
+          SELECT "id" FROM "refunds"
+           WHERE "payment_id" = ${row.source_ref} AND "status" = 'processing' LIMIT 1`;
+        if (inFlight) return undefined;
+      }
       const remaining = toUnits(row.remaining);
       let posted: PostResult | undefined;
       if (remaining > 0n)

@@ -62,6 +62,8 @@ and closes the grant (`remainingUsd = 0`, `expiredAt`, `expiryTransactionId`). `
 
 The job waits five minutes after the expiry date before it posts, so a request made just before the date is still charged to the grant when its usage event arrives. The grant stops paying at its expiry date regardless: both the charge and the gateway compare against the time of the request. The operator can post expired grants at once with `POST /orgs/{platform}/billing/grants/expire`.
 
+A grant whose payment has a [refund](refunds.md) **in progress** is skipped until the refund is decided. The refund has taken credit out of the grant and puts it back if the provider refuses; closing the grant in between would leave that credit in the wallet with no grant to expire it. After a refused refund the grant holds its credit again and the next run expires it; after a successful one the emptied grant is closed. Should credit ever come back to a grant that is already closed, the reversal posts it to `expired` in the same transaction (`refund-reversal-expiry:<refundId>`), so the wallet never holds granted credit without a live grant.
+
 The expiry shows on the customer's statement and on the monthly invoice as its own kind (`expiry`).
 
 ## Packages

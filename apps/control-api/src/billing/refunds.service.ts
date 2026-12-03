@@ -594,24 +594,49 @@ export class RefundsService {
           amountUsd: fromUnits(-toUnits(dec(e.amountUsd))),
         })),
       });
-      // The grant holds again what the refund took from it: a package's whole credit, or the
-      // share of a coupon's discount. (Refunds posted before the amount was recorded were
-      // package refunds, which take everything.)
-      if (grantId && grantTakenUsd !== undefined)
-        await tx.$executeRaw`
-          UPDATE "credit_grants"
-             SET "remaining_usd" = "remaining_usd" + ${grantTakenUsd}::numeric,
-                 "updated_at" = CURRENT_TIMESTAMP
-           WHERE "id" = ${grantId}`;
-      else if (grantId)
-        await tx.$executeRaw`
-          UPDATE "credit_grants" SET "remaining_usd" = "amount_usd", "updated_at" = CURRENT_TIMESTAMP
-           WHERE "id" = ${grantId}`;
+      let wallets = posted.wallets;
+      if (grantId) {
+        // The wallet is locked by the posting above; now its grant.
+        const [grant] = await tx.$queryRaw<
+          { wallet_id: string; amount: string; expired_at: Date | null }[]
+        >`
+          SELECT "wallet_id", "amount_usd"::text AS "amount", "expired_at"
+            FROM "credit_grants" WHERE "id" = ${grantId} FOR UPDATE`;
+        // What the refund took from the grant: a package's whole credit, or the share of a
+        // coupon's discount. (Refunds posted before the amount was recorded were package
+        // refunds, which take everything.)
+        const taken = toUnits(grantTakenUsd ?? grant?.amount ?? '0');
+        if (grant && !grant.expired_at) {
+          // The grant holds it again; if its date has passed, the expiry run posts it out.
+          await tx.$executeRaw`
+            UPDATE "credit_grants"
+               SET "remaining_usd" = "remaining_usd" + ${fromUnits(taken)}::numeric,
+                   "updated_at" = CURRENT_TIMESTAMP
+             WHERE "id" = ${grantId}`;
+        } else if (grant && taken > 0n) {
+          // The grant was closed while the refund was under way (the expiry run skips such a
+          // grant, so this is a grant closed by other means). Nothing would ever expire the
+          // credit that just came back, and nothing may spend it: it expires here and now, in
+          // the same transaction, so the wallet holds no credit without a live grant.
+          const expired = await postInTransaction(tx, {
+            kind: 'expiry',
+            idempotencyKey: `refund-reversal-expiry:${refund.id}`,
+            description: 'Credit expired',
+            metadata: { grantId, refundId: refund.id },
+            spendsGrants: true,
+            legs: [
+              { walletId: grant.wallet_id, amountUsd: fromUnits(-taken) },
+              { walletId: SYSTEM_WALLETS.expired, amountUsd: fromUnits(taken) },
+            ],
+          });
+          wallets = expired.wallets;
+        }
+      }
       await tx.refund.update({
         where: { id: refundId },
         data: { reversalTransactionId: posted.transactionId },
       });
-      return posted.wallets;
+      return wallets;
     });
     await this.wallets.mirror(wallets);
   }
