@@ -2,8 +2,11 @@
   "extends": "@dirouter/tsconfig/node-library.json",
   "compilerOptions": {
     "rootDir": "src",
-    "outDir": "dist"
+    "outDir": "dist",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "types": []
   },
   "include": ["src"],
-  "exclude": ["src/**/*.test.ts", "src/**/__fixtures__"]
+  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/**/__fixtures__"]
 }

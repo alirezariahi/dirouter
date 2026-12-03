@@ -2,7 +2,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { Captcha, type CaptchaConfig } from '../components/captcha';
+import { Captcha, type CaptchaConfig } from '@dirouter/ui';
 import { Button } from '../components/ui/button';
 import { Mark } from '../components/ui/mark';
 import { Card } from '../components/ui/card';

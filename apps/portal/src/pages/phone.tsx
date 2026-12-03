@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type SyntheticEvent, useEffect, useState } from 'react';
 
 import { api, ApiError } from '../lib/api';
-import { Captcha, type CaptchaConfig } from '../lib/captcha';
+import { Captcha, type CaptchaConfig } from '@dirouter/ui';
 import { useI18n } from '../lib/i18n';
 import { useSigninText } from '../lib/i18n-signin';
 import { me, restore } from '../lib/session';

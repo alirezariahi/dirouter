@@ -2,6 +2,7 @@
  * The captcha widget of the configured provider (card 36.4). Turnstile, hCaptcha and reCAPTCHA
  * share one browser API: a script that defines a global with `render(element, options)`, which
  * calls back with a token the server then verifies. Nothing loads while captcha is off.
+ * Used by the dashboard's and the portal's sign-in pages.
  */
 import { useEffect, useRef } from 'react';
 
