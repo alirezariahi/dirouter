@@ -18,7 +18,7 @@ import {
   pkcePair,
   requestToken,
 } from '@dirouter/shared';
-import { DiRouterError, prefixedId } from '@dirouter/shared';
+import { DiRouterError, prefixedId, ssrfGuardEnforced } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
 import { checkOutboundUrl } from '../alerts/alert-url.js';
@@ -139,7 +139,7 @@ export class McpService {
 
   /** Endpoints found in metadata obey the same outbound policy as the server URL. */
   readonly #fetch: FetchLike = async (url, init) => {
-    const check = await checkOutboundUrl(url, { production: this.env.NODE_ENV === 'production' });
+    const check = await checkOutboundUrl(url, { production: ssrfGuardEnforced(this.env.NODE_ENV) });
     if (!check.ok) throw new OAuthError(`${url}: ${check.error}`);
     return fetch(url, { ...init, redirect: 'manual' });
   };

@@ -382,3 +382,25 @@ describe('national identifiers', () => {
     expect(isValidNationalId('10380284790')).toBe(true);
   });
 });
+
+describe('outbound URL policy', () => {
+  it('judges the hex form of an IPv4-mapped address by its IPv4 address', async () => {
+    const { isBlockedAddress } = await import('./network.js');
+    expect(isBlockedAddress('::ffff:7f00:1')).toBe(true); // 127.0.0.1
+    expect(isBlockedAddress('::ffff:a9fe:a9fe')).toBe(true); // 169.254.169.254
+    expect(isBlockedAddress('::ffff:808:808')).toBe(false); // 8.8.8.8
+  });
+
+  it('enforces the address checks unless NODE_ENV is development or test', async () => {
+    const { checkOutboundUrl } = await import('./outbound.js');
+    const saved = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = 'staging';
+      expect((await checkOutboundUrl('http://hooks.example/x')).ok).toBe(false);
+      process.env.NODE_ENV = 'test';
+      expect((await checkOutboundUrl('http://hooks.example/x')).ok).toBe(true);
+    } finally {
+      process.env.NODE_ENV = saved;
+    }
+  });
+});

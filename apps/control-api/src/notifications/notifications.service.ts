@@ -13,7 +13,7 @@ import {
   type Prisma,
   readEventPreferences,
 } from '@dirouter/db';
-import { DiRouterError, prefixedId } from '@dirouter/shared';
+import { DiRouterError, prefixedId, ssrfGuardEnforced } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
 import { checkUrlSyntax } from '../alerts/alert-url.js';
@@ -113,7 +113,7 @@ export class NotificationsService {
     const telegramChatId =
       input.telegramChatId === undefined ? (stored?.telegramChatId ?? null) : input.telegramChatId;
     if (input.webhookUrl) {
-      const check = checkUrlSyntax(input.webhookUrl, this.env.NODE_ENV === 'production');
+      const check = checkUrlSyntax(input.webhookUrl, ssrfGuardEnforced(this.env.NODE_ENV));
       if (!check.ok) throw invalid(`webhookUrl: ${check.error}`);
     }
     // Events left out of the request keep what is stored.

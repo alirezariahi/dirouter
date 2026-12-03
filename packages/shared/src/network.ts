@@ -52,8 +52,17 @@ export function isBlockedAddress(address: string): boolean {
   const family = isIP(address);
   if (family === 0) return true;
   if (family === 4) return BLOCKED.check(address, 'ipv4');
-  // IPv4-mapped IPv6 (::ffff:a.b.c.d) is judged by its IPv4 address.
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
-  if (mapped?.[1]) return BLOCKED.check(mapped[1], 'ipv4');
+  // IPv4-mapped IPv6 (`::ffff:a.b.c.d` or its hex form `::ffff:7f00:1`) is judged by its IPv4
+  // address.
+  const mapped = /^::ffff:(?:(\d+\.\d+\.\d+\.\d+)|([0-9a-f]{1,4}):([0-9a-f]{1,4}))$/i.exec(address);
+  if (mapped) {
+    if (mapped[1]) return BLOCKED.check(mapped[1], 'ipv4');
+    const high = Number.parseInt(mapped[2] ?? '0', 16);
+    const low = Number.parseInt(mapped[3] ?? '0', 16);
+    return BLOCKED.check(
+      `${String(high >> 8)}.${String(high & 255)}.${String(low >> 8)}.${String(low & 255)}`,
+      'ipv4',
+    );
+  }
   return BLOCKED.check(address, 'ipv6');
 }

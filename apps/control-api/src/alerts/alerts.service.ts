@@ -4,7 +4,7 @@
  */
 import { createHmac } from 'node:crypto';
 
-import { DiRouterError, prefixedId, RateLimitError } from '@dirouter/shared';
+import { DiRouterError, prefixedId, RateLimitError, ssrfGuardEnforced } from '@dirouter/shared';
 import { isEmailAddress, type Mailer } from '@dirouter/shared/mail';
 import { Inject, Injectable } from '@nestjs/common';
 
@@ -214,7 +214,7 @@ export class AlertsService {
 
   /** URLs are checked when saved (syntax and scheme) and again, with DNS, when called. */
   #assertChannelConfig(config: Record<string, unknown>): void {
-    const production = process.env.NODE_ENV === 'production';
+    const production = ssrfGuardEnforced(process.env.NODE_ENV);
     for (const key of URL_KEYS) {
       if (config[key] === undefined) continue;
       const check = checkUrlSyntax(config[key], production);

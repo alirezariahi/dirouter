@@ -17,7 +17,13 @@
  */
 import { createHash, randomBytes } from 'node:crypto';
 
-import { DiRouterError, type Logger, prefixedId, RateLimitError } from '@dirouter/shared';
+import {
+  DiRouterError,
+  type Logger,
+  prefixedId,
+  RateLimitError,
+  ssrfGuardEnforced,
+} from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
 import {
@@ -472,7 +478,7 @@ export class StatusPageService {
         body,
         timeoutMs: 10_000,
       },
-      { production: this.env.NODE_ENV === 'production', post: this.post },
+      { production: ssrfGuardEnforced(this.env.NODE_ENV), post: this.post },
     );
     return sent.ok ? undefined : sent.error;
   }

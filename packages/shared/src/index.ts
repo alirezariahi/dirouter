@@ -8,6 +8,7 @@ export * from './money.js';
 export * from './metrics.js';
 export * from './valkey.js';
 export * from './network.js';
+export * from './outbound.js';
 export * from './oauth-client.js';
 export * from './cache-purge.js';
 export * from './national-id.js';
