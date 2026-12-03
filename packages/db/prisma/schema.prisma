@@ -61,6 +61,8 @@ model Organization {
   ssoConnections SsoConnection[]
   customRoles  CustomRole[]
   guardrails   GuardrailPolicy[]
+  /// Stricter settings of platform baseline guardrails for this organization (card 39.4).
+  guardrailBaselineOverrides GuardrailBaselineOverride[]
   channels     NotificationChannel[]
   alertRules   AlertRule[]
   alertEvents  AlertEvent[]
@@ -1188,15 +1190,46 @@ model GuardrailPolicy {
   /// Optional narrowing to one API key or project; null means organization-wide.
   virtualKeyId   String?  @map("virtual_key_id")
   projectId      String?  @map("project_id")
+  /// `enforce`, or `monitor`: hits are recorded and nothing is changed (card 39.4).
+  mode           String   @default("enforce")
+  /// A platform baseline policy (card 39.4): only in the platform organization, applied to every
+  /// organization; tenants can only make it stricter (GuardrailBaselineOverride).
+  baseline       Boolean  @default(false)
+  /// Credential of an external guardrail service or the signing secret of a webhook (cards 39.1
+  /// and 39.2), encrypted with MASTER_KEY (AAD `guardrail:<id>`); never returned by the API.
+  secretEnc      String?  @map("secret_enc")
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization      Organization                @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  baselineOverrides GuardrailBaselineOverride[]
 
   @@index([organizationId])
   @@index([virtualKeyId])
   @@index([projectId])
+  @@index([baseline])
   @@map("guardrail_policies")
+}
+
+/// An organization's stricter setting of a platform baseline guardrail (card 39.4): a stronger
+/// action (flag < redact < block) or enforcement instead of monitoring. Never weaker; the
+/// control plane refuses anything else.
+model GuardrailBaselineOverride {
+  organizationId String   @map("organization_id")
+  policyId       String   @map("policy_id")
+  /// null keeps the baseline's action.
+  action         String?
+  /// null keeps the baseline's mode; only `enforce` can be set.
+  mode           String?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  policy       GuardrailPolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, policyId])
+  @@index([policyId])
+  @@map("guardrail_baseline_overrides")
 }
 
 /// Webhook / Slack / email destination for alerts (card 16.2).
