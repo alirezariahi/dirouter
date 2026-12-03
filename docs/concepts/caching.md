@@ -20,7 +20,7 @@ A response is reused when the same project sends a byte-identical request for th
 - **Storage**: an LRU in each replica (1000 entries) plus Valkey when available; a Valkey outage degrades to the local LRU.
 - **Streaming**: `stream` is not part of the key. A hit for a streaming client is replayed as a real stream in the client's own format (OpenAI chunks, Anthropic events, Responses events or Gemini chunks), never as a JSON body. A stream that finished cleanly also populates the cache, so agent tools that always stream get hits. A stream whose text was rewritten by a guardrail is not cached.
 - **Headers**: a hit carries `x-dirouter-cache: exact` (or `semantic`). A client can skip the cache for one request with `x-dirouter-cache: bypass` or `cache-control: no-cache`; such a request is not stored either. It can also force a fresh answer (`x-dirouter-cache: refresh`), keep its answers in a namespace (`x-dirouter-cache-namespace`) and choose their TTL (`x-dirouter-cache-ttl`), under the organization's TTL cap; see [cache control and purge](../gateway/cache-control.md).
-- **Purge**: by project, model or namespace from the dashboard's cache page or `POST /orgs/:orgId/cache/purge`; it reaches every gateway replica ([cache control and purge](../gateway/cache-control.md)).
+- **Purge**: by project, model or namespace from the dashboard's cache page or `POST /orgs/:orgId/cache/purge`; it reaches every gateway replica and, except for a namespace purge, removes the matching semantic entries too ([cache control and purge](../gateway/cache-control.md)).
 - **Accounting**: a hit is logged with `cache_hit`, `cache_kind` and the tokens of the cached answer, at zero cost.
 
 ## 2. Semantic cache (13.2)

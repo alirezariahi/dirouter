@@ -42,10 +42,24 @@ PUT /api/v1/orgs/:orgId/cache/settings  { "maxTtlSeconds": null }    (no cap)
 ```http
 POST /api/v1/orgs/:orgId/cache/purge   (config:write)
 { "projectId": "prj_…" } | { "model": "<model id or slug>" } | { "namespace": "tenant-a" } | { "all": true }
-→ { "purged": { … }, "deletedEntries": 12, "seq": 41 }
+→ { "purged": { … }, "deletedEntries": 12, "deletedSemanticEntries": 3, "seq": 41 }
 ```
 
-Fields that are set narrow together (`projectId` and `namespace` purges one namespace of one project). An empty body is refused (422), so nothing is purged by accident; `all: true` purges every answer of the organization. Other organizations' entries are never touched. Each purge is written to the audit log as `cache.purged`.
+Fields that are set narrow together (`projectId` and `namespace` purges one namespace of one project). An empty body is refused (422), so nothing is purged by accident; `all: true` purges every answer of the organization. Other organizations' entries are never touched. Each purge is written to the audit log as `cache.purged` (with both counts).
+
+### Exact and semantic entries
+
+A purge covers both caches. `deletedEntries` counts the exact-cache entries deleted from Valkey, `deletedSemanticEntries` the semantic-cache rows deleted from PostgreSQL (`semantic_cache_entries`, card 13.2):
+
+| Purge                  | Exact cache                             | Semantic cache                                                                                  |
+| ---------------------- | --------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `all: true`            | every entry of the organization         | every entry of the organization                                                                 |
+| `projectId`            | the project's entries                   | the project's entries                                                                           |
+| `model`                | entries answered by that model (its id) | entries answered by that model (`model_id`; whatever name the client used)                      |
+| `projectId` + `model`  | both narrow together                    | both narrow together                                                                            |
+| `namespace` (with any) | the namespace's entries                 | nothing: semantic entries have no namespace, a namespaced request never uses the semantic cache |
+
+When the semantic table does not exist (PostgreSQL without pgvector), only the exact cache is purged and `deletedSemanticEntries` is 0. If the exact cache was purged but the semantic delete fails, the API answers 503 and the purge can simply be repeated. The semantic cache lives in one database, so there is no per-replica copy to invalidate. The older `DELETE /orgs/:orgId/cache/semantic` still purges every semantic entry of the organization on its own.
 
 ### How a purge reaches every replica
 
@@ -71,4 +85,5 @@ The **Response cache** page (Monitor → Response cache) shows, for the chosen r
 | A purge reaches every replica, in Valkey and in memory            | `apps/gateway/src/cache-purge.test.ts` (two gateway instances on one Valkey)                                           |
 | The TTL cap bounds what is stored                                 | `apps/gateway/src/cache-purge.test.ts` › "stores answers in Valkey under the organization cap …"                       |
 | The API purges by project, model and namespace and logs the purge | `apps/control-api/src/cache-control/cache-control.integration.test.ts`                                                 |
+| A purge removes semantic entries too (never by namespace)         | `apps/control-api/src/cache-control/cache-control.integration.test.ts` › "purges the semantic cache too …"             |
 | The page shows hit rate and savings, saves the cap, purges        | `apps/dashboard/src/pages/cache.test.tsx`                                                                              |

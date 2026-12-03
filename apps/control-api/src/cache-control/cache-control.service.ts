@@ -2,7 +2,9 @@
  * Cache control of an organization (card 43.1): the ceiling on how long the gateway keeps an
  * exact-cache answer, and purges by model, project or namespace. A purge deletes the Valkey entries
  * at once and is logged for the gateway replicas, which drop their in-memory copies within a
- * second (`purgeExactCache` in @dirouter/shared).
+ * second (`purgeExactCache` in @dirouter/shared). A purge of everything, a project or a model also
+ * deletes the matching semantic cache entries (card 13.2); those have no namespace (a namespaced
+ * request never uses the semantic cache), so a namespace purge leaves them alone.
  */
 import { DiRouterError, prefixedId, purgeExactCache } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
@@ -10,6 +12,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { PrismaService } from '../infra/prisma.service.js';
 import { ValkeyService } from '../infra/valkey.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
+import { SemanticCacheService } from '../semantic-cache/semantic-cache.service.js';
 import { SnapshotService } from '../snapshot/snapshot.service.js';
 
 export interface PurgeInput {
@@ -25,6 +28,7 @@ export class CacheControlService {
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(ValkeyService) private readonly valkey: ValkeyService,
     @Inject(SnapshotService) private readonly snapshots: SnapshotService,
+    @Inject(SemanticCacheService) private readonly semantic: SemanticCacheService,
   ) {}
 
   get db() {
@@ -112,7 +116,28 @@ export class CacheControlService {
         message: 'The cache store (Valkey) is unavailable; nothing was purged',
       });
     }
-    await this.#audit(org, 'cache.purged', { ...purge, deleted: result.deleted });
+    // Semantic entries are never namespaced: a namespace purge has nothing to remove there.
+    let semanticDeleted = 0;
+    if (input.namespace === undefined) {
+      try {
+        semanticDeleted = await this.semantic.purgeScope({
+          organizationId: org.organizationId,
+          projectId,
+          modelId,
+        });
+      } catch {
+        await this.#audit(org, 'cache.purged', { ...purge, deleted: result.deleted });
+        throw new DiRouterError('service_unavailable', {
+          message:
+            'The exact cache was purged, but the semantic cache store is unavailable; retry the purge',
+        });
+      }
+    }
+    await this.#audit(org, 'cache.purged', {
+      ...purge,
+      deleted: result.deleted,
+      semanticDeleted,
+    });
     return {
       purged: {
         ...(projectId !== undefined ? { projectId } : {}),
@@ -120,6 +145,7 @@ export class CacheControlService {
         ...(input.namespace !== undefined ? { namespace: input.namespace } : {}),
       },
       deletedEntries: result.deleted,
+      deletedSemanticEntries: semanticDeleted,
       seq: result.seq,
     };
   }

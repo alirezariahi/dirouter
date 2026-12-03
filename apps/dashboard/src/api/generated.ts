@@ -13814,10 +13814,17 @@ export type CacheControlControllerPurge200Purged = {
 export type CacheControlControllerPurge200 = {
   purged: CacheControlControllerPurge200Purged;
   /**
+     * exact-cache entries deleted from Valkey
      * @minimum -9007199254740991
      * @maximum 9007199254740991
      */
   deletedEntries: number;
+  /**
+     * semantic-cache entries deleted (always 0 for a namespace purge)
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  deletedSemanticEntries: number;
   /**
      * @minimum -9007199254740991
      * @maximum 9007199254740991
