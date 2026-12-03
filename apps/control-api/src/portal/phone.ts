@@ -30,6 +30,36 @@ function asciiDigits(value: string): string {
 }
 
 /**
+ * Country codes whose national numbers are dialled with a trunk `0` that is not part of the
+ * number: `+44 07911 123456` and `+44 7911 123456` are one phone. No number of these countries
+ * starts with 0 after the country code, so a 0 there is always the trunk prefix kept by mistake.
+ * Countries without a trunk zero are left alone, and so are those whose numbers really start
+ * with 0 (Italy +39, Ivory Coast +225, Congo +242, Gabon +241).
+ */
+const TRUNK_ZERO_COUNTRIES = new Set(
+  (
+    '20 27 31 32 33 40 41 43 44 46 49 51 54 55 60 61 62 63 64 66 81 82 84 86 90 91 92 93 94 95 98 ' +
+    '212 213 234 254 255 256 353 358 380 880 964 966 971 972'
+  ).split(' '),
+);
+
+/**
+ * `44 0 7911…` → `44 7911…` for the countries above; every other number is returned as is.
+ * Undefined when a zero is left after that: no such number exists, and accepting it would give
+ * the same phone yet another spelling.
+ */
+function stripTrunkZero(digits: string): string | undefined {
+  // Country codes are prefix-free, so at most one of the three lengths is a code.
+  for (const length of [1, 2, 3]) {
+    if (!TRUNK_ZERO_COUNTRIES.has(digits.slice(0, length))) continue;
+    if (digits[length] !== '0') return digits;
+    const stripped = `${digits.slice(0, length)}${digits.slice(length + 1)}`;
+    return stripped[length] === '0' ? undefined : stripped;
+  }
+  return digits;
+}
+
+/**
  * The E.164 form of a mobile number, or undefined when it is not one. Iranian numbers are accepted
  * in every common spelling (`+98…`, `0098…`, `98…`, `09…`, `9…`); a number of another country needs
  * its country code (`+…` or `00…`).
@@ -44,8 +74,11 @@ export function normalizePhone(input: string): string | undefined {
   else if (/^9\d{9}$/.test(compact)) digits = `98${compact}`;
   else if (/^989\d{9}$/.test(compact)) digits = compact;
   else return undefined;
-  // `+98 0912…`: the trunk zero is often kept after the country code by mistake.
-  if (/^980\d{10}$/.test(digits)) digits = `98${digits.slice(3)}`;
+  // `+98 0912…`, `+44 07911…`: the trunk zero is often kept after the country code by mistake.
+  // Without this one phone has two spellings, two hashes and two welcome credits.
+  const stripped = stripTrunkZero(digits);
+  if (stripped === undefined) return undefined;
+  digits = stripped;
   if (digits.startsWith('98')) return /^989\d{9}$/.test(digits) ? `+${digits}` : undefined;
   return /^[1-9]\d{7,14}$/.test(digits) ? `+${digits}` : undefined;
 }

@@ -54,6 +54,35 @@ describe('normalizePhone', () => {
 });
 
 describe('phone helpers', () => {
+  it('drops a trunk zero kept after the country code, so one phone has one spelling', () => {
+    for (const [withZero, e164] of [
+      ['+44 07911 123456', '+447911123456'],
+      ['0044 (0) 7911 123456', '+447911123456'],
+      ['+49 0151 1234 5678', '+4915112345678'],
+      ['+33 06 12 34 56 78', '+33612345678'],
+      ['+90 0532 123 45 67', '+905321234567'],
+      ['+971 050 123 4567', '+971501234567'],
+      ['+61 0412 345 678', '+61412345678'],
+      ['+98 0912 345 6789', '+989123456789'],
+    ] as const) {
+      expect(normalizePhone(withZero), withZero).toBe(e164);
+      expect(normalizePhone(e164), e164).toBe(e164);
+      expect(phoneHash(normalizePhone(withZero) ?? '', PEPPER)).toBe(phoneHash(e164, PEPPER));
+    }
+    // Only one zero is the trunk prefix; a second one makes it no number at all.
+    expect(normalizePhone('+44 007911 123456')).toBeUndefined();
+  });
+
+  it('keeps a zero that belongs to the number, and countries without a trunk zero', () => {
+    // Italy: the leading zero of a landline is part of the number.
+    expect(normalizePhone('+39 06 1234 5678')).toBe('+390612345678');
+    expect(normalizePhone('+39 347 123 4567')).toBe('+393471234567');
+    // Ivory Coast numbers start with 01, 05 or 07.
+    expect(normalizePhone('+225 07 12 34 56 78')).toBe('+2250712345678');
+    // North America has no trunk zero and no number that starts with one; nothing is guessed.
+    expect(normalizePhone('+1 415 555 0100')).toBe('+14155550100');
+  });
+
   it('hashes equal numbers equally, with the pepper', () => {
     const a = phoneHash(normalizePhone('09123456789') ?? '', PEPPER);
     expect(a).toBe(phoneHash(normalizePhone('+98 912 345 6789') ?? '', PEPPER));
