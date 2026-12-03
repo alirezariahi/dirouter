@@ -145,8 +145,15 @@ export const McpApprovalEvent = z.object({
   tool: z.string(),
   /** The name the client called. */
   toolName: z.string(),
-  /** Masked like the call log. */
+  /**
+   * The arguments in full, for the approver: only real secret values are masked, and anything too
+   * long, wide or deep to show is cut with an explicit marker (then `argumentsTruncated`).
+   */
   arguments: z.record(z.string(), z.unknown()),
+  /** SHA-256 of the full arguments' canonical JSON: the call runs only with exactly these. */
+  argumentsHash: z.string().optional(),
+  /** Some of the arguments could not be shown (see the markers in `arguments`). */
+  argumentsTruncated: z.boolean().optional(),
   policyId: z.string(),
   policyName: z.string(),
   channelIds: z.array(z.string()).default([]),
@@ -163,8 +170,8 @@ export type McpApprovalEvent = z.infer<typeof McpApprovalEvent>;
 
 /**
  * Valkey hash of one waiting call: `status` (pending, approved, rejected, expired), `deadline`
- * (epoch ms), `request` (the McpApprovalEvent JSON) and, once decided, `decidedBy`, `decidedAt`
- * and `comment`. The gateway polls it; control-api decides through MCP_APPROVAL_DECIDE_LUA.
+ * (epoch ms), `argumentsHash` (what the approval binds), `request` (the McpApprovalEvent JSON)
+ * and, once decided, `decidedBy`, `decidedAt` and `comment`. The gateway polls it; control-api decides through MCP_APPROVAL_DECIDE_LUA.
  */
 export const mcpApprovalKey = (id: string) => `dirouter:mcp-approval:${id}`;
 

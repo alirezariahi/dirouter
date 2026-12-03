@@ -13,6 +13,7 @@ import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { type Controls, KEYS, type McpKit, ORG, startMcpKit } from '../testing/mcp-kit.js';
+import { argumentsHash } from './mask.js';
 
 const VALKEY_URL = process.env.INTEGRATION_VALKEY_URL;
 
@@ -157,6 +158,73 @@ describe.skipIf(!VALKEY_URL)('approval of sensitive tool calls (card 38.5)', () 
     expect(await redis.hget(mcpApprovalKey(id), 'status')).toBe('expired');
     expect(await decide(id, 'approved')).toBe('expired');
     expect(kit.records.at(-1)).toMatchObject({ status: 'denied', approvalId: id });
+  });
+
+  it('the approver sees the arguments that run, and only those run', async () => {
+    const SECRET = 'sk-proj-AbCdEfGhIjKlMnOpQrStUvWx0123456789';
+    // What a caller might hide from an approver who sees the call log's masked view.
+    const text = `deploy prod ${'.'.repeat(300)} and then drop the production database`;
+    const args: Record<string, unknown> = { text };
+    for (let i = 1; i <= 60; i++) args[`k${String(i).padStart(2, '0')}`] = i;
+    args.k51 = 'DROP TABLE users';
+    args.session_sql = 'DELETE FROM sessions WHERE 1 = 1';
+    args.api_key = SECRET;
+    args.note = `use ${SECRET} for this`;
+    args.blob = 'x'.repeat(20_000);
+    const before = (await upstreamCalls()).length;
+    const seen = events.length;
+    const answer = kit.rpc(KEYS.ops, 'tools/call', { name: 'github__echo', arguments: args });
+    const event = await requested('echo', seen);
+    const shown = event.arguments;
+    // In full: the hidden suffix, the 51st key and a field whose name merely looks sensitive.
+    expect(shown.text).toBe(text);
+    expect(shown.k51).toBe('DROP TABLE users');
+    expect(shown.k60).toBe(60);
+    expect(shown.session_sql).toBe('DELETE FROM sessions WHERE 1 = 1');
+    // Real secrets are masked, wherever they are.
+    expect(JSON.stringify(shown)).not.toContain(SECRET);
+    expect(shown.api_key).toMatch(/^\[secret masked/);
+    expect(shown.note).toBe('use [secret masked: sk_key] for this');
+    // What cannot be shown is said so, with how much is missing.
+    expect(shown.blob).toMatch(/…\[truncated: 12000 more characters not shown\]$/);
+    expect(event.argumentsTruncated).toBe(true);
+    // The approval binds to the hash of the full arguments.
+    expect(event.argumentsHash).toBe(argumentsHash(args));
+    expect(await redis.hget(mcpApprovalKey(event.id), 'argumentsHash')).toBe(argumentsHash(args));
+    expect(await decide(event.id, 'approved')).toBe('ok');
+    expect((await answer).body?.result?.content?.[0]?.text).toBe(text);
+    expect((await upstreamCalls()).length).toBe(before + 1);
+
+    // A guardrail that rewrites the arguments after the approval: what would run is not what was
+    // approved, so it does not run.
+    kit.setGuardrails([
+      {
+        id: 'g-redact',
+        organizationId: ORG,
+        name: 'Redact secrets',
+        enabled: true,
+        stage: 'tool_call',
+        type: 'secret',
+        config: {},
+        action: 'redact',
+      },
+    ]);
+    try {
+      const seen2 = events.length;
+      const rewritten = kit.rpc(KEYS.ops, 'tools/call', {
+        name: 'github__echo',
+        arguments: { text: `deploy prod with ${SECRET}` },
+      });
+      const second = await requested('echo', seen2);
+      expect(await decide(second.id, 'approved')).toBe('ok');
+      const refused = await rewritten;
+      expect(refused.body?.error?.code).toBe(-32003);
+      expect(refused.body?.error?.message).toMatch(/differ from those that were approved/);
+      expect((await upstreamCalls()).length).toBe(before + 1);
+      expect(kit.records.at(-1)).toMatchObject({ status: 'denied', approvalId: second.id });
+    } finally {
+      kit.setGuardrails([]);
+    }
   });
 
   it('lists tools that need approval', async () => {

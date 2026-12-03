@@ -59,17 +59,21 @@ export class ApprovalBroker {
 
   constructor(private readonly options: ApprovalBrokerOptions) {}
 
-  /** Whether approval `id` of the organization was given (a later round of the same call). */
-  async isApproved(id: string, organizationId: string): Promise<boolean> {
+  /**
+   * Whether approval `id` of the organization was given for arguments of hash `argumentsHash` (a
+   * later round of the same call).
+   */
+  async isApproved(id: string, organizationId: string, argumentsHash: string): Promise<boolean> {
     const redis = this.options.redis;
     if (!redis) return false;
     try {
-      const [status, organization] = await redis.hmget(
+      const [status, organization, hash] = await redis.hmget(
         mcpApprovalKey(id),
         'status',
         'organizationId',
+        'argumentsHash',
       );
-      return status === 'approved' && organization === organizationId;
+      return status === 'approved' && organization === organizationId && hash === argumentsHash;
     } catch {
       return false;
     }
@@ -101,6 +105,7 @@ export class ApprovalBroker {
           status: 'pending',
           organizationId: request.organizationId,
           deadline: String(deadline),
+          ...(request.argumentsHash ? { argumentsHash: request.argumentsHash } : {}),
           request: JSON.stringify(event),
         })
         .pexpireat(key, deadline + KEEP_MS)

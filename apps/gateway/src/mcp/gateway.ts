@@ -68,7 +68,13 @@ import {
 import { argumentsHash, maskArguments } from './mask.js';
 import { McpOAuthSession } from './oauth.js';
 import { listedByPolicy } from './policy.js';
-import { type GateFields, gateHttpAnswer, type OpenGatePass, ToolGate } from './tool-gate.js';
+import {
+  type GateFields,
+  gateHttpAnswer,
+  type OpenGatePass,
+  POLICY_DENIED,
+  ToolGate,
+} from './tool-gate.js';
 import { listVirtualTools, resolveTool, toolsetOnly, virtualServerOf } from './toolset.js';
 import {
   checkParamHeaders,
@@ -1057,12 +1063,16 @@ export class McpGateway {
       this.stats.calls++;
     }
     try {
-      const call = (checked: Record<string, unknown>) =>
-        this.#upstream(config, server).request(
+      const call = (checked: Record<string, unknown>) => {
+        // An approved call runs with exactly the arguments the approver saw, or not at all.
+        if (pass.approvedHash && argumentsHash(checked) !== pass.approvedHash)
+          throw new ArgumentsChanged(name);
+        return this.#upstream(config, server).request(
           'tools/call',
           { name: tool, arguments: checked },
           this.#identity(server, key, req),
         );
+      };
       let refused: string | undefined;
       const result = (await (this.options.guardTools
         ? this.options.guardTools(
@@ -1102,6 +1112,12 @@ export class McpGateway {
         ? { ...result, content: prefixContent(server.slug, result.content) }
         : result;
     } catch (error) {
+      if (error instanceof ArgumentsChanged) {
+        this.stats.denied++;
+        Object.assign(gated, pass.finish('denied'));
+        record('denied', error.message);
+        throw error;
+      }
       this.stats.upstreamErrors++;
       Object.assign(gated, pass.finish('failed'));
       record('error', error instanceof Error ? error.message : String(error));
@@ -1140,6 +1156,16 @@ class ToolError extends Error {
     readonly data?: unknown,
   ) {
     super(message);
+  }
+}
+
+/** The arguments that would run are not those an approver approved (a guardrail rewrote them). */
+class ArgumentsChanged extends ToolError {
+  constructor(name: string) {
+    super(
+      POLICY_DENIED,
+      `Tool call '${name}' was not run: its arguments differ from those that were approved`,
+    );
   }
 }
 

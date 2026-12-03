@@ -28,6 +28,8 @@ function rowOf(event: McpApprovalEvent, status: 'pending' | 'expired') {
     tool: event.tool,
     toolName: event.toolName,
     arguments: event.arguments as Prisma.InputJsonObject,
+    argumentsHash: event.argumentsHash ?? null,
+    argumentsTruncated: event.argumentsTruncated ?? false,
     policyId: event.policyId,
     policyName: event.policyName,
     endUser: event.endUser ?? null,
@@ -50,6 +52,9 @@ export function approvalNotice(event: McpApprovalEvent) {
       projectId: event.projectId,
       policy: event.policyName,
       arguments: event.arguments,
+      ...(event.argumentsTruncated
+        ? { argumentsTruncated: 'some arguments are not shown here: see the inbox' }
+        : {}),
       deadline: event.deadline,
       since: event.requestedAt,
     },

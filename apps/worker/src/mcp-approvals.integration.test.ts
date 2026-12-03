@@ -37,6 +37,8 @@ describe.skipIf(!DATABASE_URL)('MCP approval requests', () => {
     tool: 'delete_repo',
     toolName: 'github__delete_repo',
     arguments: { repo: 'acme/web' },
+    argumentsHash: 'a'.repeat(64),
+    argumentsTruncated: true,
     policyId: 'mtp-1',
     policyName: 'Deletes need a human',
     channelIds: [`nch_tg_${RUN}`, `nch_wh_${RUN}`, 'nch_other_org'],
@@ -91,6 +93,8 @@ describe.skipIf(!DATABASE_URL)('MCP approval requests', () => {
       status: 'pending',
       toolName: 'github__delete_repo',
       arguments: { repo: 'acme/web' },
+      argumentsHash: 'a'.repeat(64),
+      argumentsTruncated: true,
       policyName: 'Deletes need a human',
     });
     expect(row.notifiedAt).not.toBeNull();

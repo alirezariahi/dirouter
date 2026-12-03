@@ -2333,8 +2333,12 @@ model McpToolApproval {
   /// The tool's name at the upstream server, and the name the client called.
   tool            String
   toolName        String    @map("tool_name")
-  /// Masked by the gateway.
+  /// In full for the approver: only real secret values masked, cuts marked explicitly.
   arguments       Json
+  /// SHA-256 of the full arguments' canonical JSON: the call runs only with exactly these.
+  argumentsHash   String?   @map("arguments_hash")
+  /// Some arguments could not be shown (marked in `arguments`).
+  argumentsTruncated Boolean @default(false) @map("arguments_truncated")
   policyId        String    @map("policy_id")
   policyName      String    @map("policy_name")
   endUser         String?   @map("end_user")

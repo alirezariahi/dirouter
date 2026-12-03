@@ -20,7 +20,7 @@ import type { Redis } from 'ioredis';
 
 import type { LoadedConfig } from '../config-store.js';
 import { ApprovalBroker } from './approval.js';
-import { maskArguments } from './mask.js';
+import { approvalArguments, argumentsHash } from './mask.js';
 import { checkTool, deniedMessage, policyTrace } from './policy.js';
 import { type CallOutcome, type MeterPass, ToolMeter, type ToolMeterDeps } from './tool-limits.js';
 import type { ToolTarget } from './toolset.js';
@@ -63,6 +63,11 @@ export type GatePass =
        * adds to the log entry (the price charged).
        */
       finish(outcome: CallOutcome): GateFields;
+      /**
+       * The hash of the arguments an approver approved (card 38.5): the call may only run with
+       * exactly these arguments.
+       */
+      approvedHash?: string | undefined;
     }
   | { ok: false; fields: GateFields; error: ToolGateError };
 
@@ -147,14 +152,19 @@ export class ToolGate {
     }
     const meter: MeterPass = metered;
 
+    // What an approval binds: the hash of the full arguments.
+    const hash = argumentsHash(call.args);
+    let approvedHash: string | undefined;
     const approvedBefore = call.resume?.approvalId;
     if (
       decision?.effect === 'approval' &&
       approvedBefore &&
-      (await this.approvals.isApproved(approvedBefore, key.organizationId))
-    )
+      (await this.approvals.isApproved(approvedBefore, key.organizationId, hash))
+    ) {
       fields.approvalId = approvedBefore;
-    else if (decision?.effect === 'approval' && decision.decidedBy) {
+      approvedHash = hash;
+    } else if (decision?.effect === 'approval' && decision.decidedBy) {
+      const shown = approvalArguments(call.args);
       const policy = decision.decidedBy;
       const endUser = req.headers['x-dirouter-user'];
       // The client going away ends the wait: nobody is left to run the call for.
@@ -175,7 +185,9 @@ export class ToolGate {
             ...(call.vs ? { virtualServerId: call.vs.id } : {}),
             tool: target.tool,
             toolName: target.name,
-            arguments: maskArguments(call.args),
+            arguments: shown.value,
+            argumentsHash: hash,
+            ...(shown.truncated ? { argumentsTruncated: true } : {}),
             policyId: policy.id,
             policyName: policy.name,
             channelIds: policy.approvalChannelIds ?? [],
@@ -199,10 +211,12 @@ export class ToolGate {
           fields,
           `Tool call '${target.name}' was rejected by an approver${outcome.comment ? `: ${outcome.comment}` : ''}`,
         );
+      approvedHash = hash;
     }
     return {
       ok: true,
       fields,
+      ...(approvedHash ? { approvedHash } : {}),
       finish: (outcome) => {
         const costUsd = meter.finish(outcome);
         return costUsd ? { costUsd } : {};
