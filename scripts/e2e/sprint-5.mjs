@@ -54,8 +54,11 @@ try {
 
   const ctx = { scenario, cleanups, api, org, ORG, createKey };
   const dir = join(root, 'scripts/e2e/sprint-5');
+  // E2E_ONLY=32.4,33.1 runs only those cards' modules.
+  const only = (process.env.E2E_ONLY ?? '').split(',').filter(Boolean);
   const modules = readdirSync(dir)
     .filter((f) => f.endsWith('.mjs'))
+    .filter((f) => only.length === 0 || only.some((card) => f === `${card}.mjs`))
     .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
   for (const file of modules) {
     const mod = await import(pathToFileURL(join(dir, file)).href);
