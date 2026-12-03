@@ -153,23 +153,26 @@ export class WebAuthnController {
       alg: parsed.alg,
     };
     const credentialId = parsed.credentialId.toString('base64url');
-    const row = await this.prisma.client.webAuthnCredential.create({
-      data: {
-        id: `wak_${randomBytes(12).toString('hex')}`,
+    const row = await this.prisma.client.$transaction(async (tx) => {
+      const created = await tx.webAuthnCredential.create({
+        data: {
+          id: `wak_${randomBytes(12).toString('hex')}`,
+          userId: user.sub,
+          credentialId,
+          publicKey: Buffer.from(JSON.stringify(stored), 'utf8'),
+          counter: BigInt(parsed.signCount),
+          name: body.name ?? 'passkey',
+        },
+      });
+      await auditUserEvent(tx, {
         userId: user.sub,
-        credentialId,
-        publicKey: Buffer.from(JSON.stringify(stored), 'utf8'),
-        counter: BigInt(parsed.signCount),
-        name: body.name ?? 'passkey',
-      },
-    });
-    await auditUserEvent(this.prisma, {
-      userId: user.sub,
-      action: 'passkey.added',
-      targetType: 'passkey',
-      targetId: row.id,
-      ip: req.ip,
-      diff: { name: row.name },
+        action: 'passkey.added',
+        targetType: 'passkey',
+        targetId: created.id,
+        ip: req.ip,
+        diff: { name: created.name },
+      });
+      return created;
     });
     return { id: row.id, name: row.name };
   }
@@ -184,17 +187,19 @@ export class WebAuthnController {
     @Req() req: FastifyRequest,
   ) {
     assertOwnCredentialSession(user);
-    const removed = await this.prisma.client.webAuthnCredential.deleteMany({
-      where: { id, userId: user.sub },
-    });
-    if (removed.count > 0)
-      await auditUserEvent(this.prisma, {
-        userId: user.sub,
-        action: 'passkey.removed',
-        targetType: 'passkey',
-        targetId: id,
-        ip: req.ip,
+    await this.prisma.client.$transaction(async (tx) => {
+      const removed = await tx.webAuthnCredential.deleteMany({
+        where: { id, userId: user.sub },
       });
+      if (removed.count > 0)
+        await auditUserEvent(tx, {
+          userId: user.sub,
+          action: 'passkey.removed',
+          targetType: 'passkey',
+          targetId: id,
+          ip: req.ip,
+        });
+    });
   }
 
   /** Login options without an email are discoverable-credential (resident key) flows. */

@@ -115,26 +115,28 @@ export class MfaService {
       throw new DiRouterError('validation_failed', { message: 'Invalid TOTP code' });
     const backupCodes = generateBackupCodes();
     // Conditional on the state that was read: two concurrent confirmations cannot both win.
-    const updated = await this.prisma.client.userMfa.updateMany({
-      where: { userId, enabled: row.enabled, secretEnc: row.secretEnc },
-      data: {
-        secretEnc,
-        keyVersion: keyVersionOf(secretEnc),
-        enabled: true,
-        backupCodeHashes: backupCodes.map(hashBackupCode),
-      },
+    await this.prisma.client.$transaction(async (tx) => {
+      const updated = await tx.userMfa.updateMany({
+        where: { userId, enabled: row.enabled, secretEnc: row.secretEnc },
+        data: {
+          secretEnc,
+          keyVersion: keyVersionOf(secretEnc),
+          enabled: true,
+          backupCodeHashes: backupCodes.map(hashBackupCode),
+        },
+      });
+      if (updated.count !== 1)
+        throw new DiRouterError('conflict', { message: 'MFA settings changed; start again' });
+      await auditUserEvent(tx, {
+        userId,
+        action: replacement ? 'mfa.replaced' : 'mfa.enabled',
+        targetType: 'user',
+        targetId: userId,
+        ip: actor.ip,
+        diff: { method: 'totp' },
+      });
     });
-    if (updated.count !== 1)
-      throw new DiRouterError('conflict', { message: 'MFA settings changed; start again' });
     if (replacement) await this.valkey.client.del(pendingKey(userId));
-    await auditUserEvent(this.prisma, {
-      userId,
-      action: replacement ? 'mfa.replaced' : 'mfa.enabled',
-      targetType: 'user',
-      targetId: userId,
-      ip: actor.ip,
-      diff: { method: 'totp' },
-    });
     return { backupCodes };
   }
 
@@ -143,17 +145,19 @@ export class MfaService {
     const row = await this.prisma.client.userMfa.findUnique({ where: { userId } });
     if (!row) return;
     if (row.enabled) await this.#guardedCheck(actor, code);
-    await this.prisma.client.userMfa.delete({ where: { userId } });
+    await this.prisma.client.$transaction(async (tx) => {
+      await tx.userMfa.delete({ where: { userId } });
+      if (row.enabled)
+        await auditUserEvent(tx, {
+          userId,
+          action: 'mfa.disabled',
+          targetType: 'user',
+          targetId: userId,
+          ip: actor.ip,
+          diff: { method: 'totp' },
+        });
+    });
     await this.valkey.client.del(pendingKey(userId)).catch(() => 0);
-    if (row.enabled)
-      await auditUserEvent(this.prisma, {
-        userId,
-        action: 'mfa.disabled',
-        targetType: 'user',
-        targetId: userId,
-        ip: actor.ip,
-        diff: { method: 'totp' },
-      });
   }
 
   /**

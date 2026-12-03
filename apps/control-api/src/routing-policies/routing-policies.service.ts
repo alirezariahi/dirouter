@@ -6,10 +6,11 @@
  */
 import { RoutingPolicy, RoutingPolicyScope } from '@dirouter/contracts';
 import { Prisma } from '@dirouter/db';
-import { DiRouterError, prefixedId } from '@dirouter/shared';
+import { DiRouterError } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
 
+import { recordAudit } from '../audit/record-audit.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
 import { SnapshotService } from '../snapshot/snapshot.service.js';
@@ -53,27 +54,23 @@ export class RoutingPoliciesService {
     await this.#ownScope(org, body.scope, body.scopeId);
     const id = { organizationId: org.organizationId, scope: body.scope, scopeId: body.scopeId };
     const empty = !body.policy || Object.keys(body.policy).length === 0;
-    if (empty) {
-      await this.#db.routingPolicySetting.deleteMany({ where: id });
-    } else {
-      const policy = body.policy as Prisma.InputJsonValue;
-      await this.#db.routingPolicySetting.upsert({
-        where: { organizationId_scope_scopeId: id },
-        create: { ...id, policy, updatedById: org.userId },
-        update: { policy, updatedById: org.userId },
-      });
-    }
-    await this.#db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: org.organizationId,
-        actorUserId: org.userId,
-        ...(org.ip ? { ip: org.ip } : {}),
+    await this.#db.$transaction(async (tx) => {
+      if (empty) {
+        await tx.routingPolicySetting.deleteMany({ where: id });
+      } else {
+        const policy = body.policy as Prisma.InputJsonValue;
+        await tx.routingPolicySetting.upsert({
+          where: { organizationId_scope_scopeId: id },
+          create: { ...id, policy, updatedById: org.userId },
+          update: { policy, updatedById: org.userId },
+        });
+      }
+      await recordAudit(tx, org, {
         action: 'routing_policy.updated',
         targetType: body.scope,
         targetId: body.scopeId,
         diff: { policy: empty ? null : (body.policy as Prisma.InputJsonValue) },
-      },
+      });
     });
     const version = await this.snapshots.rebuild('routing policy changed');
     return {

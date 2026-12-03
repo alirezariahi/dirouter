@@ -19,9 +19,10 @@ import {
   toUnits,
   verifyInvoice,
 } from '@dirouter/db';
-import { DiRouterError, prefixedId } from '@dirouter/shared';
+import { DiRouterError } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { recordAudit } from '../audit/record-audit.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
 import { renderInvoicePdf } from './pdf/invoice-pdf.js';
@@ -177,22 +178,19 @@ export class InvoicesService {
       postalCode: input.postalCode ?? null,
       phone: input.phone ?? null,
     };
-    const row = await this.db.billingProfile.upsert({
-      where: { organizationId: ctx.organizationId },
-      create: { organizationId: ctx.organizationId, ...data },
-      update: data,
-    });
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: ctx.organizationId,
-        actorUserId: ctx.userId,
-        ...(ctx.ip ? { ip: ctx.ip } : {}),
+    const row = await this.db.$transaction(async (tx) => {
+      const saved = await tx.billingProfile.upsert({
+        where: { organizationId: ctx.organizationId },
+        create: { organizationId: ctx.organizationId, ...data },
+        update: data,
+      });
+      await recordAudit(tx, ctx, {
         action: 'billing.profile_changed',
         targetType: 'billing_profile',
         targetId: ctx.organizationId,
         diff: data,
-      },
+      });
+      return saved;
     });
     return profileView(row);
   }

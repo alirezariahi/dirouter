@@ -12,10 +12,11 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { BlockList, isIP } from 'node:net';
 
-import { AuthenticationError, DiRouterError, ForbiddenError, prefixedId } from '@dirouter/shared';
+import { AuthenticationError, DiRouterError, ForbiddenError } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 
+import { recordAudit } from '../audit/record-audit.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { AccessClaims } from './crypto.js';
 
@@ -148,19 +149,19 @@ export class ManagementTokenAuth {
     // Every change made with a token is in the audit log, and reads at least once an hour and from
     // every new address; the change itself is also audited by its route with the service account
     // as the actor.
+    // No transaction: the row records a use of the token, an event with no change of its own
+    // (the `last_used_at` stamp above is bookkeeping, written on its own schedule).
     if (mutating || last === undefined || now - last >= READ_AUDIT_INTERVAL_MS || newAddress)
-      await db.auditLog.create({
-        data: {
-          id: prefixedId('aud'),
-          organizationId: row.organizationId,
-          actorUserId: account.user.id,
-          ...(req.ip ? { ip: req.ip } : {}),
+      await recordAudit(
+        db,
+        { organizationId: row.organizationId, userId: account.user.id, ip: req.ip },
+        {
           action: 'management_token.used',
           targetType: 'management_token',
           targetId: row.id,
           diff: { method: req.method, route: req.routeOptions.url ?? req.url.split('?')[0] ?? '' },
         },
-      });
+      );
     return {
       sub: account.user.id,
       email: account.user.email,

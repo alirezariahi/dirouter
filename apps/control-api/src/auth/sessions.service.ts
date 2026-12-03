@@ -115,17 +115,19 @@ export class SessionsService {
 
   /** Revokes one session of `userId`; 404 when it is not theirs or already over. */
   async revoke(userId: string, sessionId: string, ip?: string): Promise<void> {
-    const revoked = await this.#db.refreshToken.updateMany({
-      where: { userId, familyId: sessionId, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
-    if (revoked.count === 0) throw new DiRouterError('not_found');
-    await auditUserEvent(this.prisma, {
-      userId,
-      action: 'session.revoked',
-      targetType: 'session',
-      targetId: sessionId,
-      ip,
+    await this.#db.$transaction(async (tx) => {
+      const revoked = await tx.refreshToken.updateMany({
+        where: { userId, familyId: sessionId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      if (revoked.count === 0) throw new DiRouterError('not_found');
+      await auditUserEvent(tx, {
+        userId,
+        action: 'session.revoked',
+        targetType: 'session',
+        targetId: sessionId,
+        ip,
+      });
     });
   }
 
@@ -143,21 +145,24 @@ export class SessionsService {
       revokedAt: null,
       ...(options.keepSid ? { familyId: { not: options.keepSid } } : {}),
     };
-    const families = await this.#db.refreshToken.findMany({
-      where: { ...where, usedAt: null, expiresAt: { gt: new Date() } },
-      select: { familyId: true },
-      distinct: ['familyId'],
-    });
-    await this.#db.refreshToken.updateMany({ where, data: { revokedAt: new Date() } });
-    if (options.audit !== false)
-      await auditUserEvent(this.prisma, {
-        userId,
-        action: 'session.revoked_all',
-        targetType: 'user',
-        targetId: userId,
-        ip: options.ip,
-        diff: { sessions: families.length, keptCurrent: Boolean(options.keepSid) },
+    const families = await this.#db.$transaction(async (tx) => {
+      const live = await tx.refreshToken.findMany({
+        where: { ...where, usedAt: null, expiresAt: { gt: new Date() } },
+        select: { familyId: true },
+        distinct: ['familyId'],
       });
+      await tx.refreshToken.updateMany({ where, data: { revokedAt: new Date() } });
+      if (options.audit !== false)
+        await auditUserEvent(tx, {
+          userId,
+          action: 'session.revoked_all',
+          targetType: 'user',
+          targetId: userId,
+          ip: options.ip,
+          diff: { sessions: live.length, keptCurrent: Boolean(options.keepSid) },
+        });
+      return live;
+    });
     return { revoked: families.length };
   }
 }

@@ -22,10 +22,11 @@
  * the worker like every other rule); this service only keeps that rule and its email channel in
  * step with the threshold the customer types in the portal.
  */
-import { fromUnits, toUnits } from '@dirouter/db';
+import { fromUnits, type Prisma, toUnits } from '@dirouter/db';
 import { DiRouterError, type Logger, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';
 
+import { recordAudit } from '../../audit/record-audit.js';
 import { ENV, type Env } from '../../env.js';
 import { MailService } from '../../infra/mail.service.js';
 import { PrismaService } from '../../infra/prisma.service.js';
@@ -185,51 +186,49 @@ export class AutoRechargeService implements OnModuleInit, OnApplicationShutdown 
       pausedAt: null,
       updatedById: ctx.userId,
     };
-    await this.db.autoRecharge.upsert({
-      where: { organizationId: org.id },
-      create: { organizationId: org.id, ...data },
-      update: data,
-    });
-    if (input.lowBalanceAlertUsd !== undefined)
-      await this.#syncLowBalanceRule(ctx, input.lowBalanceAlertUsd);
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: org.id,
-        actorUserId: ctx.userId,
-        ...(ctx.ip ? { ip: ctx.ip } : {}),
-        action: 'billing.auto_recharge_changed',
-        targetType: 'auto_recharge',
-        targetId: org.id,
-        diff: {
-          enabled: data.enabled,
-          thresholdUsd: data.thresholdUsd,
-          amountUsd: data.amountUsd,
-          provider: data.provider,
-          maxPerDay: data.maxPerDay,
-          lowBalanceAlertUsd: input.lowBalanceAlertUsd ?? null,
+    const organizationId = org.id;
+    const lowBalanceAlertUsd = input.lowBalanceAlertUsd;
+    await this.db.$transaction(async (tx) => {
+      await tx.autoRecharge.upsert({
+        where: { organizationId },
+        create: { organizationId, ...data },
+        update: data,
+      });
+      if (lowBalanceAlertUsd !== undefined)
+        await this.#syncLowBalanceRule(tx, ctx, lowBalanceAlertUsd);
+      await recordAudit(
+        tx,
+        { organizationId, userId: ctx.userId, ip: ctx.ip },
+        {
+          action: 'billing.auto_recharge_changed',
+          targetType: 'auto_recharge',
+          targetId: organizationId,
+          diff: {
+            enabled: data.enabled,
+            thresholdUsd: data.thresholdUsd,
+            amountUsd: data.amountUsd,
+            provider: data.provider,
+            maxPerDay: data.maxPerDay,
+            lowBalanceAlertUsd: lowBalanceAlertUsd ?? null,
+          },
         },
-      },
+      );
     });
-    return this.get(org.id);
+    return this.get(organizationId);
   }
 
   /** Forgets a kept payment method; auto-recharge through that provider falls back to links. */
   async removeStoredMethod(ctx: OrgContext, provider: string) {
-    const removed = await this.db.storedPaymentMethod.deleteMany({
-      where: { organizationId: ctx.organizationId, provider },
-    });
-    if (removed.count === 0) throw new DiRouterError('not_found');
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: ctx.organizationId,
-        actorUserId: ctx.userId,
-        ...(ctx.ip ? { ip: ctx.ip } : {}),
+    await this.db.$transaction(async (tx) => {
+      const removed = await tx.storedPaymentMethod.deleteMany({
+        where: { organizationId: ctx.organizationId, provider },
+      });
+      if (removed.count === 0) throw new DiRouterError('not_found');
+      await recordAudit(tx, ctx, {
         action: 'billing.stored_method_removed',
         targetType: 'stored_payment_method',
         targetId: provider,
-      },
+      });
     });
     return this.get(ctx.organizationId);
   }
@@ -238,31 +237,34 @@ export class AutoRechargeService implements OnModuleInit, OnApplicationShutdown 
    * The customer's low-balance threshold as an alert rule of the organization, delivered to an
    * email channel (the saving user's address unless the rule already has a channel).
    */
-  async #syncLowBalanceRule(ctx: OrgContext, thresholdUsd: string | null): Promise<void> {
+  async #syncLowBalanceRule(
+    db: Prisma.TransactionClient,
+    ctx: OrgContext,
+    thresholdUsd: string | null,
+  ): Promise<void> {
     const organizationId = ctx.organizationId;
-    const rule = await this.db.alertRule.findFirst({
+    const rule = await db.alertRule.findFirst({
       where: { organizationId, type: LOW_BALANCE_RULE },
       orderBy: { createdAt: 'asc' },
     });
     if (thresholdUsd === null) {
-      if (rule)
-        await this.db.alertRule.update({ where: { id: rule.id }, data: { enabled: false } });
+      if (rule) await db.alertRule.update({ where: { id: rule.id }, data: { enabled: false } });
       return;
     }
     const threshold = fromUnits(toUnits(thresholdUsd));
     if (rule) {
-      await this.db.alertRule.update({
+      await db.alertRule.update({
         where: { id: rule.id },
         data: { threshold, enabled: true },
       });
       return;
     }
-    const user = await this.db.user.findUnique({
+    const user = await db.user.findUnique({
       where: { id: ctx.userId },
       select: { email: true },
     });
     const channel = user
-      ? await this.db.notificationChannel.create({
+      ? await db.notificationChannel.create({
           data: {
             id: prefixedId('chn'),
             organizationId,
@@ -272,7 +274,7 @@ export class AutoRechargeService implements OnModuleInit, OnApplicationShutdown 
           },
         })
       : undefined;
-    await this.db.alertRule.create({
+    await db.alertRule.create({
       data: {
         id: prefixedId('alr'),
         organizationId,
@@ -435,24 +437,26 @@ export class AutoRechargeService implements OnModuleInit, OnApplicationShutdown 
   async #fail(row: Row, now: number, reason: string): Promise<AttemptOutcome> {
     const failures = row.consecutiveFailures + 1;
     const paused = failures >= MAX_CONSECUTIVE_FAILURES;
-    await this.db.autoRecharge.update({
-      where: { organizationId: row.organizationId },
-      data: {
-        consecutiveFailures: failures,
-        lastFailureReason: reason.slice(0, 500),
-        lastAttemptAt: new Date(now),
-        ...(paused ? { pausedAt: new Date(now) } : {}),
-      },
-    });
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: row.organizationId,
-        action: 'billing.auto_recharge_failed',
-        targetType: 'auto_recharge',
-        targetId: row.organizationId,
-        diff: { reason: reason.slice(0, 500), consecutiveFailures: failures, paused },
-      },
+    await this.db.$transaction(async (tx) => {
+      await tx.autoRecharge.update({
+        where: { organizationId: row.organizationId },
+        data: {
+          consecutiveFailures: failures,
+          lastFailureReason: reason.slice(0, 500),
+          lastAttemptAt: new Date(now),
+          ...(paused ? { pausedAt: new Date(now) } : {}),
+        },
+      });
+      await recordAudit(
+        tx,
+        { organizationId: row.organizationId },
+        {
+          action: 'billing.auto_recharge_failed',
+          targetType: 'auto_recharge',
+          targetId: row.organizationId,
+          diff: { reason: reason.slice(0, 500), consecutiveFailures: failures, paused },
+        },
+      );
     });
     await this.#notify(row.organizationId, 'Auto-recharge failed', [
       `Auto-recharge of USD ${row.amountUsd.toFixed(2)} through ${row.provider} failed:`,

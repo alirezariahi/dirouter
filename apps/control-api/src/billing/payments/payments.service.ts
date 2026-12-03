@@ -13,6 +13,7 @@ import { effectiveIrrRate, fromUnits, type PostResult, rialsToUsd, toUnits } fro
 import { DiRouterError, type Logger, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';
 
+import { recordAudit } from '../../audit/record-audit.js';
 import { appOrigins } from '../../common/app-origins.js';
 import { ENV, type Env } from '../../env.js';
 import { LOGGER } from '../../infra/tokens.js';
@@ -189,22 +190,18 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
         )
       : {};
     const settings = BillingSettings.parse({ ...input, ...kept });
-    await this.db.billingSetting.upsert({
-      where: { id: 'global' },
-      create: { id: 'global', settings, updatedBy: ctx.userId },
-      update: { settings, updatedBy: ctx.userId, updatedAt: new Date() },
-    });
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: ctx.organizationId,
-        actorUserId: ctx.userId,
-        ...(ctx.ip ? { ip: ctx.ip } : {}),
+    await this.db.$transaction(async (tx) => {
+      await tx.billingSetting.upsert({
+        where: { id: 'global' },
+        create: { id: 'global', settings, updatedBy: ctx.userId },
+        update: { settings, updatedBy: ctx.userId, updatedAt: new Date() },
+      });
+      await recordAudit(tx, ctx, {
         action: 'billing.settings_changed',
         targetType: 'billing_settings',
         targetId: 'global',
         diff: settings,
-      },
+      });
     });
     return this.publicSettings(settings);
   }

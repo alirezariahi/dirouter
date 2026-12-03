@@ -17,6 +17,7 @@ import { DiRouterError, prefixedId, ssrfGuardEnforced } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
 import { checkUrlSyntax } from '../alerts/alert-url.js';
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { ENV, type Env } from '../env.js';
 import { MailService } from '../infra/mail.service.js';
 import { PrismaService } from '../infra/prisma.service.js';
@@ -145,23 +146,20 @@ export class NotificationsService {
           { lowBalanceUsd: input.lowBalanceUsd, lowBalanceNotifiedAt: null }
         : {}),
     };
-    const row = await this.db.notificationPreference.upsert({
-      where: { organizationId: org.organizationId },
-      create: { organizationId: org.organizationId, ...data },
-      update: data,
-    });
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: org.organizationId,
-        actorUserId: org.userId,
-        ...(org.ip ? { ip: org.ip } : {}),
+    const row = await this.db.$transaction(async (tx) => {
+      const saved = await tx.notificationPreference.upsert({
+        where: { organizationId: org.organizationId },
+        create: { organizationId: org.organizationId, ...data },
+        update: data,
+      });
+      await recordAudit(tx, org, {
         action: 'notification_preferences.updated',
         targetType: 'organization',
         targetId: org.organizationId,
         // Field names only: the webhook secret and URL do not belong in the audit trail.
         diff: { fields: Object.keys(input) },
-      },
+      });
+      return saved;
     });
     return this.#view(row);
   }
@@ -241,18 +239,18 @@ export class NotificationsService {
       throw invalid('endsAt must be after startsAt');
   }
 
-  async #auditAnnouncement(org: OrgContext, action: string, id: string, title: string) {
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: org.organizationId,
-        actorUserId: org.userId,
-        ...(org.ip ? { ip: org.ip } : {}),
-        action,
-        targetType: 'announcement',
-        targetId: id,
-        diff: { title },
-      },
+  async #auditAnnouncement(
+    db: AuditClient,
+    org: OrgContext,
+    action: string,
+    id: string,
+    title: string,
+  ) {
+    await recordAudit(db, org, {
+      action,
+      targetType: 'announcement',
+      targetId: id,
+      diff: { title },
     });
   }
 
@@ -260,18 +258,21 @@ export class NotificationsService {
     const startsAt = input.startsAt ? new Date(input.startsAt) : new Date();
     const endsAt = input.endsAt ? new Date(input.endsAt) : null;
     this.#window(startsAt, endsAt);
-    const row = await this.db.announcement.create({
-      data: {
-        id: prefixedId('ann'),
-        title: input.title,
-        body: input.body,
-        severity: input.severity ?? 'info',
-        startsAt,
-        endsAt,
-        createdById: org.userId,
-      },
+    const row = await this.db.$transaction(async (tx) => {
+      const created = await tx.announcement.create({
+        data: {
+          id: prefixedId('ann'),
+          title: input.title,
+          body: input.body,
+          severity: input.severity ?? 'info',
+          startsAt,
+          endsAt,
+          createdById: org.userId,
+        },
+      });
+      await this.#auditAnnouncement(tx, org, 'announcement.created', created.id, created.title);
+      return created;
     });
-    await this.#auditAnnouncement(org, 'announcement.created', row.id, row.title);
     this.clearCache();
     return row;
   }
@@ -289,25 +290,30 @@ export class NotificationsService {
     const endsAt =
       input.endsAt === undefined ? stored.endsAt : input.endsAt ? new Date(input.endsAt) : null;
     this.#window(startsAt, endsAt);
-    const row = await this.db.announcement.update({
-      where: { id },
-      data: {
-        ...(input.title !== undefined ? { title: input.title } : {}),
-        ...(input.body !== undefined ? { body: input.body } : {}),
-        ...(input.severity !== undefined ? { severity: input.severity } : {}),
-        startsAt,
-        endsAt,
-      },
+    const row = await this.db.$transaction(async (tx) => {
+      const updated = await tx.announcement.update({
+        where: { id },
+        data: {
+          ...(input.title !== undefined ? { title: input.title } : {}),
+          ...(input.body !== undefined ? { body: input.body } : {}),
+          ...(input.severity !== undefined ? { severity: input.severity } : {}),
+          startsAt,
+          endsAt,
+        },
+      });
+      await this.#auditAnnouncement(tx, org, 'announcement.updated', id, updated.title);
+      return updated;
     });
-    await this.#auditAnnouncement(org, 'announcement.updated', id, row.title);
     this.clearCache();
     return row;
   }
 
   async removeAnnouncement(org: OrgContext, id: string): Promise<void> {
     const stored = await this.#announcement(id);
-    await this.db.announcement.delete({ where: { id } });
-    await this.#auditAnnouncement(org, 'announcement.deleted', id, stored.title);
+    await this.db.$transaction(async (tx) => {
+      await tx.announcement.delete({ where: { id } });
+      await this.#auditAnnouncement(tx, org, 'announcement.deleted', id, stored.title);
+    });
     this.clearCache();
   }
 }

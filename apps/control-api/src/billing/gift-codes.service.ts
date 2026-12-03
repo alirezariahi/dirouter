@@ -23,6 +23,7 @@ import {
 import { DiRouterError, prefixedId, RateLimitError } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { recordAudit } from '../audit/record-audit.js';
 import { ENV, type Env } from '../env.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import { ValkeyService } from '../infra/valkey.service.js';
@@ -159,20 +160,16 @@ export class GiftCodesService {
 
   async revoke(ctx: OrgContext, id: string) {
     await this.batch(id);
-    await this.db.giftCodeBatch.updateMany({
-      where: { id, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: ctx.organizationId,
-        actorUserId: ctx.userId,
-        ...(ctx.ip ? { ip: ctx.ip } : {}),
+    await this.db.$transaction(async (tx) => {
+      await tx.giftCodeBatch.updateMany({
+        where: { id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      await recordAudit(tx, ctx, {
         action: 'billing.gift_batch_revoked',
         targetType: 'gift_code_batch',
         targetId: id,
-      },
+      });
     });
     return this.batch(id);
   }

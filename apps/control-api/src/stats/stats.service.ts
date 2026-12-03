@@ -5,10 +5,11 @@
  * organization verified by the Guard.
  */
 import { BREAKER_STATE_KEY, breakerStateField } from '@dirouter/contracts';
-import { DiRouterError, prefixedId } from '@dirouter/shared';
+import { DiRouterError } from '@dirouter/shared';
 import { Prisma } from '@dirouter/db';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { recordAudit } from '../audit/record-audit.js';
 import { ENV, type Env } from '../env.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import { ValkeyService } from '../infra/valkey.service.js';
@@ -140,17 +141,12 @@ export class StatsService {
       await this.valkey.client
         .hdel(BREAKER_STATE_KEY, breakerStateField(scope, id))
         .catch(() => undefined);
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: org,
-        actorUserId: ctx.userId,
-        ...(ctx.ip ? { ip: ctx.ip } : {}),
-        action: 'health.reset',
-        targetType: scope,
-        targetId: id,
-        diff: { receivers },
-      },
+    // No transaction: the reset lives in Valkey, not in the database; the row records that it was sent.
+    await recordAudit(this.db, ctx, {
+      action: 'health.reset',
+      targetType: scope,
+      targetId: id,
+      diff: { receivers },
     });
     return { scope, id, gatewaysNotified: receivers };
   }
