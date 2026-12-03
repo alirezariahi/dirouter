@@ -2550,7 +2550,32 @@ async function pipeStream(
     await write(encoder.push(ev));
   };
   const replayHeld = async () => {
-    const text = held.map((ev) => (ev.type === 'text_delta' ? ev.text : '')).join('');
+    // The chunk policies (redaction, secrets) run first, one text block at a time, so the calls
+    // below (webhooks, services, judges) only ever see the text they left (cards 39.1 to 39.5).
+    const guarded: CanonicalStreamEvent[] = [];
+    for (let i = 0; i < held.length;) {
+      const ev = held[i];
+      if (!ev) break;
+      if (ev.type !== 'text_delta') {
+        guarded.push(ev);
+        i++;
+        continue;
+      }
+      let block = '';
+      let j = i;
+      for (
+        let next = held[j];
+        next?.type === 'text_delta' && next.index === ev.index;
+        next = held[++j]
+      )
+        block += next.text;
+      const checked = streamGuard.guardBlock(block);
+      if (checked.blocked) await blockStream(checked.blocked);
+      guarded.push({ type: 'text_delta', index: ev.index, text: checked.text });
+      i = j;
+    }
+    held.length = 0;
+    const text = guarded.map((ev) => (ev.type === 'text_delta' ? ev.text : '')).join('');
     const external = streamGuard.externalPolicies;
     if (external.length > 0 && opts.judge && text.length <= MAX_HELD_ANSWER)
       streamGuard.setVerdicts(await opts.judge(external, text));
@@ -2560,43 +2585,19 @@ async function pipeStream(
       // A webhook or a service rewrote the answer (cards 39.1 and 39.2): its text goes out once,
       // in place of the first text block, and the other events keep their order.
       let sent = false;
-      for (const ev of held) {
+      for (const ev of guarded) {
         if (ev.type !== 'text_delta') await emit(ev);
         else if (!sent) {
           sent = true;
-          const guarded = streamGuard.guardBlock(verdict.replaced);
-          if (guarded.blocked) await blockStream(guarded.blocked);
-          if (guarded.text !== '')
-            await emit({ type: 'text_delta', index: ev.index, text: guarded.text });
+          const replaced = streamGuard.guardBlock(verdict.replaced);
+          if (replaced.blocked) await blockStream(replaced.blocked);
+          if (replaced.text !== '')
+            await emit({ type: 'text_delta', index: ev.index, text: replaced.text });
         }
       }
-      held.length = 0;
       return;
     }
-    for (let i = 0; i < held.length;) {
-      const ev = held[i];
-      if (!ev) break;
-      if (ev.type !== 'text_delta') {
-        await emit(ev);
-        i++;
-        continue;
-      }
-      // One text block at a time through the chunk policies (redaction, secrets).
-      let block = '';
-      let j = i;
-      for (
-        let next = held[j];
-        next?.type === 'text_delta' && next.index === ev.index;
-        next = held[++j]
-      )
-        block += next.text;
-      const guarded = streamGuard.guardBlock(block);
-      if (guarded.blocked) await blockStream(guarded.blocked);
-      if (guarded.text !== '')
-        await emit({ type: 'text_delta', index: ev.index, text: guarded.text });
-      i = j;
-    }
-    held.length = 0;
+    for (const ev of guarded) if (ev.type !== 'text_delta' || ev.text !== '') await emit(ev);
   };
   /**
    * Forwards one canonical event; returns the error when upstream failed before any byte was sent.

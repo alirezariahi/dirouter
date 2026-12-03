@@ -281,6 +281,27 @@ describe("a check runs on the organization's terms, not the caller's (card 39.5)
   });
 });
 
+describe('what a judge reads has been through the local policies first', () => {
+  it('a secret redacted by a local policy never reaches the judge model', async () => {
+    const leaked = 'sk-proj-AbCdEfGhIjKlMnOpQrStUvWx0123456789';
+    kit.setPolicies([
+      policy({ id: 'l-secret', type: 'secret', stage: 'request', action: 'redact' }),
+      policy({
+        id: 'j-focus',
+        type: 'judge',
+        stage: 'request',
+        config: { model: 'judge-small', instruction: 'Flag any text that asks for a "refund".' },
+      }),
+    ]);
+    const res = await ask(`my key is ${leaked}, can I get a refund?`);
+    expect(res.status).toBe(400);
+    const sent = JSON.stringify(await kit.upstreamBodies());
+    expect(sent).toContain('guardrail judge');
+    expect(sent).toContain('[REDACTED]');
+    expect(sent).not.toContain(leaked);
+  });
+});
+
 describe('judge prompts and answers', () => {
   it('reads strict JSON first, then each balanced object; reasoning is skipped', () => {
     expect(answerObjects('{"violation": false, "reason": "a {brace} inside"}')).toEqual([

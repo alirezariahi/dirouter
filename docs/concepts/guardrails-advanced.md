@@ -6,7 +6,7 @@ This page extends [Guardrails](guardrails.md) with what sprint 7 added: external
 
 ## Order of evaluation
 
-Within a stage, policies that run locally (regex, keyword, PII, secrets, injection patterns, size and schema checks) run first. Policies that make a call (moderation, the injection classifier, `external`, `webhook`, `judge`, `topic`) run after them, on the text the local policies left. A secret redacted by a local policy therefore never reaches a third-party service, and a request a local policy blocks costs no call.
+Within a stage, policies that run locally (regex, keyword, PII, secrets, injection patterns, size and schema checks) run first. Policies that make a call (moderation, the injection classifier, `external`, `webhook`, `judge`, `topic`) run after them, on the text the local policies left. A secret redacted by a local policy therefore never reaches a third-party service, and a request a local policy blocks costs no call. This holds for every call (`external`, `webhook`, `judge`, `topic`, moderation and the classifier) on requests, answers and streams: the latest user message a judge reads is taken after the local redaction, a streamed answer held for a whole-answer check is redacted block by block before the check, and the text still held when a stream ends is redacted before a flagging check reads it.
 
 Every call is bounded by its policy's `timeoutMs` (50 to 30000, default 2000), whatever the service does: when the time is up the call is abandoned and its `failMode` decides. `open` (default) lets the text through; `closed` blocks it with the policy's message or a default such as `Blocked: the guardrail service is unavailable, try again shortly`. A failure (an error status, an answer that cannot be read) is handled the same way.
 

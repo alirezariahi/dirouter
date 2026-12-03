@@ -11,6 +11,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { webhookVerdict } from './guardrail-webhook.js';
 import {
+  b64,
   type GuardrailGateway,
   guardrailGateway,
   PLATFORM,
@@ -19,6 +20,8 @@ import {
 } from './testing/guardrail-kit.js';
 
 const SECRET = 'whsec_test_secret';
+/** An API key a model leaks in its answer. */
+const LEAKED = 'sk-proj-AbCdEfGhIjKlMnOpQrStUvWx0123456789';
 
 interface Delivery {
   headers: IncomingMessage['headers'];
@@ -115,7 +118,13 @@ let kit: GuardrailGateway;
 
 beforeAll(async () => {
   await startHook();
-  kit = await guardrailGateway();
+  kit = await guardrailGateway({
+    answers: {
+      leaky: `text_b64=${b64(`Use the key ${LEAKED} to call it.`)}`,
+      // The key is the last word: still held, not yet checked, when the stream ends.
+      'leaky-end': `text_b64=${b64(`Use the key ${LEAKED}`)}`,
+    },
+  });
 });
 
 afterAll(async () => {
@@ -237,6 +246,41 @@ describe('webhook decisions (card 39.2)', () => {
     ]);
     expect((await ask('hello')).status).toBe(400);
     expect(deliveries.at(-1)?.verified).toBe(false);
+  });
+});
+
+describe('what a webhook sees has been through the local policies first', () => {
+  const redactKeys = policy({ id: 'l-secret', type: 'secret', stage: 'all', action: 'redact' });
+  const leak = (extra: Record<string, unknown> = {}) =>
+    kit.chat('k', { model: 'leaky', messages: [{ role: 'user', content: 'how?' }], ...extra });
+  const seen = () => deliveries.map((d) => d.body.text).join('\n');
+
+  it('a streamed answer held for a webhook is redacted before the webhook gets it', async () => {
+    kit.setPolicies([redactKeys, webhook({ stage: 'response' })]);
+    const res = await leak({ stream: true });
+    expect(res.text).not.toContain(LEAKED);
+    expect(deliveries).toHaveLength(1);
+    expect(seen()).toContain('[REDACTED]');
+    expect(seen()).not.toContain(LEAKED);
+  });
+
+  it('a flagging webhook on a flowing stream gets the redacted answer at the end', async () => {
+    kit.setPolicies([redactKeys, webhook({ stage: 'response', action: 'flag' })]);
+    const res = await leak({ stream: true, model: 'leaky-end' });
+    expect(res.text).not.toContain(LEAKED);
+    expect(deliveries).toHaveLength(1);
+    expect(seen()).toContain('[REDACTED]');
+    expect(seen()).not.toContain(LEAKED);
+  });
+
+  it('a plain answer and a request reach the webhook redacted', async () => {
+    kit.setPolicies([redactKeys, webhook({ stage: 'both' })]);
+    await kit.chat('k', {
+      model: 'leaky',
+      messages: [{ role: 'user', content: `mine is ${LEAKED}` }],
+    });
+    expect(deliveries.map((d) => d.body.stage)).toEqual(['request', 'response']);
+    expect(seen()).not.toContain(LEAKED);
   });
 });
 

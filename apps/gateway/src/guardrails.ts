@@ -135,6 +135,7 @@ export class StreamGuardrailBuffer {
   #evaluate(
     policies: readonly GuardrailPolicy[],
     text: string,
+    record = true,
   ): { text: string; blocked?: { message: string } } {
     const fake: CanonicalResponse = {
       id: 'stream',
@@ -148,7 +149,7 @@ export class StreamGuardrailBuffer {
       response: fake,
       ...(this.#verdicts ? { external: this.#verdicts } : {}),
     });
-    this.#record(result.hits, result.unknown);
+    if (record) this.#record(result.hits, result.unknown);
     if (result.blocked) return { text: '', blocked: { message: result.blocked.message } };
     const part = fake.content[0];
     return { text: part?.type === 'text' ? part.text : text };
@@ -237,9 +238,21 @@ export class StreamGuardrailBuffer {
     if (this.#holdAll)
       return this.#buffer === '' && !final
         ? undefined
-        : { policies: this.#external, text: this.#buffer };
+        : { policies: this.#external, text: this.#redacted(this.#buffer) };
     // Text flows (flag): the verdict is recorded once, on the whole answer, at the end.
-    return final ? { policies: this.#external, text: this.#answer + this.#buffer } : undefined;
+    return final
+      ? { policies: this.#external, text: this.#answer + this.#redacted(this.#buffer) }
+      : undefined;
+  }
+
+  /**
+   * Held text as the chunk policies will release it (redactions applied, hits not recorded yet):
+   * what a call (a webhook, a service, a judge) may see. A secret a local policy masks never
+   * reaches a third party.
+   */
+  #redacted(text: string): string {
+    if (this.#windowed.length === 0 || text === '') return text;
+    return this.#evaluate(this.#windowed, text, false).text;
   }
 
   /** Verdicts of the model calls asked for by `pendingJudgement()`. */

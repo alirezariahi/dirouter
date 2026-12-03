@@ -134,7 +134,15 @@ export async function runStage(
   ctx: GuardContext,
   stage: GuardrailEvalStage,
   input: { request?: CanonicalRequest; response?: CanonicalResponse },
-  opts: { estimatedInputTokens?: number; focus?: string; tool?: string } = {},
+  opts: {
+    estimatedInputTokens?: number;
+    /**
+     * What `judge` and `topic` policies read. A function is read after the local policies ran, so
+     * it sees their redactions (a secret a local policy masked never reaches the judge).
+     */
+    focus?: string | (() => string | undefined);
+    tool?: string;
+  } = {},
 ): Promise<GuardrailResult> {
   const policies = ctx.policies.filter((p) => p.enabled && stageCovers(p.stage, stage));
   if (policies.length === 0) return { hits: [], redactions: 0, unknown: [] };
@@ -149,6 +157,7 @@ export async function runStage(
       : {}),
   });
   if (!result.blocked && remote.length > 0) {
+    const focus = typeof opts.focus === 'function' ? opts.focus() : opts.focus;
     const verdicts = await externalVerdicts(
       ctx.req,
       ctx.deps,
@@ -159,7 +168,7 @@ export async function runStage(
         organizationId: ctx.key.organizationId,
         projectId: ctx.key.projectId,
         virtualKeyId: ctx.key.id,
-        ...(opts.focus !== undefined ? { focus: opts.focus } : {}),
+        ...(focus !== undefined ? { focus } : {}),
         ...(opts.tool !== undefined ? { tool: opts.tool } : {}),
         // The calls themselves (name and whole arguments, as the local policies left them):
         // arguments without any text still reach a webhook, a service or a judge.
@@ -206,12 +215,12 @@ export async function guardChatRequest(
   request: CanonicalRequest,
   estimatedInputTokens: number,
 ): Promise<GuardrailResult> {
-  const focus = latestUserText(request);
+  // Read after the local policies redacted the request, never before.
   const first = await runStage(
     ctx,
     'request',
     { request },
-    { estimatedInputTokens, ...(focus !== undefined ? { focus } : {}) },
+    { estimatedInputTokens, focus: () => latestUserText(request) },
   );
   if (first.blocked || !covers(ctx.policies, 'tool_result')) return first;
   const results = request.messages.flatMap((m) =>
