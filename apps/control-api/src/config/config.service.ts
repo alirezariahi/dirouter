@@ -25,6 +25,7 @@ import {
   orgView,
   prepareImport,
   sliceForOrg,
+  withCurrentBaselineCopies,
 } from './config.scope.js';
 import { SnapshotService } from '../snapshot/snapshot.service.js';
 
@@ -156,7 +157,13 @@ export class ConfigService {
     await this.#authorizeImageWrite(org, settingsChange);
     // Only the caller organization's slice goes back in time. A key that was revoked or has
     // expired since that version stays out: rollback must not bring a revoked key back to life.
-    const slice = sliceForOrg(target.snapshot, org.organizationId);
+    // Stricter copies of baseline guardrails stay as they are now (an old one may be weaker than
+    // the baseline is now), as on import.
+    const slice = withCurrentBaselineCopies(
+      sliceForOrg(target.snapshot, org.organizationId),
+      latest.snapshot,
+      org.organizationId,
+    );
     const { keyIds } = await this.#ownedIds(org);
     slice.virtualKeys = (slice.virtualKeys as { id?: unknown }[]).filter((key) =>
       keyIds.has(String(key.id)),

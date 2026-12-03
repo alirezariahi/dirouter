@@ -234,8 +234,57 @@ describe('platform baseline (card 39.4)', () => {
       organizationId: 'org',
       action: 'block' as const,
     };
-    expect(policiesFor([baseline, copy], key)).toEqual([copy]);
+    const { baseline: _baseline, ...applied } = copy;
+    expect(policiesFor([baseline, copy], key)).toEqual([applied]);
     expect(policiesFor([baseline, copy], { ...key, organizationId: 'org-2' })).toEqual([baseline]);
+  });
+
+  it('a stale copy (a config rollback) never applies less than the baseline says now', () => {
+    // The operator has since made the baseline block, on a stricter pattern, and enforce it.
+    const now = p({
+      id: 'base',
+      type: 'regex',
+      organizationId: 'platform',
+      baseline: true,
+      action: 'block',
+      config: { pattern: 'secret-[0-9]+' },
+    });
+    // The organization's copy from an older version: redact, monitor, the old pattern.
+    const stale: GuardrailPolicy = {
+      ...now,
+      baseline: undefined,
+      baselineOf: 'base',
+      organizationId: 'org',
+      action: 'redact',
+      mode: 'monitor',
+      config: { pattern: 'never-matches' },
+    };
+    const [applied] = policiesFor([now, stale], key);
+    expect(applied).toMatchObject({
+      id: 'base',
+      baselineOf: 'base',
+      organizationId: 'org',
+      action: 'block',
+      config: { pattern: 'secret-[0-9]+' },
+    });
+    expect(applied?.mode).toBeUndefined();
+    const request: CanonicalRequest = {
+      inboundApi: 'openai.chat',
+      model: 'm',
+      system: [],
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'my secret-42' }] }],
+      stream: false,
+    };
+    expect(
+      evaluateGuardrails(policiesFor([now, stale], key), { stage: 'request', request }).blocked,
+    ).toBeDefined();
+    // A stricter copy still raises a monitored, flagging baseline.
+    const loose = { ...now, action: 'flag' as const, mode: 'monitor' as const };
+    const strict = { ...stale, action: 'block' as const, mode: undefined };
+    expect(policiesFor([loose, strict], key)[0]).toMatchObject({ action: 'block' });
+    expect(policiesFor([loose, strict], key)[0]?.mode).toBeUndefined();
+    // A copy of a baseline that is gone applies nothing.
+    expect(policiesFor([stale], key)).toEqual([]);
   });
 });
 

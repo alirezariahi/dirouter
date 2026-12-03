@@ -309,6 +309,40 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('guardrails over HTTP (sprint 7)',
       expect((await snapshot()).some((g) => g.baselineOf === baselineId)).toBe(false);
     });
 
+    it('a config rollback never brings back a stricter copy weaker than the baseline is now', async () => {
+      const snapshots = app.get(SnapshotService);
+      const created = await op('POST', '', {
+        name: 'Rollback baseline',
+        type: 'regex',
+        stage: 'request',
+        action: 'flag',
+        config: { pattern: 'old-[0-9]+' },
+        baseline: true,
+      });
+      const id = created.json<{ id: string }>().id;
+      expect((await as('POST', `/${id}/tighten`, { action: 'redact' })).statusCode).toBe(200);
+      const old = await snapshots.rebuild('test: copy at redact');
+      // The operator makes the baseline block, on another pattern.
+      await op('PATCH', `/${id}`, { action: 'block', config: { pattern: 'new-[0-9]+' } });
+      await snapshots.rebuild('test: baseline at block');
+      const rolled = await call(
+        'POST',
+        `orgs/${A}/config/versions/${String(old)}/rollback`,
+        tenant,
+        {
+          reason: 'test',
+        },
+      );
+      expect(rolled.statusCode).toBe(200);
+      const published = await snapshots.latest();
+      const guardrails = (published?.snapshot as { guardrails: Record<string, unknown>[] })
+        .guardrails;
+      const copy = guardrails.find((g) => g.baselineOf === id && g.organizationId === A);
+      expect(copy).toMatchObject({ action: 'block', config: { pattern: 'new-[0-9]+' } });
+      await as('DELETE', `/${id}/tighten`);
+      await op('DELETE', `/${id}`);
+    });
+
     it('stores monitor mode for a tenant policy', async () => {
       const res = await as('POST', '', {
         name: 'Watch injections',

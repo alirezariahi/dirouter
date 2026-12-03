@@ -297,6 +297,28 @@ export function prepareImport(
 }
 
 /**
+ * An organization's stricter copies of baseline guardrails (card 39.4) are never taken from an
+ * older image or a document: they are managed through the guardrails API only, so a rollback (like
+ * an import) keeps the copies published now. An old copy could be weaker than the baseline is now,
+ * or belong to a baseline the operator has changed or removed since.
+ */
+export function withCurrentBaselineCopies(
+  slice: Json,
+  current: unknown,
+  organizationId: string,
+): Json {
+  return {
+    ...slice,
+    guardrails: [
+      ...items(slice, 'guardrails').filter((g) => g.baselineOf === undefined),
+      ...items(current, 'guardrails').filter(
+        (g) => g.baselineOf !== undefined && g.organizationId === organizationId,
+      ),
+    ],
+  };
+}
+
+/**
  * The image to publish after an organization-scoped write: every other organization's entities
  * come from `current`, the caller organization's entities come from `slice`. `settings` are
  * instance-wide and chosen by the caller (who has checked the OWNER rule).

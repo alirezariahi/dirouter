@@ -1245,10 +1245,40 @@ export function redactForStorage(
   return { value: out, redactions };
 }
 
+const ACTION_RANK: Readonly<Record<GuardrailPolicy['action'], number>> = {
+  flag: 0,
+  redact: 1,
+  block: 2,
+};
+
+/**
+ * A baseline policy as an organization's stricter copy of it says (card 39.4): everything the
+ * baseline says now (type, configuration, stage, whether it is enabled, its secret), with the
+ * stronger of the two actions, enforced when either of the two enforces. The copy can only ever
+ * add strictness: a copy older than the baseline (one a config rollback brought back, or one made
+ * before the operator changed the baseline) never replaces what the baseline says now.
+ */
+export function tightenedBaseline(
+  baseline: GuardrailPolicy,
+  copy: Pick<GuardrailPolicy, 'organizationId' | 'action' | 'mode'>,
+): GuardrailPolicy {
+  const { baseline: _baseline, mode: _mode, ...fields } = baseline;
+  const enforced = baseline.mode !== 'monitor' || copy.mode !== 'monitor';
+  return {
+    ...fields,
+    organizationId: copy.organizationId,
+    baselineOf: baseline.id,
+    action: ACTION_RANK[copy.action] > ACTION_RANK[baseline.action] ? copy.action : baseline.action,
+    ...(enforced ? {} : { mode: 'monitor' as const }),
+  };
+}
+
 /**
  * Policies that apply to a request: the platform baseline (card 39.4) first, then those of the
  * key's organization, minus the ones narrowed to another project or another virtual key. An
- * organization's stricter copy of a baseline policy (`baselineOf`) takes the baseline's place.
+ * organization's stricter copy of a baseline policy (`baselineOf`) takes the baseline's place,
+ * merged with the baseline as it is now (`tightenedBaseline`); a copy of a baseline that no longer
+ * exists applies nothing.
  */
 export function policiesFor(
   policies: readonly GuardrailPolicy[],
@@ -1260,18 +1290,25 @@ export function policiesFor(
     (policy.virtualKeyId === undefined || policy.virtualKeyId === key.id);
   const baseline: GuardrailPolicy[] = [];
   const rest: GuardrailPolicy[] = [];
-  let tightened: Set<string> | undefined;
+  let copies: Map<string, GuardrailPolicy> | undefined;
   for (const policy of policies) {
     if (policy.baseline) baseline.push(policy);
     else if (policy.baselineOf !== undefined) {
       if (policy.organizationId !== key.organizationId) continue;
-      (tightened ??= new Set()).add(policy.baselineOf);
-      baseline.push(policy);
+      const seen = copies?.get(policy.baselineOf);
+      // Two copies of one baseline (a hand-edited image): the strictest of them.
+      (copies ??= new Map()).set(
+        policy.baselineOf,
+        seen ? tightenedBaseline(policy, seen) : policy,
+      );
     } else if (own(policy)) rest.push(policy);
   }
   if (baseline.length === 0) return rest;
-  const applied = tightened
-    ? baseline.filter((p) => p.baselineOf !== undefined || !tightened.has(p.id))
+  const applied = copies
+    ? baseline.map((base) => {
+        const copy = copies.get(base.id);
+        return copy ? tightenedBaseline(base, copy) : base;
+      })
     : baseline;
   return [...applied, ...rest];
 }
