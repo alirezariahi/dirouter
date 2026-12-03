@@ -83,6 +83,10 @@ export class ConfigStore {
   #etag: string | undefined;
   #timer: NodeJS.Timeout | undefined;
   #lastSyncOk = false;
+  /** The sync in flight; a gateway runs at most one, so responses can never apply out of order. */
+  #syncing: Promise<void> | undefined;
+  /** Counts sync requests; one that arrives while a round runs (timer or Valkey notice) adds a round. */
+  #requests = 0;
 
   constructor(private readonly opts: ConfigStoreOptions) {}
 
@@ -127,13 +131,18 @@ export class ConfigStore {
 
   /** Apply a new snapshot; an older version is rejected. true means it was replaced. */
   apply(raw: unknown, source: string): boolean {
+    return this.#accept(raw, source) === 'applied';
+  }
+
+  /** 'same' means the snapshot is valid and already the current one (version and checksum). */
+  #accept(raw: unknown, source: string): 'applied' | 'same' | 'rejected' {
     const parsed = ConfigSnapshot.safeParse(raw);
     if (!parsed.success) {
       this.opts.logger.warn(
         { source, issues: parsed.error.issues.slice(0, 5) },
         'rejected invalid snapshot',
       );
-      return false;
+      return 'rejected';
     }
     // control-api is the source of truth: any differing version from it is accepted (e.g. after a DB restore
     // or a dev test-snapshot replacement). The disk version is used only if it is newer.
@@ -141,8 +150,9 @@ export class ConfigStore {
       const same =
         parsed.data.version === this.#current.version &&
         parsed.data.checksum === this.#current.snapshot.checksum;
-      if (same || (source !== 'control-api' && parsed.data.version <= this.#current.version))
-        return false;
+      if (same) return 'same';
+      if (source !== 'control-api' && parsed.data.version <= this.#current.version)
+        return 'rejected';
     }
     // Credentials that are active in the new snapshot become usable again.
     const previous = this.#current;
@@ -157,13 +167,35 @@ export class ConfigStore {
           if (oldSecrets.get(c.id) !== c.secret) this.opts.health.enableCredential(c.id);
     }
     this.opts.logger.info({ version: parsed.data.version, source }, 'config snapshot applied');
-    return true;
+    return 'applied';
   }
 
-  async sync(): Promise<void> {
-    if (!this.opts.controlApiUrl) return;
+  /**
+   * Fetch the snapshot from control-api. Calls while one is in flight do not start a second request;
+   * they get one more round after it, so a notice that arrives mid-request is never missed.
+   */
+  sync(): Promise<void> {
+    if (!this.opts.controlApiUrl) return Promise.resolve();
+    this.#requests++;
+    if (this.#syncing) return this.#syncing;
+    const run = async () => {
+      try {
+        let served: number;
+        do {
+          served = this.#requests;
+          await this.#syncOnce();
+        } while (this.#requests !== served);
+      } finally {
+        this.#syncing = undefined;
+      }
+    };
+    this.#syncing = run();
+    return this.#syncing;
+  }
+
+  async #syncOnce(): Promise<void> {
     try {
-      const res = await fetch(`${this.opts.controlApiUrl}/internal/config/snapshot`, {
+      const res = await fetch(`${this.opts.controlApiUrl ?? ''}/internal/config/snapshot`, {
         headers: {
           authorization: `Bearer ${this.opts.internalToken ?? ''}`,
           ...(this.#etag ? { 'if-none-match': this.#etag } : {}),
@@ -177,17 +209,15 @@ export class ConfigStore {
       }
       if (res.status !== 200) return;
       const body: unknown = await res.json();
-      const applied = this.apply(body, 'control-api');
-      // A 200 confirms whatever is current now: the new snapshot, or the same one again.
-      if (
-        this.#current &&
-        (applied || this.#current.version === (body as { version?: unknown }).version)
-      )
-        this.#current.confirmedAt = Date.now();
-      if (applied) {
+      const outcome = this.#accept(body, 'control-api');
+      if (outcome !== 'rejected') {
+        // A 200 confirms whatever is current now: the new snapshot, or the same one again.
+        if (this.#current) this.#current.confirmedAt = Date.now();
+        // An identical snapshot (e.g. the one loaded from disk at start) also sets the ETag;
+        // otherwise every poll would download the full snapshot until the next change.
         this.#etag = res.headers.get('etag') ?? undefined;
-        await this.#persist(body);
       }
+      if (outcome === 'applied') await this.#persist(body);
     } catch (error) {
       this.#lastSyncOk = false;
       this.opts.logger.debug({ err: error }, 'config sync failed; keeping current snapshot');

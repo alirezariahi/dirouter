@@ -1,13 +1,14 @@
 /** Snapshot acceptance rules in the gateway (card 4.2). */
-import { mkdtemp } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { createServer, type IncomingMessage, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { ConfigSnapshotInput } from '@dirouter/contracts';
 import { HealthRegistry } from '@dirouter/routing';
 import { createLogger, generateKey, hashApiKey, parseKeyring } from '@dirouter/shared';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { authenticate } from './auth.js';
 import { ConfigStore } from './config-store.js';
@@ -25,10 +26,12 @@ const snap = (version: number, checksum = 'a'.repeat(64)): ConfigSnapshotInput =
   settings: {},
 });
 
-async function store(controlApiUrl?: string) {
+async function store(extra: { dataDir?: string; controlApiUrl?: string } = {}) {
   return new ConfigStore({
-    ...(controlApiUrl ? { controlApiUrl, internalToken: 't'.repeat(32) } : {}),
-    dataDir: await mkdtemp(join(tmpdir(), 'cfg-')),
+    dataDir: extra.dataDir ?? (await mkdtemp(join(tmpdir(), 'cfg-'))),
+    ...(extra.controlApiUrl
+      ? { controlApiUrl: extra.controlApiUrl, internalToken: 't'.repeat(32) }
+      : {}),
     keyring: parseKeyring(generateKey()),
     health: new HealthRegistry(),
     logger: createLogger({ service: 'test', level: 'silent' }),
@@ -98,7 +101,7 @@ describe('maximum config age (ADR 0006)', () => {
     const address = server.address();
     const port = typeof address === 'object' && address ? address.port : 0;
     try {
-      const s = await store(`http://127.0.0.1:${String(port)}`);
+      const s = await store({ controlApiUrl: `http://127.0.0.1:${String(port)}` });
       // From disk only: never confirmed, so with a bound set nothing is trusted yet.
       s.apply(withKey(1, 60), 'disk');
       expect(s.current?.ageSeconds()).toBe(Infinity);
@@ -128,12 +131,116 @@ describe('maximum config age (ADR 0006)', () => {
   });
 
   it('without the setting, or for a standalone gateway, the last snapshot is always served', async () => {
-    const managed = await store('http://127.0.0.1:1');
+    const managed = await store({ controlApiUrl: 'http://127.0.0.1:1' });
     managed.apply(withKey(1), 'disk');
     expect(authenticate(managed.current!, RAW, PEPPER, '10.0.0.1').id).toBe('vk');
     const standalone = await store();
     standalone.apply(withKey(1, 60), 'disk');
     expect(standalone.current?.ageSeconds()).toBeUndefined();
     expect(authenticate(standalone.current!, RAW, PEPPER, '10.0.0.1').id).toBe('vk');
+  });
+});
+
+/**
+ * A fake control-api snapshot route with ETag handling. The snapshot is read when the request
+ * arrives; `delay` (per call, 0-based) holds its response.
+ */
+function controlApi(
+  current: (call: number) => ConfigSnapshotInput,
+  delay: number | ((call: number) => number) = 0,
+) {
+  const seen: { ifNoneMatch: string | undefined }[] = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const server: Server = createServer((req: IncomingMessage, res) => {
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    const ifNoneMatch = req.headers['if-none-match'];
+    const call = seen.length;
+    seen.push({ ifNoneMatch });
+    const snapshot = current(call);
+    setTimeout(
+      () => {
+        const etag = `"v${String(snapshot.version)}-${(snapshot.checksum ?? '').slice(0, 16)}"`;
+        res.setHeader('etag', etag);
+        if (ifNoneMatch === etag) res.writeHead(304).end();
+        else
+          res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(snapshot));
+        inFlight--;
+      },
+      typeof delay === 'number' ? delay : delay(call),
+    );
+  });
+  return {
+    seen,
+    maxInFlight: () => maxInFlight,
+    listen: () =>
+      new Promise<string>((resolve) => {
+        server.listen(0, '127.0.0.1', () => {
+          resolve(`http://127.0.0.1:${String((server.address() as AddressInfo).port)}`);
+        });
+      }),
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve();
+        });
+      }),
+  };
+}
+
+const servers: { close(): Promise<void> }[] = [];
+afterEach(async () => {
+  await Promise.all(servers.splice(0).map((s) => s.close()));
+});
+
+describe('snapshot sync', () => {
+  it('a start from an identical disk snapshot still revalidates with the ETag', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'cfg-'));
+    await writeFile(join(dataDir, 'snapshot.json'), JSON.stringify(snap(7)));
+    const api = controlApi(() => snap(7));
+    servers.push(api);
+    const s = await store({ dataDir, controlApiUrl: await api.listen() });
+    await s.start();
+    s.stop();
+    await s.sync();
+    await s.sync();
+    expect(api.seen.map((r) => r.ifNoneMatch)).toEqual([
+      undefined,
+      `"v7-${'a'.repeat(16)}"`,
+      `"v7-${'a'.repeat(16)}"`,
+    ]);
+    expect(s.current?.version).toBe(7);
+  });
+
+  it('runs one request at a time and folds calls made meanwhile into one more round', async () => {
+    let version = 1;
+    const api = controlApi(() => snap(version, String(version).repeat(64)), 50);
+    servers.push(api);
+    const s = await store({ controlApiUrl: await api.listen() });
+    const first = s.sync();
+    version = 2;
+    // A timer tick and a Valkey notice arrive while the first request is still open.
+    const second = s.sync();
+    const third = s.sync();
+    await Promise.all([first, second, third]);
+    expect(api.maxInFlight()).toBe(1);
+    expect(api.seen).toHaveLength(2);
+    expect(s.current?.version).toBe(2);
+  });
+
+  it('a late response can never roll back a newer snapshot', async () => {
+    // The first request reads v1 and answers slowly; the second reads v2 and answers fast. If both
+    // were in flight together, v1 would land last and win (control-api may lower the version).
+    const api = controlApi(
+      (call) => (call === 0 ? snap(1, '1'.repeat(64)) : snap(2, '2'.repeat(64))),
+      (call) => (call === 0 ? 80 : 5),
+    );
+    servers.push(api);
+    const s = await store({ controlApiUrl: await api.listen() });
+    const first = s.sync();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await Promise.all([first, s.sync()]);
+    expect(s.current?.version).toBe(2);
   });
 });
