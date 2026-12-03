@@ -172,6 +172,27 @@ The stack uses the default `postgres:17-alpine` image (no pgvector), so the sema
 no sprint 5 scenario needs it. No secret is needed. Reproduce locally with `make up`, `make seed`
 and `node scripts/e2e/sprint-5.mjs` (or one card: `node scripts/e2e/sprint-5.mjs 30.1`).
 
+### Sprint 6 job (card 37.1)
+
+A second job in the same workflow, `Sprint 6 end-to-end on the dev stack`, runs in parallel on its
+own runner and stack. It repeats the steps above with three differences:
+
+- After `scripts/bootstrap.sh` it points SMS codes and the captcha at the mock provider by
+  replacing the `SMS_*` and `CAPTCHA_*` lines of `.env` (`SMS_PROVIDER=kavenegar`,
+  `SMS_BASE_URL=http://mock-provider:8090`, `CAPTCHA_PROVIDER=turnstile`,
+  `CAPTCHA_VERIFY_URL=http://mock-provider:8090/captcha/siteverify` and dummy keys); without them
+  the mobile-number and captcha scenarios of card 36.4 would be skipped.
+- The portal is started too: the model page scenario (36.1) opens a page on `portal.localhost`.
+- It runs `node scripts/e2e/sprint-6.mjs` with a 60 minute limit, because several scenarios wait
+  for once-a-minute jobs (auto-recharge, customer notifications, health probes, rate staleness).
+
+The sprint 6 runner checks the operator's ledger audit (`GET /orgs/org_dev/billing/ledger/check`)
+after every scenario and once more at the end; a mismatch fails the scenario. The annotations,
+diagnostics and teardown are the same as for sprint 5. Reproduce locally with
+`node scripts/e2e/sprint-6.mjs` (or one card: `node scripts/e2e/sprint-6.mjs 35.2`); see
+[`scripts/e2e/sprint-6/README.md`](../scripts/e2e/sprint-6/README.md) for the variables the 36.4
+scenarios need.
+
 ## Acceptance status
 
 Local check on 2026-11-07: all 40 quality/build tasks succeeded; 62 existing unit tests, 9 package-selection tests (including real Git and Turbo), and 2 real service tests passed. ESLint for the CI tooling, Prettier, `actionlint`, and `git diff --check` also passed.
