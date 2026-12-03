@@ -17,6 +17,17 @@
  * credentials, authorization code (PKCE S256) and rotating refresh tokens, bound to the `resource`
  * asked for. POST /__oauth/config sets `{ttlSeconds, refreshWithClientCredentials}`, POST
  * /__oauth/revoke drops every access token, GET /__oauth/stats counts grants.
+ *
+ * Per-user connections (card 38.1): `?mock_user=<name>` on the authorization request stands for
+ * the person who signs in; their tokens carry that subject. Servers named `personal…` behind OAuth
+ * show each subject their own data: a tool `inbox_<subject>` and `notes`, which answers with the
+ * subject's notes. The authorization response carries `iss` (RFC 9207) and tokens can be revoked at
+ * /oauth/revoke (RFC 7009).
+ *
+ * Elicitation and sampling (card 38.3), the legacy way: servers named `elicit…` add the tools
+ * `confirm` (asks the client with `elicitation/create` on the SSE stream of the call) and
+ * `summarize` (asks with `sampling/createMessage`), and finish once the client POSTs its answer.
+ * The modern (2026-07-28) server is in mcp-modern.ts.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
@@ -83,12 +94,61 @@ const TOOLS = [
 ];
 const PAGE = 3;
 
+/** Tools of `elicit…` servers: they ask the client before they answer. */
+export const ELICIT_TOOLS = [
+  {
+    name: 'confirm',
+    description: 'Asks the user to confirm an action',
+    inputSchema: { type: 'object', properties: { action: { type: 'string' } } },
+  },
+  {
+    name: 'summarize',
+    description: "Summarizes a text with the client's model",
+    inputSchema: { type: 'object', properties: { text: { type: 'string' } } },
+  },
+];
+
+/** The elicitation `confirm` sends. */
+export const confirmRequest = (action: string) => ({
+  mode: 'form',
+  message: `Really ${action}?`,
+  requestedSchema: {
+    type: 'object',
+    properties: { ok: { type: 'boolean', title: 'Go ahead' } },
+    required: ['ok'],
+  },
+});
+
+/** The sampling request `summarize` sends. */
+export const summarizeRequest = (input: string) => ({
+  messages: [{ role: 'user', content: { type: 'text', text: `Summarize: ${input}` } }],
+  maxTokens: 50,
+});
+
+/** What `confirm` and `summarize` return for the client's answer. */
+export function interactiveResult(tool: string, answer: unknown): ReturnType<typeof text> {
+  const result = (answer ?? {}) as {
+    action?: string;
+    content?: { ok?: boolean; text?: string } & Record<string, unknown>;
+  };
+  if (tool === 'confirm')
+    return text(
+      result.action === 'accept'
+        ? `confirmed: ${result.content?.ok === true ? 'yes' : 'no'}`
+        : `not confirmed (${result.action ?? 'no answer'})`,
+    );
+  return text(`summary: ${result.content?.text ?? '(none)'}`);
+}
+
 const text = (value: string) => ({ content: [{ type: 'text', text: value }] });
 
 export function registerMcp(app: FastifyInstance): void {
   const sessions = new Set<string>();
   const legacy = new Map<string, ServerResponse>();
   const calls: { server: string; tool: string; headers: Record<string, string> }[] = [];
+  /** Requests an `elicit…` server sent to its client, waiting for the POSTed answer. */
+  const asked = new Map<string, (answer: { result?: unknown; error?: unknown }) => void>();
+  const subjectOf = new WeakMap<FastifyRequest, string>();
 
   const identity = (req: FastifyRequest) =>
     Object.fromEntries(
@@ -106,17 +166,41 @@ export function registerMcp(app: FastifyInstance): void {
           serverInfo: { name: `mock-${server}`, version: '1.0.0' },
         };
       case 'tools/list': {
+        const subject = subjectOf.get(req);
+        const all = [
+          ...TOOLS,
+          ...(server.startsWith('elicit') ? ELICIT_TOOLS : []),
+          ...(server.startsWith('personal') && subject
+            ? [
+                {
+                  name: `inbox_${subject}`,
+                  description: `The inbox of ${subject}`,
+                  inputSchema: { type: 'object', properties: {} },
+                },
+                {
+                  name: 'notes',
+                  description: 'Your own notes',
+                  inputSchema: { type: 'object', properties: {} },
+                },
+              ]
+            : []),
+        ];
         const start = Number(message.params?.cursor ?? 0);
-        const page = TOOLS.slice(start, start + PAGE);
+        const page = all.slice(start, start + PAGE);
         return {
           tools: page,
-          ...(start + PAGE < TOOLS.length ? { nextCursor: String(start + PAGE) } : {}),
+          ...(start + PAGE < all.length ? { nextCursor: String(start + PAGE) } : {}),
         };
       }
       case 'tools/call': {
         const tool = message.params?.name ?? '';
         const args = message.params?.arguments ?? {};
         calls.push({ server, tool, headers: identity(req) });
+        const subject = subjectOf.get(req);
+        if (server.startsWith('personal') && subject) {
+          if (tool === 'notes') return text(`notes of ${subject}`);
+          if (tool === `inbox_${subject}`) return text(`inbox of ${subject}: 2 unread`);
+        }
         if (tool === 'echo') return text(String(args.text));
         if (tool === 'add') return text(String(Number(args.a) + Number(args.b)));
         if (tool === 'whoami') return text(JSON.stringify(identity(req)));
@@ -214,7 +298,57 @@ export function registerMcp(app: FastifyInstance): void {
     } else if (typeof session !== 'string' || !sessions.has(session)) {
       return reply.status(404).send({ error: 'unknown session' });
     }
+    // The client's answer to a request this server sent (elicitation, sampling).
+    const posted = message as Omit<Rpc, 'method'> & {
+      method?: string;
+      result?: unknown;
+      error?: unknown;
+    };
+    if (posted.method === undefined && posted.id !== undefined) {
+      asked.get(String(posted.id))?.({ result: posted.result, error: posted.error });
+      asked.delete(String(posted.id));
+      return reply.status(202).send();
+    }
     if (message.id === undefined) return reply.status(202).send();
+    const tool = message.params?.name ?? '';
+    if (
+      req.params.name.startsWith('elicit') &&
+      message.method === 'tools/call' &&
+      (tool === 'confirm' || tool === 'summarize')
+    ) {
+      calls.push({ server: req.params.name, tool, headers: identity(req) });
+      const args = message.params?.arguments ?? {};
+      const id = `srv-${randomBytes(6).toString('hex')}`;
+      const answer = new Promise<{ result?: unknown; error?: unknown }>((resolve) => {
+        asked.set(id, resolve);
+      });
+      reply.hijack();
+      reply.raw.writeHead(200, {
+        'content-type': 'text/event-stream',
+        'cache-control': 'no-cache',
+      });
+      const request =
+        tool === 'confirm'
+          ? {
+              method: 'elicitation/create',
+              params: confirmRequest(typeof args.action === 'string' ? args.action : 'go'),
+            }
+          : {
+              method: 'sampling/createMessage',
+              params: summarizeRequest(typeof args.text === 'string' ? args.text : ''),
+            };
+      reply.raw.write(
+        `event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id, ...request })}\n\n`,
+      );
+      const got = await answer;
+      const result = got.error
+        ? { ...text(`the client refused: ${JSON.stringify(got.error)}`), isError: true }
+        : interactiveResult(tool, got.result);
+      reply.raw.end(
+        `event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: message.id, result })}\n\n`,
+      );
+      return reply;
+    }
     const body = respond(req.params.name, message, req);
     if (!req.params.name.endsWith('-sse')) return body;
     // Same answer as an SSE stream, with a progress notification first.
@@ -238,17 +372,31 @@ export function registerMcp(app: FastifyInstance): void {
   const oauth = {
     ttlSeconds: 3600,
     refreshWithClientCredentials: false,
-    access: new Map<string, { resource: string; expiresAt: number }>(),
-    refresh: new Map<string, { resource: string }>(),
-    codes: new Map<string, { challenge: string; redirectUri: string; resource: string }>(),
-    stats: { client_credentials: 0, authorization_code: 0, refresh_token: 0, rejected: 0 },
+    access: new Map<string, { resource: string; expiresAt: number; subject?: string }>(),
+    refresh: new Map<string, { resource: string; subject?: string }>(),
+    codes: new Map<
+      string,
+      { challenge: string; redirectUri: string; resource: string; subject?: string }
+    >(),
+    stats: {
+      client_credentials: 0,
+      authorization_code: 0,
+      refresh_token: 0,
+      rejected: 0,
+      revoked: 0,
+    },
   };
   const origin = (req: FastifyRequest) => `${req.protocol}://${req.headers.host ?? 'localhost'}`;
-  const issue = (resource: string, withRefresh: boolean) => {
+  const issue = (resource: string, withRefresh: boolean, subject?: string) => {
     const accessToken = `at-${randomBytes(12).toString('hex')}`;
-    oauth.access.set(accessToken, { resource, expiresAt: Date.now() + oauth.ttlSeconds * 1000 });
+    oauth.access.set(accessToken, {
+      resource,
+      expiresAt: Date.now() + oauth.ttlSeconds * 1000,
+      ...(subject ? { subject } : {}),
+    });
     const refreshToken = withRefresh ? `rt-${randomBytes(12).toString('hex')}` : undefined;
-    if (refreshToken) oauth.refresh.set(refreshToken, { resource });
+    if (refreshToken)
+      oauth.refresh.set(refreshToken, { resource, ...(subject ? { subject } : {}) });
     return {
       access_token: accessToken,
       token_type: 'Bearer',
@@ -269,6 +417,8 @@ export function registerMcp(app: FastifyInstance): void {
     issuer: `${origin(req)}/oauth`,
     authorization_endpoint: `${origin(req)}/oauth/authorize`,
     token_endpoint: `${origin(req)}/oauth/token`,
+    revocation_endpoint: `${origin(req)}/oauth/revoke`,
+    authorization_response_iss_parameter_supported: true,
     grant_types_supported: ['client_credentials', 'authorization_code', 'refresh_token'],
     token_endpoint_auth_methods_supported: ['client_secret_basic', 'client_secret_post'],
     code_challenge_methods_supported: ['S256'],
@@ -291,11 +441,21 @@ export function registerMcp(app: FastifyInstance): void {
       challenge: q.code_challenge,
       redirectUri: q.redirect_uri,
       resource: q.resource ?? '',
+      ...(q.mock_user ? { subject: q.mock_user } : {}),
     });
     const target = new URL(q.redirect_uri);
     target.searchParams.set('code', code);
     if (q.state) target.searchParams.set('state', q.state);
+    // RFC 9207: the issuer travels with the code.
+    target.searchParams.set('iss', `${origin(req)}/oauth`);
     return reply.redirect(target.toString(), 302);
+  });
+
+  // RFC 7009: a refresh or access token stops working.
+  app.post<{ Body: Record<string, string | undefined> }>('/oauth/revoke', (req, reply) => {
+    const token = req.body.token ?? '';
+    if (oauth.refresh.delete(token) || oauth.access.delete(token)) oauth.stats.revoked++;
+    return reply.status(200).send();
   });
 
   app.post<{ Body: Record<string, string | undefined> }>('/oauth/token', (req, reply) => {
@@ -326,7 +486,7 @@ export function registerMcp(app: FastifyInstance): void {
         if (!code || code.challenge !== challenge || code.redirectUri !== body.redirect_uri)
           return reply.status(400).send({ error: 'invalid_grant' });
         oauth.stats.authorization_code++;
-        return issue(resource, true);
+        return issue(resource, true, code.subject);
       }
       case 'refresh_token': {
         const old = oauth.refresh.get(body.refresh_token ?? '');
@@ -334,7 +494,7 @@ export function registerMcp(app: FastifyInstance): void {
         if (!old) return reply.status(400).send({ error: 'invalid_grant' });
         oauth.refresh.delete(body.refresh_token ?? '');
         oauth.stats.refresh_token++;
-        return issue(old.resource, true);
+        return issue(old.resource, true, old.subject);
       }
       default:
         return reply.status(400).send({ error: 'unsupported_grant_type' });
@@ -355,6 +515,7 @@ export function registerMcp(app: FastifyInstance): void {
         )
         .send({ error: 'invalid_token' });
     }
+    if (grant.subject) subjectOf.set(req, grant.subject);
     return streamable(req, reply);
   });
 

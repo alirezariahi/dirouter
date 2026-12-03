@@ -25,6 +25,7 @@ import {
   sampleFor,
 } from './structured.js';
 import { registerMcp } from './mcp.js';
+import { registerModernMcp } from './mcp-modern.js';
 import { registerBatches } from './batches.js';
 import { registerRerank } from './rerank.js';
 import { registerVideos } from './videos.js';
@@ -913,6 +914,7 @@ export function buildServer(options: MockServerOptions = {}) {
 
   registerPayments(app, options.payments);
   registerMcp(app);
+  registerModernMcp(app);
   registerA2a(app);
   registerMedia(app);
   registerBatches(app);
