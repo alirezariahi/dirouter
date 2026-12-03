@@ -262,18 +262,25 @@ export function AuthPage({
   );
 }
 
-/** The sign-in provider sends the browser here with `code` and `state`. */
+/**
+ * The sign-in provider sends the browser here with `code` and `state`. An account with a second
+ * factor answers `mfa_required`; the same call is then sent again with the code the user types.
+ */
 export function OAuthCallbackPage({ onSignedIn }: { onSignedIn: () => void }) {
   const { t } = useI18n();
+  const s = useSigninText();
   const code = query('code');
   const state = query('state');
   // A provider error comes back without a code; show it at once.
   const [error, setError] = useState<string | undefined>(() =>
     code && state ? undefined : (query('error_description') ?? query('error') ?? t.error),
   );
-  useEffect(() => {
+  const [needsFactor, setNeedsFactor] = useState(false);
+  const [factor, setFactor] = useState('');
+  const [busy, setBusy] = useState(false);
+  const finish = (mfaCode?: string) => {
     if (!code || !state) return;
-    const params = new URLSearchParams({ code, state });
+    const params = new URLSearchParams({ code, state, ...(mfaCode ? { mfaCode } : {}) });
     api<SessionResponse>(`/portal/oauth/callback?${params.toString()}`)
       .then(start)
       .then(() => {
@@ -281,17 +288,49 @@ export function OAuthCallbackPage({ onSignedIn }: { onSignedIn: () => void }) {
         navigate('/app', true);
       })
       .catch((e: unknown) => {
-        setError(e instanceof ApiError ? e.message : t.error);
+        if (e instanceof ApiError && e.code === 'mfa_required') {
+          setNeedsFactor(true);
+          setError(undefined);
+        } else setError(e instanceof ApiError ? e.message : t.error);
+      })
+      .finally(() => {
+        setBusy(false);
       });
+  };
+  useEffect(() => {
+    finish();
     // Runs once: the code is single use.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const submit = (event: SyntheticEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    finish(factor.trim());
+  };
   return (
     <div className="mx-auto max-w-sm py-10">
-      {error ? (
-        <Notice tone="error">{error}</Notice>
+      {error && <Notice tone="error">{error}</Notice>}
+      {needsFactor ? (
+        <form className="mt-3 space-y-3" onSubmit={submit}>
+          <p className="text-sm text-stone-600">{s.secondFactorHint}</p>
+          <Field
+            label={s.secondFactor}
+            value={factor}
+            onChange={(e) => {
+              setFactor(e.target.value);
+            }}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            required
+            minLength={6}
+            maxLength={16}
+          />
+          <Button type="submit" className="w-full" disabled={busy}>
+            {s.confirmCode}
+          </Button>
+        </form>
       ) : (
-        <p className="text-stone-500">{t.loading}</p>
+        !error && <p className="text-stone-500">{t.loading}</p>
       )}
     </div>
   );

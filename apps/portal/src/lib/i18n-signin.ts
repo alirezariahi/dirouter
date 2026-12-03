@@ -22,6 +22,9 @@ const fa = {
   github: 'GitHub',
   telegram: 'تلگرام',
   or: 'یا',
+  secondFactor: 'کد تأیید دومرحله‌ای',
+  secondFactorHint:
+    'این حساب تأیید دومرحله‌ای دارد. کد برنامهٔ احراز هویت یا یک کد پشتیبان را وارد کنید.',
   captchaNeeded: 'ابتدا تأیید کنید که ربات نیستید.',
   welcomeAfterPhone: 'پس از تأیید شمارهٔ موبایل (هر شماره یک بار)',
   phonePending: 'شمارهٔ موبایل شما هنوز تأیید نشده است.',
@@ -61,6 +64,9 @@ const en: typeof fa = {
   github: 'GitHub',
   telegram: 'Telegram',
   or: 'or',
+  secondFactor: 'Two-factor code',
+  secondFactorHint:
+    'This account has two-factor authentication. Enter the code from your authenticator app, or a backup code.',
   captchaNeeded: 'Confirm that you are not a robot first.',
   welcomeAfterPhone: 'after you verify your mobile number (once per number)',
   phonePending: 'Your mobile number is not verified yet.',

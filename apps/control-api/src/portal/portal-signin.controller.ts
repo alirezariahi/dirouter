@@ -14,6 +14,7 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
+import { DiRouterError } from '@dirouter/shared';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -37,6 +38,8 @@ export const OAuthStartBody = z.object({ provider: z.enum(OAUTH_PROVIDERS) });
 const CallbackQuery = z.object({
   code: z.string().min(1).max(4096),
   state: z.string().min(1).max(512),
+  /** Second call only, after the first one answered `mfa_required`: the account's second factor. */
+  mfaCode: z.string().min(6).max(16).optional(),
 });
 const SessionResponse = z.object({
   accessToken: z.string(),
@@ -132,11 +135,20 @@ export class PortalSigninController {
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {
     const binding = req.cookies[PORTAL_STATE_COOKIE];
-    void reply.clearCookie(PORTAL_STATE_COOKIE, { path: oauthCookiePath() });
-    return this.#session(
-      reply,
-      await this.portal.oauthCallback(q.code, q.state, binding, client(req)),
-    );
+    const forget = () => void reply.clearCookie(PORTAL_STATE_COOKIE, { path: oauthCookiePath() });
+    let session: Session;
+    try {
+      session = await this.portal.oauthCallback(q.code, q.state, binding, client(req), q.mfaCode);
+    } catch (error) {
+      // While the second factor is asked for (or was wrong), the same browser must come back.
+      const waiting =
+        error instanceof DiRouterError &&
+        (error.code === 'mfa_required' || (q.mfaCode !== undefined && error.status === 401));
+      if (!waiting) forget();
+      throw error;
+    }
+    forget();
+    return this.#session(reply, session);
   }
 
   /** Signs in with the signed data of Telegram's Login Widget. */

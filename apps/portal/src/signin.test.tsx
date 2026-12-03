@@ -208,6 +208,54 @@ describe('sign-in with a mobile number', () => {
     expect(screen.getByRole('button', { name: 'Continue with Google' })).toBeTruthy();
   });
 
+  it('a provider sign-in into an account with a second factor asks for the code and sends it', async () => {
+    const urls: string[] = [];
+    mockApi({
+      'POST /auth/refresh': () => ({ status: 401, body: { title: 'no session' } }),
+      'GET /portal/config': () => ({ status: 200, body: config() }),
+      'GET /auth/me': () => ({ status: 200, body: account() }),
+    });
+    const routed = vi.mocked(fetch).getMockImplementation();
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      const url = new URL(typeof input === 'string' ? input : window.location.href);
+      if (!url.pathname.endsWith('/portal/oauth/callback'))
+        return (routed as typeof fetch)(input, init);
+      urls.push(url.search);
+      const given = url.searchParams.get('mfaCode');
+      const problem = (code: string, detail: string) =>
+        new Response(JSON.stringify({ code, detail }), { status: 401 });
+      if (!given) return Promise.resolve(problem('mfa_required', 'A second factor is required'));
+      if (given !== '123456')
+        return Promise.resolve(problem('invalid_credentials', 'Invalid second factor'));
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            accessToken: 'token',
+            expiresIn: 900,
+            user: { id: 'u', email: 'a@b.c' },
+          }),
+          { status: 200 },
+        ),
+      );
+    });
+    navigate('/oauth/callback?code=the-code&state=the-state', true);
+    renderApp();
+    const field = await screen.findByLabelText('Two-factor code');
+    fireEvent.change(field, { target: { value: '000000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm code' }));
+    expect(await screen.findByText('Invalid second factor')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Two-factor code'), { target: { value: '123456' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm code' }));
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/app');
+    });
+    expect(urls).toEqual([
+      '?code=the-code&state=the-state',
+      '?code=the-code&state=the-state&mfaCode=000000',
+      '?code=the-code&state=the-state&mfaCode=123456',
+    ]);
+  });
+
   it('a signed-in account without a verified number is asked for one and verifies it', async () => {
     let verified = false;
     const calls = mockApi({

@@ -7,14 +7,15 @@
 import { createHash, createHmac } from 'node:crypto';
 
 import { buildServer as buildMock } from '@dirouter/mock-provider/server';
-import { generateKey } from '@dirouter/shared';
+import { encrypt, generateKey } from '@dirouter/shared';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import Fastify from 'fastify';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { generateTotpSecret, totpCode } from '../auth/totp.js';
 import { createApp } from '../bootstrap.js';
-import { envSchema } from '../env.js';
+import { ENV, type Env, envSchema } from '../env.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import { decodeBody, type SmtpSink, startSmtpSink } from '../infra/smtp-sink.testing.js';
 import { ValkeyService } from '../infra/valkey.service.js';
@@ -291,6 +292,7 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)(
         ...(await valkey().keys('portal:signups:*')),
         ...(await valkey().keys('portal:otp:*')),
         ...(await valkey().keys('portal:telegram:*')),
+        ...(await valkey().keys('portal:oauth-mfa:*')),
         ...(await valkey().keys('dirouter:login:*')),
       ];
       if (stale.length > 0) await valkey().del(...stale);
@@ -759,6 +761,122 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)(
           where: { action: 'portal.unverified_account_claimed', targetId: mail.user.id },
         }),
       ).toBe(0);
+    });
+
+    it('Google does not open an account whose organization enforces single sign-on', async () => {
+      const mail = await emailUser('sso-only@example.com', '10.36.9.1');
+      await db().organization.create({
+        data: {
+          id: 'org_sso_only_test',
+          name: 'Corp',
+          slug: 'corp-sso-only-test',
+          passwordLoginDisabled: true,
+          memberships: {
+            create: { id: 'mem_sso_only_test', userId: mail.user.id, role: 'MEMBER' },
+          },
+          ssoConnections: {
+            create: {
+              id: 'sso_only_test',
+              name: 'Corp IdP',
+              issuer: 'https://idp.corp.example.test',
+              clientId: 'corp',
+              clientSecretEnc: 'x',
+            },
+          },
+        },
+      });
+      // The password is refused for this account, and so is a provider that is not its IdP.
+      const password = await passwordLogin('sso-only@example.com', '10.36.9.1');
+      expect(password.json<Problem>().code).toBe('sso_required');
+      const sessions = await db().refreshToken.count({ where: { userId: mail.user.id } });
+      const { res } = await googleSignIn(
+        { sub: 'g-sso-only', email: 'sso-only@example.com', email_verified: true },
+        '10.36.9.2',
+      );
+      expect(res.statusCode, res.body).toBe(401);
+      expect(res.json<Problem>().code).toBe('sso_required');
+      expect(await db().refreshToken.count({ where: { userId: mail.user.id } })).toBe(sessions);
+      expect(await db().userIdentity.count({ where: { userId: mail.user.id } })).toBe(0);
+    });
+
+    it('Google asks for the second factor of an account that has one, and attaches nothing before', async () => {
+      const ip = '10.36.9.3';
+      const mail = await emailUser('mfa-google@example.com', ip);
+      const secret = generateTotpSecret();
+      await db().userMfa.create({
+        data: {
+          id: 'mfa_google_test',
+          userId: mail.user.id,
+          secretEnc: encrypt(app.get<Env>(ENV).MASTER_KEY, secret, mail.user.id),
+          enabled: true,
+        },
+      });
+      const sessions = () => db().refreshToken.count({ where: { userId: mail.user.id } });
+      const before = await sessions();
+      const first = await googleSignIn(
+        { sub: 'g-mfa', email: 'mfa-google@example.com', email_verified: true },
+        ip,
+      );
+      expect(first.res.statusCode, first.res.body).toBe(401);
+      expect(first.res.json<Problem>().code).toBe('mfa_required');
+      // The browser keeps its cookie for the second call; no session and no identity yet.
+      expect(first.res.headers['set-cookie']).toBeUndefined();
+      expect(await sessions()).toBe(before);
+      expect(await db().userIdentity.count({ where: { userId: mail.user.id } })).toBe(0);
+
+      const again = (mfaCode: string | undefined, cookie = first.cookie) =>
+        inject(
+          'GET',
+          `portal/oauth/callback?code=${first.code}&state=${first.state}${
+            mfaCode ? `&mfaCode=${mfaCode}` : ''
+          }`,
+          { cookie, ip },
+        );
+      expect((await again(undefined)).json<Problem>().code).toBe('mfa_required');
+      const code = totpCode(secret);
+      const wrong = await again(code === '000000' ? '000001' : '000000');
+      expect(wrong.statusCode).toBe(401);
+      expect(wrong.json<Problem>().code).toBe('invalid_credentials');
+      // Another browser cannot finish it, even with the right code.
+      expect((await again(code, '')).statusCode).toBe(400);
+      expect(await sessions()).toBe(before);
+
+      const done = await again(code);
+      expect(done.statusCode, done.body).toBe(200);
+      expect(done.json<SessionBody>().user.id).toBe(mail.user.id);
+      expect(await sessions()).toBe(before + 1);
+      expect(
+        await db().userIdentity.findUnique({
+          where: { provider_subject: { provider: 'google', subject: 'g-mfa' } },
+        }),
+      ).toMatchObject({ userId: mail.user.id });
+      // Finished once: the same call does not open a second session.
+      expect((await again(code)).statusCode).toBe(400);
+
+      // GitHub goes through the same gate.
+      await fetch(`${mockUrl}/__mock/github`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: 777, login: 'mfa', email: 'mfa-google@example.com' }),
+      });
+      const flow = await oauthStart('github');
+      const issued = await fetch(`${mockUrl}/__mock/github/code`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          clientId: flow.url.searchParams.get('client_id'),
+          challenge: flow.url.searchParams.get('code_challenge'),
+        }),
+      });
+      const github = await oauthFinish(
+        ((await issued.json()) as { code: string }).code,
+        flow.url.searchParams.get('state') ?? '',
+        flow.cookie,
+        ip,
+      );
+      expect(github.statusCode).toBe(401);
+      expect(github.json<Problem>().code).toBe('mfa_required');
+      expect(await sessions()).toBe(before + 1);
     });
 
     it('GitHub: PKCE is enforced by the provider and only a verified primary address counts', async () => {

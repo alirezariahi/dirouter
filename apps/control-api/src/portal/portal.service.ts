@@ -19,16 +19,21 @@
  * with its Login Widget. Accounts without an email address (Telegram, mobile number) carry a
  * placeholder in the reserved `.invalid` domain. While SMS codes are configured, the welcome
  * credit needs a verified mobile number and each number receives it once (portal-phone.service.ts).
+ *
+ * A provider proves who the person is, not that the account's own rules are met: an account whose
+ * organization enforces single sign-on is refused here like a password is, and one with a second
+ * factor must give it (the callback answers `mfa_required` and is called again with `mfaCode`).
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import { ensureWallet, fromUnits, postTransaction, SYSTEM_WALLETS, toUnits } from '@dirouter/db';
-import { DiRouterError, prefixedId, RateLimitError } from '@dirouter/shared';
+import { AuthenticationError, DiRouterError, prefixedId, RateLimitError } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
 import { CaptchaService } from '../auth/captcha.js';
 import { hashPassword } from '../auth/crypto.js';
 import { AuthService, type ClientInfo, type Session } from '../auth/auth.service.js';
+import { LoginLockedError } from '../auth/login-limiter.js';
 import { MfaService } from '../auth/mfa.service.js';
 import { slugify } from '../common/ids.js';
 import { ENV, type Env } from '../env.js';
@@ -73,7 +78,23 @@ export const VERIFY_TTL_MS = 24 * 3600 * 1000;
 export const VERIFY_RESENDS_PER_HOUR = 3;
 export const VERIFY_RESEND_GAP_SECONDS = 60;
 const OIDC_STATE_PREFIX = 'portal:oidc:';
+/** A provider sign-in that waits for the account's second factor, and how long it waits. */
+const MFA_PENDING_PREFIX = 'portal:oauth-mfa:';
+export const MFA_PENDING_TTL_SECONDS = 300;
+
+/** What is kept of a provider sign-in while the second factor is asked for. */
+interface PendingSecondFactor {
+  userId: string;
+  identity: { provider: string; subject: string };
+  /** The identity is new to the account and is attached once the second factor is given. */
+  attach: boolean;
+  bindingHash: string;
+}
 const sha256 = (value: string) => createHash('sha256').update(value).digest('base64url');
+const secondFactorRequired = () =>
+  new DiRouterError('mfa_required', {
+    message: 'This account has a second factor; enter the code from your authenticator app',
+  });
 
 /** Price of `perMTok` USD per million tokens scaled by a multiplier, as a decimal string. */
 function scaled(perMTok: string, multiplier: string): string {
@@ -578,7 +599,19 @@ export class PortalService {
     state: string,
     binding: string | undefined,
     client: ClientInfo,
+    mfaCode?: string,
   ): Promise<Session> {
+    // The second call of a sign-in that stopped at `mfa_required`: same state, now with the code.
+    const pendingKey = `${MFA_PENDING_PREFIX}${sha256(state)}`;
+    const pending = await this.valkey.client.get(pendingKey);
+    if (pending)
+      return this.#finishSecondFactor(
+        pendingKey,
+        JSON.parse(pending) as PendingSecondFactor,
+        binding,
+        mfaCode,
+        client,
+      );
     const key = `${OIDC_STATE_PREFIX}${state}`;
     const raw = await this.valkey.client.get(key);
     const claimed = await this.valkey.client.del(key);
@@ -590,12 +623,8 @@ export class PortalService {
       nonce: string;
       bindingHash: string;
     };
-    const presented = Buffer.from(sha256(binding ?? ''));
-    const expected = Buffer.from(record.bindingHash);
-    if (!binding || presented.length !== expected.length || !timingSafeEqual(presented, expected))
-      throw new DiRouterError('invalid_request', {
-        message: 'Sign-in was not started in this browser',
-      });
+    this.#assertBinding(binding, record.bindingHash);
+    const step = { key: pendingKey, bindingHash: record.bindingHash };
     const provider = record.provider ?? 'oidc';
     const github = provider === 'github' ? this.#github : undefined;
     if (github) {
@@ -604,7 +633,7 @@ export class PortalService {
         redirectUri: this.#redirectUri(),
         verifier: record.verifier,
       });
-      return this.#signInSocial('github', profile, client);
+      return this.#signInSocial('github', profile, client, step);
     }
     const oidc = this.#oidcFor(provider);
     if (!oidc) throw new DiRouterError('not_found');
@@ -625,7 +654,54 @@ export class PortalService {
       typeof payload.name === 'string' && payload.name.trim()
         ? payload.name.trim().slice(0, 100)
         : (email.split('@')[0] ?? email);
-    return this.#signInSocial(provider, { subject: payload.sub ?? email, email, name }, client);
+    return this.#signInSocial(
+      provider,
+      { subject: payload.sub ?? email, email, name },
+      client,
+      step,
+    );
+  }
+
+  /** The sign-in must end in the browser that started it (login CSRF protection). */
+  #assertBinding(binding: string | undefined, bindingHash: string) {
+    const presented = Buffer.from(sha256(binding ?? ''));
+    const expected = Buffer.from(bindingHash);
+    if (!binding || presented.length !== expected.length || !timingSafeEqual(presented, expected))
+      throw new DiRouterError('invalid_request', {
+        message: 'Sign-in was not started in this browser',
+      });
+  }
+
+  /**
+   * Second half of a provider sign-in into an account with a second factor. The provider part is
+   * done and remembered for a few minutes; this checks the code like a password sign-in does: a
+   * wrong one counts towards the login lockout, and a TOTP step or backup code works once.
+   */
+  async #finishSecondFactor(
+    key: string,
+    pending: PendingSecondFactor,
+    binding: string | undefined,
+    mfaCode: string | undefined,
+    client: ClientInfo,
+  ): Promise<Session> {
+    this.#assertBinding(binding, pending.bindingHash);
+    if (!mfaCode) throw secondFactorRequired();
+    const user = await this.db.user.findUnique({ where: { id: pending.userId } });
+    if (!user) throw new AuthenticationError('unauthenticated');
+    await this.assertPortalAccount(user, false);
+    const limiter = this.auth.limiter;
+    const locked = await limiter.lockedFor(user.email, client.ip);
+    if (locked !== undefined) throw new LoginLockedError(locked);
+    if (!(await this.mfa.check(user.id, mfaCode))) {
+      await limiter.failure(user.email, client.ip);
+      const now = await limiter.lockedFor(user.email, client.ip);
+      if (now !== undefined) throw new LoginLockedError(now);
+      throw new AuthenticationError('invalid_credentials', { message: 'Invalid second factor' });
+    }
+    // Claimed once: of two answers with a valid code only one opens a session.
+    if ((await this.valkey.client.del(key)) !== 1)
+      throw new DiRouterError('invalid_request', { message: 'invalid sign-in state' });
+    return this.#completeSignIn(user, pending.attach ? pending.identity : undefined, client);
   }
 
   /** The generic OIDC provider under its original routes (card 19.5). */
@@ -633,8 +709,14 @@ export class PortalService {
     return this.oauthStart('oidc');
   }
 
-  oidcCallback(code: string, state: string, binding: string | undefined, client: ClientInfo) {
-    return this.oauthCallback(code, state, binding, client);
+  oidcCallback(
+    code: string,
+    state: string,
+    binding: string | undefined,
+    client: ClientInfo,
+    mfaCode?: string,
+  ) {
+    return this.oauthCallback(code, state, binding, client, mfaCode);
   }
 
   // ───────────── Telegram ─────────────
@@ -666,10 +748,12 @@ export class PortalService {
   // ───────────── Accounts behind a sign-in ─────────────
 
   /**
-   * An account that may sign in through the public portal without its password: active, and not
-   * an operator, who must never be reachable from here. With `strict` (a mobile number or
-   * Telegram, which prove possession of a device, not who the person is) an account that requires
-   * a second factor or single sign-on is refused as well, so neither can be walked around.
+   * An account that may sign in through the public portal without its password: active, not an
+   * operator (who must never be reachable from here), and not a member of an organization that
+   * enforces single sign-on, whose identity provider is the only way in. With `strict` (a mobile
+   * number or Telegram, which prove possession of a device, not who the person is) an account
+   * with a second factor is refused as well; a provider sign-in asks for the factor instead
+   * (`#signInSocial`), so neither rule can be walked around.
    */
   async assertPortalAccount(
     user: { id: string; isActive: boolean; deletedAt: Date | null; isServiceAccount: boolean },
@@ -685,7 +769,6 @@ export class PortalService {
       throw new DiRouterError('forbidden', {
         message: 'Operator accounts sign in through the dashboard',
       });
-    if (!strict) return;
     const ssoOnly = await this.db.membership.findFirst({
       where: {
         userId: user.id,
@@ -697,10 +780,37 @@ export class PortalService {
       },
       select: { id: true },
     });
-    if (ssoOnly || (await this.mfa.required(user.id)))
+    if (ssoOnly && !strict)
+      throw new DiRouterError('sso_required', {
+        message: 'Your organization requires single sign-on; sign in through it',
+      });
+    if (ssoOnly || (strict && (await this.mfa.required(user.id))))
       throw new DiRouterError('forbidden', {
         message: 'This account signs in with its password and second factor, or single sign-on',
       });
+  }
+
+  /**
+   * Opens the session of an existing account once every check has passed, attaching the identity
+   * when it is new to the account.
+   */
+  async #completeSignIn(
+    user: { id: string; email: string; name: string; emailVerifiedAt: Date | null },
+    attach: { provider: string; subject: string } | undefined,
+    client: ClientInfo,
+  ): Promise<Session> {
+    await this.db.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
+    if (attach) {
+      await this.db.userIdentity.createMany({
+        data: [{ id: prefixedId('uid'), userId: user.id, ...attach }],
+        skipDuplicates: true,
+      });
+      // Attached by address, so the provider vouches for it: a password sign-up that never opened
+      // its link is verified now, without another email (card 23.4).
+      if (!user.emailVerifiedAt && !isPlaceholderEmail(user.email))
+        await this.markVerified(user.id);
+    }
+    return this.auth.issueSession(user, client);
   }
 
   /**
@@ -765,6 +875,8 @@ export class PortalService {
     provider: OAuthProvider | 'telegram',
     profile: SocialProfile,
     client: ClientInfo,
+    /** Where a provider sign-in waits for the second factor; Telegram never does (it is strict). */
+    step?: { key: string; bindingHash: string },
   ): Promise<Session> {
     const identity = { provider, subject: profile.subject };
     const linked = await this.db.userIdentity.findUnique({
@@ -780,17 +892,25 @@ export class PortalService {
       // Found by its address alone, and nobody ever proved that address: whoever made the account
       // is not known to be the person the provider vouches for, and must not keep a way in.
       if (!linked && !existing.emailVerifiedAt) await this.#evictEarlierOwner(existing.id, client);
-      await this.db.user.update({ where: { id: existing.id }, data: { lastLoginAt: new Date() } });
-      if (!linked)
-        await this.db.userIdentity.createMany({
-          data: [{ id: prefixedId('uid'), userId: existing.id, ...identity }],
-          skipDuplicates: true,
-        });
-      // The provider vouches for the address: a password sign-up that never opened its link is
-      // verified now, without another email (card 23.4).
-      if (profile.email && profile.email === existing.email && !existing.emailVerifiedAt)
-        await this.markVerified(existing.id);
-      return this.auth.issueSession(existing, client);
+      // The provider is the first factor; an account with a second one still has to give it.
+      // Nothing is attached or issued before that, and the answer comes on a second call.
+      if (await this.mfa.required(existing.id)) {
+        if (!step) throw new DiRouterError('forbidden', { message: 'A second factor is required' });
+        const pending: PendingSecondFactor = {
+          userId: existing.id,
+          identity,
+          attach: !linked,
+          bindingHash: step.bindingHash,
+        };
+        await this.valkey.client.set(
+          step.key,
+          JSON.stringify(pending),
+          'EX',
+          MFA_PENDING_TTL_SECONDS,
+        );
+        throw secondFactorRequired();
+      }
+      return this.#completeSignIn(existing, linked ? undefined : identity, client);
     }
     await this.requireSignup();
     await this.limit(client);
