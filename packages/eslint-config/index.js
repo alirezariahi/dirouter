@@ -65,6 +65,29 @@ export const react = [
     rules: {
       ...reactHooks.configs.recommended.rules,
       'react-refresh/only-export-components': ['warn', { allowConstantExport: true }],
+      // Browser bundles take only the browser-safe parts of the workspace: the root of
+      // @dirouter/shared pulls Node modules (net, dns, http), the database package never belongs
+      // in a browser. Its subpaths money, national-id and permissions are pure.
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@dirouter/shared',
+              message:
+                'Node-only in the browser; import a browser-safe subpath such as @dirouter/shared/money.',
+            },
+            { name: '@dirouter/shared/mail', message: 'Node-only (SMTP); not for the browser.' },
+          ],
+          patterns: [
+            { group: ['node:*'], message: 'Node built-ins are not available in the browser.' },
+            {
+              group: ['@dirouter/db', '@dirouter/db/*'],
+              message: 'The database package is server-only.',
+            },
+          ],
+        },
+      ],
     },
   },
   prettier,
