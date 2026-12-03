@@ -282,6 +282,7 @@ describe('MCP tool controls page (epic 38)', () => {
     expect(screen.queryByTestId('virtual-server-form')).toBeNull();
     expect(screen.queryByTestId('policy-form')).toBeNull();
     expect(screen.queryByTestId('limit-form')).toBeNull();
+    expect(screen.queryByTestId('policy-try')).toBeNull();
   });
 });
 

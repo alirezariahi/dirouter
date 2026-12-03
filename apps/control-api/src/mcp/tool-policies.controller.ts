@@ -95,7 +95,7 @@ export class McpToolPoliciesController {
 
   @Post('evaluate')
   @HttpCode(200)
-  @RequirePermission('mcp:read')
+  @RequirePermission('mcp:write')
   @ApiZodBody(EvaluateBody)
   @ApiZodOk(EvaluateResult, 'What the policies decide for one sample call')
   evaluate(

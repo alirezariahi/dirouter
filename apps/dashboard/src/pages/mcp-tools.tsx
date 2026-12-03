@@ -654,72 +654,74 @@ function Policies() {
           </div>
         </form>
       ) : null}
-      <form className="flex flex-col gap-3" onSubmit={runSample} data-testid="policy-try">
-        <h3 className="text-sm font-medium">{t('mcpControls.policies.tryTitle')}</h3>
-        <FormError
-          message={sampleError ?? (evaluate.error ? errorMessage(evaluate.error, t) : undefined)}
-        />
-        <div className="grid gap-3 md:grid-cols-3">
-          <Field
-            name="try-tool"
-            dir="ltr"
-            required
-            label={t('mcpControls.policies.tryTool')}
-            value={sample.tool}
-            onChange={(e) => {
-              setSample((old) => ({ ...old, tool: e.target.value }));
-            }}
+      {canWrite ? (
+        <form className="flex flex-col gap-3" onSubmit={runSample} data-testid="policy-try">
+          <h3 className="text-sm font-medium">{t('mcpControls.policies.tryTitle')}</h3>
+          <FormError
+            message={sampleError ?? (evaluate.error ? errorMessage(evaluate.error, t) : undefined)}
           />
-          <label htmlFor="try-role" className="flex flex-col gap-1.5 text-sm">
-            <span className="text-[13px] font-medium text-fg-2">
-              {t('mcpControls.policies.tryRole')}
-            </span>
-            <select
-              id="try-role"
-              className={selectClass}
-              value={sample.role}
+          <div className="grid gap-3 md:grid-cols-3">
+            <Field
+              name="try-tool"
+              dir="ltr"
+              required
+              label={t('mcpControls.policies.tryTool')}
+              value={sample.tool}
               onChange={(e) => {
-                setSample((old) => ({ ...old, role: e.target.value }));
+                setSample((old) => ({ ...old, tool: e.target.value }));
               }}
-            >
-              {['owner', 'admin', 'member', 'viewer'].map((role) => (
-                <option key={role} value={role}>
-                  {role}
-                </option>
-              ))}
-            </select>
-          </label>
-          <Field
-            name="try-args"
-            dir="ltr"
-            label={t('mcpControls.policies.tryArgs')}
-            value={sample.args}
-            onChange={(e) => {
-              setSample((old) => ({ ...old, args: e.target.value }));
-            }}
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit" variant="outline" disabled={evaluate.isPending}>
-            {t('mcpControls.policies.tryRun')}
-          </Button>
-          {result ? (
-            <p className="text-sm" data-testid="policy-try-result">
-              {t('mcpControls.policies.tryResult', {
-                effect: t(`mcpControls.policies.effects.${result.effect as Effect}`),
-              })}
-              {result.decidedBy
-                ? ` · ${t('mcpControls.policies.decidedBy', { name: result.decidedBy.name })}`
-                : ''}
-              {result.logOnly.length > 0
-                ? ` · ${t('mcpControls.policies.logOnlyMatches', {
-                    names: result.logOnly.map((p) => p.name).join(', '),
-                  })}`
-                : ''}
-            </p>
-          ) : null}
-        </div>
-      </form>
+            />
+            <label htmlFor="try-role" className="flex flex-col gap-1.5 text-sm">
+              <span className="text-[13px] font-medium text-fg-2">
+                {t('mcpControls.policies.tryRole')}
+              </span>
+              <select
+                id="try-role"
+                className={selectClass}
+                value={sample.role}
+                onChange={(e) => {
+                  setSample((old) => ({ ...old, role: e.target.value }));
+                }}
+              >
+                {['owner', 'admin', 'member', 'viewer'].map((role) => (
+                  <option key={role} value={role}>
+                    {role}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Field
+              name="try-args"
+              dir="ltr"
+              label={t('mcpControls.policies.tryArgs')}
+              value={sample.args}
+              onChange={(e) => {
+                setSample((old) => ({ ...old, args: e.target.value }));
+              }}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="submit" variant="outline" disabled={evaluate.isPending}>
+              {t('mcpControls.policies.tryRun')}
+            </Button>
+            {result ? (
+              <p className="text-sm" data-testid="policy-try-result">
+                {t('mcpControls.policies.tryResult', {
+                  effect: t(`mcpControls.policies.effects.${result.effect as Effect}`),
+                })}
+                {result.decidedBy
+                  ? ` · ${t('mcpControls.policies.decidedBy', { name: result.decidedBy.name })}`
+                  : ''}
+                {result.logOnly.length > 0
+                  ? ` · ${t('mcpControls.policies.logOnlyMatches', {
+                      names: result.logOnly.map((p) => p.name).join(', '),
+                    })}`
+                  : ''}
+              </p>
+            ) : null}
+          </div>
+        </form>
+      ) : null}
     </Section>
   );
 }
