@@ -193,6 +193,28 @@ diagnostics and teardown are the same as for sprint 5. Reproduce locally with
 [`scripts/e2e/sprint-6/README.md`](../scripts/e2e/sprint-6/README.md) for the variables the 36.4
 scenarios need.
 
+### Sprint 7 job (card 39.6)
+
+A third job, `Sprint 7 end-to-end on the dev stack`, runs `node scripts/e2e/sprint-7.mjs` on its
+own runner and stack with the steps of the sprint 5 job and a 45 minute limit. Differences:
+
+- The runner's own dependencies (`./.github/actions/setup`, a `pnpm install` of the workspace)
+  include the official MCP reference client, `@modelcontextprotocol/sdk`, a root dev dependency
+  that the scenarios use as an MCP client of the gateway.
+- No variable is added to `.env`: the MCP servers, the OAuth authorization server, the guardrail
+  services, the guardrail webhook and the judge model are all the mock provider's, reached at
+  `http://mock-provider:8090` from inside the stack. The SMS and captcha settings of the sprint 6
+  job are not needed (the runner sends the captcha answer anyway, and control-api ignores it when
+  no captcha is configured). The portal is not started.
+- Claude Code is not installed on the runner, so the real coding tool scenario (39.6) is reported
+  as skipped with its reason; it is run locally (see
+  [`scripts/e2e/sprint-7/README.md`](../scripts/e2e/sprint-7/README.md)).
+
+Like sprint 6, the runner checks the operator's ledger audit after every scenario and once more at
+the end: priced MCP tools and judge calls post to the ledger. Annotations, diagnostics and teardown
+are the same. Reproduce locally with `node scripts/e2e/sprint-7.mjs` (one card:
+`E2E_ONLY=38.5 node scripts/e2e/sprint-7.mjs`, or a name filter: `node scripts/e2e/sprint-7.mjs 43.1`).
+
 ## Acceptance status
 
 Local check on 2026-11-07: all 40 quality/build tasks succeeded; 62 existing unit tests, 9 package-selection tests (including real Git and Turbo), and 2 real service tests passed. ESLint for the CI tooling, Prettier, `actionlint`, and `git diff --check` also passed.
