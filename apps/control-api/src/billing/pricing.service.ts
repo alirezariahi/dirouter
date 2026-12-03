@@ -7,13 +7,13 @@
  */
 import type { SaleVolumeTier } from '@dirouter/contracts';
 import {
-  changeSubscriptionPlan,
+  changeSubscriptionPlanIn,
   fromUnits,
   leftOf,
   PlanChangeError,
   type Prisma,
   quotePlanChange,
-  startSubscriptionPeriod,
+  startSubscriptionPeriodIn,
 } from '@dirouter/db';
 import { volumeTiersProblem } from '@dirouter/routing';
 import { DiRouterError, parseUsd, prefixedId } from '@dirouter/shared';
@@ -312,45 +312,43 @@ export class PricingService {
     // keeps running (card 35.7), instead of starting over at the full price.
     if (existing?.status === 'ACTIVE' && existing.planId !== planId && existing.periodEnd > now) {
       const change = await this.#planChange(() =>
-        changeSubscriptionPlan(this.db, org.id, planId, now),
+        this.db.$transaction(async (tx) => {
+          const changed = await changeSubscriptionPlanIn(tx, org.id, planId, now);
+          await this.#audit(tx, ctx, 'billing.plan_changed', 'subscription', existing.id, {
+            fromPlanId: changed.fromPlanId,
+            toPlanId: changed.toPlanId,
+            ...changed.proration,
+          });
+          return changed;
+        }),
       );
       if (change.wallet) await this.wallets.mirror([change.wallet]);
-      // Outside the change's transaction: changeSubscriptionPlan opens its own and takes no client.
-      await this.#audit(this.db, ctx, 'billing.plan_changed', 'subscription', existing.id, {
-        fromPlanId: change.fromPlanId,
-        toPlanId: change.toPlanId,
-        ...change.proration,
-      });
       return { ...(await this.subscription(org.id)), proration: change.proration };
     }
     const id = existing?.id ?? prefixedId('sub');
-    await this.db.subscription.upsert({
-      where: { organizationId: org.id },
-      create: {
-        id,
-        organizationId: org.id,
-        planId,
-        periodStart: now,
-        periodEnd: new Date(now.getTime() + 1),
-      },
-      update: { planId, cancelAtPeriodEnd: false, status: 'ACTIVE' },
-    });
-    const result = await startSubscriptionPeriod(this.db, id, now);
-    if (result.wallet) await this.wallets.mirror([result.wallet]);
-    if (result.status !== 'active') {
-      // Nothing was charged; leave no half-started subscription behind.
-      if (!existing) await this.db.subscription.delete({ where: { id } });
-      else
-        await this.db.subscription.update({
-          where: { id },
-          data: { planId: existing.planId, status: existing.status },
-        });
-      throw new DiRouterError('insufficient_credit', {
-        message: `The plan costs USD ${dec(plan.priceUsd)}; top up the wallet first`,
+    // The subscription row, the first period's fee and the audit row commit together. A wallet
+    // that cannot pay throws inside the transaction, so nothing half-started is left behind.
+    const result = await this.db.$transaction(async (tx) => {
+      await tx.subscription.upsert({
+        where: { organizationId: org.id },
+        create: {
+          id,
+          organizationId: org.id,
+          planId,
+          periodStart: now,
+          periodEnd: new Date(now.getTime() + 1),
+        },
+        update: { planId, cancelAtPeriodEnd: false, status: 'ACTIVE' },
       });
-    }
-    // Outside: startSubscriptionPeriod commits in its own transaction and takes no client.
-    await this.#audit(this.db, ctx, 'billing.subscribed', 'subscription', id, { planId });
+      const started = await startSubscriptionPeriodIn(tx, id, now);
+      if (started.status !== 'active')
+        throw new DiRouterError('insufficient_credit', {
+          message: `The plan costs USD ${dec(plan.priceUsd)}; top up the wallet first`,
+        });
+      await this.#audit(tx, ctx, 'billing.subscribed', 'subscription', id, { planId });
+      return started;
+    });
+    if (result.wallet) await this.wallets.mirror([result.wallet]);
     return this.subscription(org.id);
   }
 

@@ -191,6 +191,29 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('sale pricing over HTTP', () => {
       reason: 'test credit',
       idempotencyKey: 'plan-credit-1',
     });
+    // A refused audit row takes the whole start back: no subscription and no fee charged.
+    const db = app.get(PrismaService).client;
+    await db.$executeRawUnsafe(`
+      CREATE OR REPLACE FUNCTION pl_fail_audit() RETURNS trigger AS $$
+      BEGIN
+        IF NEW.action = 'billing.subscribed' THEN RAISE EXCEPTION 'audit write refused'; END IF;
+        RETURN NEW;
+      END $$ LANGUAGE plpgsql`);
+    await db.$executeRawUnsafe(
+      'CREATE TRIGGER pl_fail_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION pl_fail_audit()',
+    );
+    try {
+      expect((await subscribe()).statusCode).toBe(500);
+    } finally {
+      await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS pl_fail_audit ON audit_logs');
+      await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS pl_fail_audit()');
+    }
+    expect((await call('GET', `orgs/${CUSTOMER}/wallet/subscription`, customer)).json()).toBeNull();
+    expect(
+      (await call('GET', `orgs/${CUSTOMER}/wallet`, customer)).json<{
+        wallet: { balanceUsd: string };
+      }>().wallet.balanceUsd,
+    ).toBe('15.00000000');
     const ok = await subscribe();
     expect(ok.statusCode).toBe(201);
     expect(ok.json()).toMatchObject({

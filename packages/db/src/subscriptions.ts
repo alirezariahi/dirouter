@@ -93,8 +93,20 @@ export async function startSubscriptionPeriod(
   subscriptionId: string,
   periodStart: Date,
 ): Promise<PeriodResult> {
+  return db.$transaction((tx: Tx) => startSubscriptionPeriodIn(tx, subscriptionId, periodStart));
+}
+
+/**
+ * `startSubscriptionPeriod` inside a transaction the caller holds, so other writes (the audit row,
+ * the subscription row itself) commit or roll back with it.
+ */
+export async function startSubscriptionPeriodIn(
+  tx: Tx,
+  subscriptionId: string,
+  periodStart: Date,
+): Promise<PeriodResult> {
   const periodEnd = addMonth(periodStart);
-  return db.$transaction(async (tx: Tx): Promise<PeriodResult> => {
+  {
     const [sub] = await tx.$queryRaw<LockedSubscription[]>`
       SELECT s."id", s."organization_id", s."status"::text AS "status", s."cancel_at_period_end",
              p."price_usd"::text AS "price", p."name" AS "plan_name",
@@ -140,7 +152,7 @@ export async function startSubscriptionPeriod(
       data: { status: 'ACTIVE', periodStart, periodEnd, usedUsd: 0 },
     });
     return { status: 'active', periodStart, periodEnd, ...(wallet ? { wallet } : {}) };
-  });
+  }
 }
 
 /**
@@ -333,7 +345,17 @@ export async function changeSubscriptionPlan(
   newPlanId: string,
   at: Date = new Date(),
 ): Promise<PlanChangeResult> {
-  return db.$transaction(async (tx: Tx): Promise<PlanChangeResult> => {
+  return db.$transaction((tx: Tx) => changeSubscriptionPlanIn(tx, organizationId, newPlanId, at));
+}
+
+/** `changeSubscriptionPlan` inside a transaction the caller holds (the audit row joins it). */
+export async function changeSubscriptionPlanIn(
+  tx: Tx,
+  organizationId: string,
+  newPlanId: string,
+  at: Date = new Date(),
+): Promise<PlanChangeResult> {
+  {
     const { sub, plan, proration } = await planChange(tx, organizationId, newPlanId, at, true);
     const net = toUnits(proration.netUsd);
     let transactionId: string | null = null;
@@ -372,5 +394,5 @@ export async function changeSubscriptionPlan(
       transactionId,
       ...(wallet ? { wallet } : {}),
     };
-  });
+  }
 }
