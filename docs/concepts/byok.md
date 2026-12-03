@@ -68,13 +68,14 @@ A twin is built only from keys whose organization is the organization of the vir
 | Chat completions, Responses, Messages, Gemini format (JSON and stream)                    | yes                                                                                |
 | Embeddings, images, speech, transcription, rerank, moderations, native legacy completions | yes                                                                                |
 | Batches, files, videos, Realtime, native pass-through, web search                         | no: these run on the platform's credentials at the normal price                    |
-| Answers from DiRouter's response cache                                                    | no upstream call; priced as any cache hit                                          |
+| Answers from DiRouter's response cache                                                    | only when the platform may serve the request (below); priced as any cache hit      |
 | Hedged requests                                                                           | the customer keys run first without hedging; hedging applies to the platform route |
 
 ## Billing
 
 - A request served by a customer key has `costUsd` 0 (the platform bought nothing) and `chargeUsd` = `feePercent` of the normal sale price, rounded half up at 8 decimals. The usage event carries `byok: { keyId, feePercent }` and the request log row `byok_key_id`.
 - **Prepaid wallets.** Only the fee is debited. Before the request the gateway reserves the worst case: the fee on the worst-case price when no fallback is possible, the full worst-case price when fallback is on (the platform price may still apply).
+- **Response cache.** A cached answer is sold at the platform's price times `sale.cacheMultiplier`, never at the fee. So the exact and semantic caches answer a BYOK request only when the platform may still serve it (a key with fallback on and a platform candidate left): then the reservation already covers the full price. With fallback off, or no platform candidate, the reservation is the fee only and the cache is not consulted: the customer's own key serves the request, for the fee. Either way the cost returned to the client and the usage event are the same charge.
 - A request that fell back to the platform is an ordinary request: full cost, full charge, no `byok` mark. Its attempts in the request log show the customer key first.
 - The optional cost in the answer and the lookup endpoint ([request cost](../gateway/request-cost.md)) return the fee for such requests.
 - Budgets in dollars count cost, so customer-key requests add nothing to them; rate limits and token budgets apply as usual.
@@ -93,7 +94,7 @@ The migration `20261202110000_customer_provider_keys` adds `customer_provider_ke
 
 ## Tests
 
-- `apps/gateway/src/byok.test.ts`: the fee only (usage event, cost in the answer, wallet hold on Valkey), no platform call with fallback off, the platform route with fallback on, isolation across organizations and paths, a private customer endpoint refused at connect, no global proxy for a customer endpoint, execution order, a customer key serving while the platform's breaker is open or its provider budget is used up.
+- `apps/gateway/src/byok.test.ts`: the fee only (usage event, cost in the answer, wallet hold on Valkey), no platform call with fallback off, the platform route with fallback on, isolation across organizations and paths, a private customer endpoint refused at connect, no global proxy for a customer endpoint, no cache answer for a request whose hold is the fee only, execution order, a customer key serving while the platform's breaker is open or its provider budget is used up.
 - `apps/gateway/src/ssrf-hops.test.ts`: a redirect of a customer endpoint is not followed, and its target is checked before a proxy gets it.
 - `apps/control-api/src/byok/byok.integration.test.ts`: operator switch and fee, encryption and masking, isolation between organizations, endpoint URL checks, the snapshot, usage.
 - `apps/portal/src/app.test.tsx` and `apps/dashboard/src/pages/billing/pricing.test.tsx`: the pages.

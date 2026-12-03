@@ -1254,9 +1254,13 @@ async function proxyRequest(
     String(req.headers['x-dirouter-cache'] ?? '').toLowerCase() === 'bypass' ||
     (req.headers['cache-control'] ?? '').toLowerCase().includes('no-cache');
   const firstCandidate = route.candidates[0] ?? byok?.candidates[0];
+  // A cached answer is sold at the platform's price (× sale.cacheMultiplier). With BYOK and no
+  // platform candidate to fall back to, the wallet holds only the fee, so such a request is never
+  // answered from the cache: the customer's own key serves it, for the fee (docs/concepts/byok.md).
+  const cacheAllowed = !byok || byok.platform;
   let cached: CanonicalResponse | undefined;
   let cacheKind: 'exact' | 'semantic' | undefined;
-  if (!cacheBypass && firstCandidate) {
+  if (!cacheBypass && cacheAllowed && firstCandidate) {
     if (isCacheable(canonical, settings.cache)) {
       const cacheKey = cacheKeyFor(key, canonical, firstCandidate.model.id);
       cached = await deps.cache?.get(cacheKey);

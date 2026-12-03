@@ -83,6 +83,8 @@ async function harness(
     wallets?: Partial<Record<Org, string>>;
     /** The platform's global outbound proxy (`settings.proxy`). */
     globalProxyUrl?: string;
+    /** Turns the exact response cache on, with cached answers sold at this share of the price. */
+    cacheMultiplier?: string;
   } = {},
 ): Promise<Harness> {
   const mock = buildMock();
@@ -113,7 +115,7 @@ async function harness(
     pricing: { inputPerMTok: '10', outputPerMTok: '30' },
     capabilities: { embeddings: true },
     public: true,
-    sale: { multiplier: '1.5', cacheMultiplier: '0' },
+    sale: { multiplier: '1.5', cacheMultiplier: options.cacheMultiplier ?? '0' },
   });
   const customerKey = (
     id: string,
@@ -161,7 +163,10 @@ async function harness(
       ...(org === 'a' ? { priceMultiplier: '0.8' } : {}),
       ...(options.wallets?.[org] ? { walletId: options.wallets[org] } : {}),
     })),
-    settings: options.globalProxyUrl ? { proxy: { url: options.globalProxyUrl } } : {},
+    settings: {
+      ...(options.globalProxyUrl ? { proxy: { url: options.globalProxyUrl } } : {}),
+      ...(options.cacheMultiplier ? { cache: { exact: { enabled: true, ttlSeconds: 60 } } } : {}),
+    },
     byok: {
       feePercent: FEE,
       keys: [
@@ -926,5 +931,64 @@ describe.skipIf(!VALKEY_URL)('BYOK and the prepaid wallet on real Valkey', () =>
     const fallback = await ask(h, 'c', chat());
     expect(fallback.status).toBe(402);
     await fallback.text();
+  });
+});
+
+describe.skipIf(!VALKEY_URL)('BYOK and the platform response cache on real Valkey', () => {
+  const conns: Redis[] = [];
+  const conn = () => {
+    const r = new Redis(VALKEY_URL ?? '', { maxRetriesPerRequest: 1 });
+    conns.push(r);
+    return r;
+  };
+  const wallets = { a: `w-${randomUUID()}`, c: `w-${randomUUID()}` };
+  let h: Harness;
+  let admin: Redis;
+
+  beforeAll(async () => {
+    admin = conn();
+    // Cached answers sold at the full price, so a cache hit would cost far more than the fee.
+    h = await harness({ redis: conn(), wallets, cacheMultiplier: '1' });
+  });
+  afterAll(async () => {
+    await h.close();
+    for (const c of conns) c.disconnect();
+  });
+
+  it('with fallback off the cache never answers: the hold is the fee and so is the charge', async () => {
+    await admin.del(walletKey(wallets.a), walletHoldsKey(wallets.a));
+    await admin.hset(walletKey(wallets.a), 'balance', usdToUnits('1'), 'version', 1, 'held', 0);
+    const body = { ...chat(), temperature: 0, messages: [{ role: 'user', content: randomUUID() }] };
+    await reset(h);
+    for (let i = 0; i < 2; i++) {
+      const res = await ask(h, 'a', body);
+      expect(res.status).toBe(200);
+      // Served by the customer's own key both times, never from the platform cache.
+      expect(res.headers.get('x-dirouter-cache')).toBeNull();
+      expect(res.headers.get('x-dirouter-byok')).toBe('true');
+      const answer = (await res.json()) as { usage: { cost_usd: string } };
+      const event = await eventOf(h, res.headers.get('x-request-id'));
+      expect(event.cacheHit).not.toBe(true);
+      expect(parseUsd(event.chargeUsd ?? '0')).toBe(byokFeeUnits(normalPrice(event, '0.8'), FEE));
+      expect(answer.usage.cost_usd).toBe(event.chargeUsd);
+    }
+    expect(await calls(h)).toEqual({ [SECRET.a]: 2 });
+  });
+
+  it('with fallback on the reservation covers the platform price, so the cache may answer', async () => {
+    await admin.del(walletKey(wallets.c), walletHoldsKey(wallets.c));
+    await admin.hset(walletKey(wallets.c), 'balance', usdToUnits('1'), 'version', 1, 'held', 0);
+    const body = { ...chat(), temperature: 0, messages: [{ role: 'user', content: randomUUID() }] };
+    // C's key fails upstream; the platform serves the first request and it is cached.
+    const first = await ask(h, 'c', body);
+    expect(first.status).toBe(200);
+    await first.text();
+    const second = await ask(h, 'c', body);
+    expect(second.status).toBe(200);
+    expect(second.headers.get('x-dirouter-cache')).toBe('exact');
+    const answer = (await second.json()) as { usage: { cost_usd: string } };
+    const event = await eventOf(h, second.headers.get('x-request-id'));
+    expect(event.cacheHit).toBe(true);
+    expect(answer.usage.cost_usd).toBe(event.chargeUsd);
   });
 });
