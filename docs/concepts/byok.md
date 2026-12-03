@@ -81,7 +81,7 @@ A twin carries nothing of the platform's own credentials either: it gets the cus
 - **Response cache.** A cached answer is sold at the platform's price times `sale.cacheMultiplier`, never at the fee. So the exact and semantic caches answer a BYOK request only when the platform may still serve it (a key with fallback on and a platform candidate left): then the reservation already covers the full price. With fallback off, or no platform candidate, the reservation is the fee only and the cache is not consulted: the customer's own key serves the request, for the fee. Either way the cost returned to the client and the usage event are the same charge.
 - A request that fell back to the platform is an ordinary request: full cost, full charge, no `byok` mark. Its attempts in the request log show the customer key first.
 - The optional cost in the answer and the lookup endpoint ([request cost](../gateway/request-cost.md)) return the fee for such requests.
-- Budgets in dollars count cost, so customer-key requests add nothing to them; rate limits and token budgets apply as usual.
+- Budgets in dollars count cost, so customer-key requests add nothing to them, on chat and on the metered paths (embeddings, media) alike: the fee is revenue, not spend. Rate limits and token budgets apply as usual.
 - **Usage.** `GET /orgs/:orgId/usage` (the portal's usage page) has a `byok` block (`requests`, `inputTokens`, `outputTokens`, `feeUsd`) for the range, and recent requests served by an own key are marked `byok: true`. The fee is part of the totals; the block shows that part on its own.
 - In the profit report these requests appear with cost 0 and the fee as revenue.
 

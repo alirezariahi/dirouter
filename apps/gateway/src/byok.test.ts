@@ -89,6 +89,8 @@ async function harness(
     cacheMultiplier?: string;
     /** Sticky sessions on the `both` combo, keyed by `x-dirouter-session`. */
     sticky?: boolean;
+    /** A daily dollar budget on every virtual key. */
+    keyBudgetUsd?: string;
   } = {},
 ): Promise<Harness> {
   const mock = buildMock();
@@ -167,6 +169,13 @@ async function harness(
       expiresAt: null,
       ...(org === 'a' ? { priceMultiplier: '0.8' } : {}),
       ...(options.wallets?.[org] ? { walletId: options.wallets[org] } : {}),
+      ...(options.keyBudgetUsd
+        ? {
+            budgets: [
+              { id: `kb-${org}-${randomUUID()}`, period: 'daily', limitUsd: options.keyBudgetUsd },
+            ],
+          }
+        : {}),
     })),
     settings: {
       ...(options.globalProxyUrl ? { proxy: { url: options.globalProxyUrl } } : {}),
@@ -1112,5 +1121,51 @@ describe.skipIf(!VALKEY_URL)('BYOK and the platform response cache on real Valke
     const event = await eventOf(h, second.headers.get('x-request-id'));
     expect(event.cacheHit).toBe(true);
     expect(answer.usage.cost_usd).toBe(event.chargeUsd);
+  });
+});
+
+describe.skipIf(!VALKEY_URL)('BYOK and dollar budgets on real Valkey', () => {
+  let h: Harness;
+  let redis: Redis;
+  beforeAll(async () => {
+    redis = new Redis(VALKEY_URL ?? '', { maxRetriesPerRequest: 1 });
+    // A dollar budget far below one request's price on every key.
+    h = await harness({ redis, keyBudgetUsd: '0.00000001' });
+  });
+  afterAll(async () => {
+    await h.close();
+    redis.disconnect();
+  });
+
+  // Dollar budgets count what a request costs the platform (docs/concepts/byok.md, Billing). A
+  // customer key costs the platform nothing, so the fee is not counted, on chat and on the
+  // metered paths (embeddings, media) alike: the two paths record the same `costUsd` 0.
+  it('the BYOK fee counts toward no dollar budget, on chat and on embeddings alike', async () => {
+    const asks = [
+      () => ask(h, 'a', chat()),
+      () => ask(h, 'a', { model: 'embed', input: 'mine' }, '/v1/embeddings'),
+    ];
+    for (const send of asks)
+      for (let i = 0; i < 3; i++) {
+        const res = await send();
+        expect(res.status).toBe(200);
+        expect(res.headers.get('x-dirouter-byok')).toBe('true');
+        await res.text();
+        const event = await eventOf(h, res.headers.get('x-request-id'));
+        expect(event.costUsd).toBe('0');
+        expect(parseUsd(event.chargeUsd ?? '0')).toBeGreaterThan(0n);
+      }
+    // The platform's own traffic costs something and uses the same budget up at once.
+    const first = await ask(h, 'platform', chat());
+    expect(first.status).toBe(200);
+    await first.text();
+    const deadline = Date.now() + 5_000;
+    let refused = false;
+    while (!refused && Date.now() < deadline) {
+      const res = await ask(h, 'platform', chat());
+      await res.text();
+      refused = res.status === 429;
+    }
+    expect(refused).toBe(true);
   });
 });
