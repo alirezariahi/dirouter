@@ -42,7 +42,7 @@ A request is charged once. The charge takes the wallet's row lock first and then
 
 The gateway reserves credit in Valkey before it calls a provider (see `packages/contracts/src/wallet.ts`). The wallet hash carries a `grants` field next to `balance`: a JSON array of `[units, expiresAtMs or 0, [modelId, …]]`, one entry per grant with a condition. For the reservation:
 
-- a grant whose expiry time has passed pays nobody, even if the worker has not posted the expiry yet;
+- a grant whose expiry time has passed pays nobody, even if the worker has not posted the expiry yet. Batches and video tasks are charged when they end, so for them a grant that expires before their hold runs out (the batch's completion window plus an hour, six hours for a video) does not count either: the worker would no longer let it pay;
 - a grant with a model list pays a request only when the list contains **all** models the request may land on (its routing candidates). A request with fallbacks to a model outside the list cannot count on that credit;
 - everything else (plain credit, the allowance, grants limited only by a date) pays any request.
 

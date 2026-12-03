@@ -229,10 +229,16 @@ async function create(req: FastifyRequest, reply: FastifyReply, deps: JobsDeps) 
     );
   // Prepaid wallet: a hold of the worst case until the task ends.
   if (key.walletId && deps.wallets) {
-    // Credit limited to some models (card 35.2) only counts when it allows every candidate.
-    const hold = await deps.wallets.reserve(key.walletId, id, worst.toFixed(8), TASK_HOLD_MS, [
-      ...new Set(candidates.map((c) => c.model.id)),
-    ]);
+    // Credit limited to some models (card 35.2) only counts when it allows every candidate, and
+    // credit that expires before the task can end does not count: it is charged when it ends.
+    const hold = await deps.wallets.reserve(
+      key.walletId,
+      id,
+      worst.toFixed(8),
+      TASK_HOLD_MS,
+      [...new Set(candidates.map((c) => c.model.id))],
+      Date.now() + TASK_HOLD_MS,
+    );
     if (!hold.ok) {
       deps.metrics?.reject('wallet', hold.unavailable ? 'unavailable' : 'insufficient');
       throw new DiRouterError('insufficient_credit', {

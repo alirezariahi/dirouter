@@ -291,6 +291,25 @@ describe('video tasks', () => {
     },
   );
 
+  it.skipIf(!VALKEY_URL)(
+    'a video is not held against credit that expires before the task can end',
+    async () => {
+      const redis = limiterRedis;
+      if (!redis) throw new Error('no Valkey');
+      // All the credit expires in an hour; a task is charged when it ends, up to hours later.
+      await redis.del(walletKey(WALLET_ID), walletHoldsKey(WALLET_ID));
+      await redis.hset(walletKey(WALLET_ID), 'balance', usdToUnits('2'), 'version', 1, 'held', 0);
+      await redis.hset(
+        walletKey(WALLET_ID),
+        'grants',
+        JSON.stringify([[usdToUnits('2'), Date.now() + 3_600_000, []]]),
+      );
+      const res = await create({ model: 'sora-2', prompt: 'a lighthouse', seconds: 4 }, WALLET_KEY);
+      expect(res.status).toBe(402);
+      await res.text();
+    },
+  );
+
   it('runs on the fal queue too; the video is fetched from the CDN without the key', async () => {
     const res = await create({ model: 'veo', prompt: 'waves', seconds: 6 });
     expect(res.status).toBe(200);

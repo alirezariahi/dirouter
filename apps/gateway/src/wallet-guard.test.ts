@@ -269,6 +269,31 @@ describe.skipIf(!VALKEY_URL)('wallet reservations on real Valkey', () => {
     expect((await guard.reserve(walletId, 'plain', '1')).ok).toBe(true);
   });
 
+  it('a hold whose charge comes later leaves out credit that expires before then', async () => {
+    const redis = conn();
+    const walletId = `w-${randomUUID()}`;
+    const now = 1_800_000_000_000;
+    // 1 plain and 4 that expire in an hour.
+    await fund(redis, walletId, '5');
+    await redis.hset(
+      walletKey(walletId),
+      'grants',
+      JSON.stringify([[usdToUnits('4'), now + 3_600_000, []]]),
+    );
+    const guard = new WalletGuard({ redis, logger, failMode: () => 'open', clock: () => now });
+    // Charged within the hour: the grant pays.
+    expect((await guard.reserve(walletId, 'soon', '2', 60_000, [], now + 60_000)).ok).toBe(true);
+    guard.settle(walletId, 'soon', '0');
+    await expect.poll(() => redis.hget(walletKey(walletId), 'held'), { timeout: 5_000 }).toBe('0');
+    // A batch charged up to a day later: the grant will have expired, only the plain 1 counts.
+    expect(
+      await guard.reserve(walletId, 'batch', '2', 86_400_000, [], now + 86_400_000),
+    ).toMatchObject({ ok: false, availableUsd: '1.00000000' });
+    expect(
+      (await guard.reserve(walletId, 'batch-1', '1', 86_400_000, [], now + 86_400_000)).ok,
+    ).toBe(true);
+  });
+
   it('an unknown wallet has no credit', async () => {
     const guard = new WalletGuard({ redis: conn(), logger, failMode: () => 'open' });
     expect(await guard.reserve(`missing-${randomUUID()}`, 'r', '0.01')).toMatchObject({

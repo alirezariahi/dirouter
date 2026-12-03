@@ -105,6 +105,12 @@ export class WalletGuard {
      * counts when it allows all of them. Without it such credit is never reserved against.
      */
     modelIds: readonly string[] = [],
+    /**
+     * The latest time (epoch ms) the charge may be posted at, when that is later than now: a batch
+     * or a video task is charged when it ends, and the worker only lets a credit grant pay if it
+     * was still valid then. Grants that expire before this time are not reserved against.
+     */
+    chargedByMs?: number,
   ): Promise<WalletReservation> {
     const redis = this.#redis;
     // Single node without Valkey: nothing to reserve against; the worker still debits the ledger.
@@ -118,7 +124,7 @@ export class WalletGuard {
           requestId,
           units,
           this.#now() + holdMs,
-          this.#now(),
+          Math.max(this.#now(), chargedByMs ?? 0),
           [...new Set(modelIds)].join(','),
         ),
         this.#timeoutMs,

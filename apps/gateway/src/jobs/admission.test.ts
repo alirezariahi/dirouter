@@ -118,11 +118,18 @@ describe('job admission', () => {
       },
     );
     await admitJob(deps, config(), { ...key, walletId: 'w' }, { ...input, id: 'job-2' });
-    expect(holds).toEqual([
+    // The job is charged when it ends, at most `holdMs` from now: credit that expires before
+    // then is not reserved against.
+    const by = (h: unknown[]) => h[5] as number;
+    expect(holds.map((h) => h.slice(0, 5))).toEqual([
       ['w', 'job-1', '0', 1_000, ['m-a', 'm-b']],
       // No candidates, no model: such credit is never counted.
       ['w', 'job-2', '0', 1_000, []],
     ]);
+    for (const h of holds) {
+      expect(by(h)).toBeGreaterThanOrEqual(Date.now() + 1_000 - 5_000);
+      expect(by(h)).toBeLessThanOrEqual(Date.now() + 1_000);
+    }
   });
 
   it('keeps the old call shape (no candidates) working', async () => {

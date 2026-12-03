@@ -21,6 +21,7 @@ export interface JobAdmission {
   what: string;
   /** The most the job may cost; a function gets the candidates left after the budgets. */
   worstUsd: string | ((candidates: Candidate[]) => string);
+  /** How long the hold lasts; the job is charged before it runs out. */
   holdMs: number;
   /** The routed candidates; their model, provider and credential budgets and quotas apply. */
   candidates?: readonly Candidate[];
@@ -62,9 +63,16 @@ export async function admitJob(
   if (key.walletId && deps.wallets) {
     // Credit limited to some models (card 35.2) only counts when it allows every candidate; a
     // job without candidates (no model) is never paid by such credit.
-    const hold = await deps.wallets.reserve(key.walletId, input.id, worstUsd, input.holdMs, [
-      ...new Set(candidates.map((c) => c.model.id)),
-    ]);
+    // The job is charged when it ends, at the latest when its hold runs out: a credit grant that
+    // expires before then would no longer pay (the worker checks the grant at that time).
+    const hold = await deps.wallets.reserve(
+      key.walletId,
+      input.id,
+      worstUsd,
+      input.holdMs,
+      [...new Set(candidates.map((c) => c.model.id))],
+      Date.now() + input.holdMs,
+    );
     if (!hold.ok) {
       deps.metrics?.reject('wallet', hold.unavailable ? 'unavailable' : 'insufficient');
       throw new DiRouterError('insufficient_credit', {
