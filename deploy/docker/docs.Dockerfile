@@ -28,6 +28,9 @@ RUN pnpm turbo run build --filter=@dirouter/docs
 
 FROM nginxinc/nginx-unprivileged:1.29-alpine AS runtime
 USER root
+# CI passes a new value on every run, so a cached layer never hides a fixed OS package from
+# the image scan; local builds leave it empty and keep their cache.
+ARG OS_PACKAGES_REFRESH=
 RUN apk upgrade --no-cache
 USER 101
 COPY deploy/docker/nginx/docs.conf /etc/nginx/conf.d/default.conf

@@ -232,6 +232,7 @@ jobs:
           build-args: |
             APP=${{ matrix.app }}
             ${{ matrix.port != '' && format('PORT={0}', matrix.port) || '' }}
+            OS_PACKAGES_REFRESH=${{ github.run_id }}
           platforms: linux/${{ matrix.arch }}
           load: true
           tags: ${{ steps.meta.outputs.tags }}
@@ -279,6 +280,7 @@ jobs:
           build-args: |
             APP=${{ matrix.app }}
             ${{ matrix.port != '' && format('PORT={0}', matrix.port) || '' }}
+            OS_PACKAGES_REFRESH=${{ github.run_id }}
           platforms: linux/${{ matrix.arch }}
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=${{ steps.image.outputs.name }},push-by-digest=true,name-canonical=true,push=true

@@ -18,6 +18,9 @@ COPY --from=prune /repo/out/json/ .
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm install --frozen-lockfile --filter=@dirouter/db
 COPY --from=prune /repo/out/full/packages/db/prisma ./packages/db/prisma
+# CI passes a new value on every run, so a cached layer never hides a fixed OS package from
+# the image scan; local builds leave it empty and keep their cache.
+ARG OS_PACKAGES_REFRESH=
 # Only the Prisma CLI runs here: drop the package managers and pick up fixed OS packages.
 RUN apk upgrade --no-cache \
  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \

@@ -54,6 +54,9 @@ FROM node:${NODE_VERSION}-alpine AS node
 FROM alpine:3.22 AS runtime
 ARG APP
 ARG PORT=8080
+# CI passes a new value on every run, so a cached layer never hides a fixed OS package from
+# the image scan; local builds leave it empty and keep their cache.
+ARG OS_PACKAGES_REFRESH=
 # Alpine fixes (OpenSSL, busybox) land in the repository before a new base tag: take them, as the
 # other images do, so the High gate on the image scan does not trip on the base.
 RUN apk upgrade --no-cache \
