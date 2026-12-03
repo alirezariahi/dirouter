@@ -28,6 +28,16 @@ POST /api/v1/orgs/{orgId}/wallet/payments
 
 With a 25% coupon the customer is charged 15 (`amountUsd` of the payment, in the provider's currency) and `discountUsd` is 5. When the provider confirms the payment, one ledger transaction (`payment:<id>`) credits the wallet with 20, debits `funding` by 15 and `promo` by 5. The 15 is plain balance; the 5 is a [credit grant](credit-grants.md) with source `coupon`: it is spent before the paid credit and can never be [refunded](refunds.md) as money. A refund of the payment is limited to the 15 that was paid.
 
+### Refunding a top-up paid with a coupon
+
+The discount does not survive a refund. A refund takes **the same share of the discount** back as of the payment, out of the coupon's grant, and returns it to `promo` in the refund's own ledger transaction (`refund:<id>`: wallet −(refund + share), `funding` +refund, `promo` +share). Refunding 6 of the 15 takes 2 of the 5 with it; refunding all 15 takes all 5, and the wallet is back where it was before the top-up. The last refund of a payment takes whatever the grant still holds, so rounding leaves nothing behind.
+
+A part of the discount that has **already been spent** cannot be taken back, so the matching share of the payment cannot be refunded: with 2 of the 5 spent, at most `3 × 15 / 5 = 9` goes back, and the 6 that stay in the wallet keep the discount they were bought with. When the whole discount is spent the payment cannot be refunded at all (`blocked` in the refund quote says so). The limit is checked again inside the refund's transaction, so a discount spent between a request and its approval refuses the approval.
+
+If the provider refuses the refund, the reversal puts the money and the share of the discount back.
+
+The **use of the coupon stays counted** after a refund, also a full one: `redemptions` is not lowered and the same organization cannot use the code again beyond `perOrganization`. There is no operator setting to release it.
+
 A coupon cannot be combined with a credit package. The top-up limits apply to the credit asked for.
 
 `GET /orgs/{orgId}/wallet/coupons/check?code=…&amountUsd=…` returns `discountUsd` and `payUsd` without starting a payment. Unknown, switched-off, expired and used-up codes get the same answer, so codes cannot be probed.

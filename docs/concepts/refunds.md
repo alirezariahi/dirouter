@@ -9,6 +9,7 @@ A refund returns money for one wallet top-up (a payment of card 19.2). Only **un
 - The wallet's **plain balance** is the first limit: the balance minus what its [credit grants](credit-grants.md) hold and minus the gateway's open reservations. Credit given as a grant (gift credit with an expiry date, a package bonus, a referral reward) is never refundable.
 - Of the plain balance, only the customer's own **paid credit** can go back (see below).
 - A refund of a payment is also limited to what was paid for it and not yet refunded. Several partial refunds of one payment are possible; together they never exceed the payment.
+- A top-up paid with a **coupon** (card 35.5) gives the same share of its discount back to `promo` with every refund; where the discount has been spent, that share of the payment cannot be refunded. See [coupons](coupons-referrals.md#refunding-a-top-up-paid-with-a-coupon).
 - A **package purchase** (card 35.2) is refunded only in full and only while its grant is untouched and not expired. The whole grant is taken back: the price returns to the customer, the bonus to the `promo` account.
 
 ### Given credit is not refundable

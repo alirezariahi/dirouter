@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { couponDiscount } from './coupons.js';
+import { couponDiscount, couponRefundableUnits, couponRevokeUnits } from './coupons.js';
 import { coverRewardDebt, referralReward } from './referrals.js';
 
 describe('coupon discount (card 35.5)', () => {
@@ -39,6 +39,45 @@ describe('coupon discount (card 35.5)', () => {
     expect(usd(couponDiscount(percent('100'), '10'))).toBe('9.50000000');
     expect(usd(couponDiscount(amount('50'), '10'))).toBe('9.50000000');
     expect(usd(couponDiscount(amount('50'), '0.4'))).toBe('0.00000000');
+  });
+});
+
+describe('refund of a coupon top-up (card 35.5)', () => {
+  // A top-up of 20 with a 25% coupon: 15 paid, 5 of discount in the grant.
+  const topup = { paidUsd: '15', discountUsd: '5', grantRemainingUsd: '5', leftUsd: '15' };
+  const usd = (units: bigint | null) => (units === null ? null : (Number(units) / 1e8).toFixed(8));
+
+  it('with nothing spent everything paid is refundable and takes its share of the discount', () => {
+    expect(usd(couponRefundableUnits(topup))).toBe('15.00000000');
+    expect(usd(couponRevokeUnits({ ...topup, refundUsd: '6' }))).toBe('2.00000000');
+    expect(usd(couponRevokeUnits({ ...topup, refundUsd: '15' }))).toBe('5.00000000');
+  });
+
+  it('the last refund takes what the grant still holds, so rounding leaves nothing behind', () => {
+    // Three refunds of 5: a third of the discount each, rounded down twice.
+    const third = couponRevokeUnits({ ...topup, refundUsd: '5' });
+    expect(usd(third)).toBe('1.66666666');
+    const last = couponRevokeUnits({
+      ...topup,
+      grantRemainingUsd: '1.66666668',
+      leftUsd: '5',
+      refundUsd: '5',
+    });
+    expect(usd(last)).toBe('1.66666668');
+  });
+
+  it('a spent part of the discount keeps the same share of the payment from being refunded', () => {
+    const spent = { ...topup, grantRemainingUsd: '3' };
+    expect(usd(couponRefundableUnits(spent))).toBe('9.00000000');
+    expect(usd(couponRevokeUnits({ ...spent, refundUsd: '9' }))).toBe('3.00000000');
+    expect(couponRevokeUnits({ ...spent, refundUsd: '9.00000300' })).toBeNull();
+    expect(usd(couponRefundableUnits({ ...topup, grantRemainingUsd: '0' }))).toBe('0.00000000');
+  });
+
+  it('a payment without a discount is not limited', () => {
+    const plain = { paidUsd: '15', discountUsd: '0', grantRemainingUsd: '0', leftUsd: '4' };
+    expect(usd(couponRefundableUnits(plain))).toBe('4.00000000');
+    expect(usd(couponRevokeUnits({ ...plain, refundUsd: '4' }))).toBe('0.00000000');
   });
 });
 

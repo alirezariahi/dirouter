@@ -337,6 +337,123 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)(
       expect(await ledgerOk()).toMatchObject({ ok: true, totalUsd: '0.00000000' });
     });
 
+    it('refunding a coupon top-up takes the same share of the discount back', async () => {
+      await t.db.$executeRawUnsafe('TRUNCATE coupon_redemptions, coupons CASCADE');
+      const created = await admin('POST', 'coupons', {
+        code: 'QUARTER',
+        kind: 'percent',
+        percent: '25',
+      });
+      expect(created.status).toBe(201);
+      /** A fresh customer that topped up 20 with the coupon: 15 paid, 5 from promo as a grant. */
+      const couponCustomer = async () => {
+        const org = `org_refund_${String(++n)}`;
+        const token = await t.customer(org);
+        const paid = await t.pay(org, token, {
+          provider: 'stripe',
+          amountUsd: '20',
+          couponCode: 'QUARTER',
+        });
+        expect(paid.status).toBe('succeeded');
+        const wallet = await t.db.wallet.findUniqueOrThrow({ where: { organizationId: org } });
+        return { org, token, paymentId: paid.paymentId, walletId: wallet.id };
+      };
+      const discountLeft = async (paymentId: string) =>
+        (
+          await t.db.creditGrant.findFirstOrThrow({
+            where: { source: 'coupon', sourceRef: paymentId },
+          })
+        ).remainingUsd.toFixed(8);
+      const legs = async (transactionId: string | null) =>
+        Object.fromEntries(
+          (await t.db.walletEntry.findMany({ where: { transactionId: transactionId ?? '' } })).map(
+            (e) => [e.walletId, e.amountUsd.toFixed(8)],
+          ),
+        );
+      const promo = async () =>
+        (
+          await t.db.walletEntry.aggregate({
+            where: { walletId: SYSTEM_WALLETS.promo },
+            _sum: { amountUsd: true },
+          })
+        )._sum.amountUsd?.toFixed(8) ?? '0.00000000';
+
+      // Nothing spent: a part of the payment takes the same part of the discount with it.
+      const promoBefore = await promo();
+      const c = await couponCustomer();
+      expect(await t.balance(c.org)).toBe('20.00000000');
+      expect((await quote(c.org, c.token, c.paymentId)).refundableUsd).toBe('15.00000000');
+      const part = await refundByOperator({ paymentId: c.paymentId, amountUsd: '6' });
+      expect(part.body).toMatchObject({ status: 'succeeded', amountUsd: '6.00000000' });
+      expect(await legs(part.body.transactionId)).toEqual({
+        [c.walletId]: '-8.00000000',
+        [SYSTEM_WALLETS.funding]: '6.00000000',
+        [SYSTEM_WALLETS.promo]: '2.00000000',
+      });
+      expect(await t.balance(c.org)).toBe('12.00000000');
+      expect(await discountLeft(c.paymentId)).toBe('3.00000000');
+      // The rest of the payment: the rest of the discount. Promo has everything back.
+      const rest = await refundByOperator({ paymentId: c.paymentId });
+      expect(rest.body).toMatchObject({ status: 'succeeded', amountUsd: '9.00000000' });
+      expect(await t.balance(c.org)).toBe('0.00000000');
+      expect(await discountLeft(c.paymentId)).toBe('0.00000000');
+      expect(await promo()).toBe(promoBefore);
+      // The use of the coupon stays counted: a refund does not hand it out again.
+      expect(
+        (await t.db.coupon.findUniqueOrThrow({ where: { code: 'QUARTER' } })).redemptions,
+      ).toBe(1);
+      const again = await t.call('POST', `orgs/${c.org}/wallet/payments`, c.token, {
+        provider: 'stripe',
+        amountUsd: '20',
+        couponCode: 'QUARTER',
+      });
+      expect(again.status).toBe(409);
+
+      // 2 of the discount is spent (grants pay first): that share of the payment, 6, stays.
+      const d = await couponCustomer();
+      await spend(d.walletId, '2');
+      expect(await discountLeft(d.paymentId)).toBe('3.00000000');
+      expect((await quote(d.org, d.token, d.paymentId)).refundableUsd).toBe('9.00000000');
+      const tooMuch = await refundByOperator({ paymentId: d.paymentId, amountUsd: '15' });
+      expect(tooMuch.status).toBe(422);
+      const most = await refundByOperator({ paymentId: d.paymentId });
+      expect(most.body).toMatchObject({ status: 'succeeded', amountUsd: '9.00000000' });
+      expect(await legs(most.body.transactionId)).toEqual({
+        [d.walletId]: '-12.00000000',
+        [SYSTEM_WALLETS.funding]: '9.00000000',
+        [SYSTEM_WALLETS.promo]: '3.00000000',
+      });
+      expect(await t.balance(d.org)).toBe('6.00000000');
+      expect(await quote(d.org, d.token, d.paymentId)).toMatchObject({
+        refundableUsd: '0.00000000',
+        blocked:
+          'the discount of the coupon used for this payment has been spent, so the payment cannot be refunded',
+      });
+      expect((await refundByOperator({ paymentId: d.paymentId, amountUsd: '1' })).status).toBe(422);
+
+      // The discount is spent between a request and its approval: the approval is refused.
+      const e = await couponCustomer();
+      const asked = await t.json<RefundView>('POST', `orgs/${e.org}/wallet/refunds`, e.token, {
+        paymentId: e.paymentId,
+      });
+      expect(asked.body).toMatchObject({ status: 'pending', amountUsd: '15.00000000' });
+      await spend(e.walletId, '5');
+      const late = await admin<{ detail: string }>('POST', `refunds/${asked.body.id}/approve`, {});
+      expect(late.status).toBe(422);
+      expect(late.body.detail).toContain('the discount of the coupon');
+      expect(await t.balance(e.org)).toBe('15.00000000');
+
+      // The provider refuses: the money and the discount are both back where they were.
+      const f = await couponCustomer();
+      await fetch(`${t.mockUrl}/__payments/stripe/refunds/fail?count=1`, { method: 'POST' });
+      const refused = await refundByOperator({ paymentId: f.paymentId, amountUsd: '7.5' });
+      expect(refused.body).toMatchObject({ status: 'failed' });
+      expect(await t.balance(f.org)).toBe('20.00000000');
+      expect(await discountLeft(f.paymentId)).toBe('5.00000000');
+      expect((await quote(f.org, f.token, f.paymentId)).refundableUsd).toBe('15.00000000');
+      expect(await ledgerOk()).toMatchObject({ ok: true, totalUsd: '0.00000000' });
+    });
+
     it('a request waits for the operator outside the automatic window and is refunded at once inside it', async () => {
       const c = await paidCustomer('8');
       expect(await quote(c.org, c.token, c.paymentId)).toMatchObject({

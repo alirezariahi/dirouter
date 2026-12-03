@@ -5,6 +5,9 @@
  * customer pays 15 and `promo` pays 5. The 5 is credited as a grant (`source: coupon`), so it is
  * spent before the paid credit and can never be refunded as money.
  *
+ * A refund of such a top-up takes the same share of the discount back out of the grant and
+ * returns it to `promo` (`couponRevokeUnits`); the use of the coupon stays counted.
+ *
  * A use is counted when the payment succeeds, in the payment's own transaction, under a row lock
  * on the coupon: concurrent payments cannot take more uses than the coupon has. A payment that
  * arrives after the last use was taken is credited with what was paid, without the discount.
@@ -50,6 +53,48 @@ export function couponDiscount(coupon: CouponTerms, topupUsd: string): bigint {
   const most = topup - toUnits(MIN_PAYABLE_USD);
   if (discount > most) discount = most;
   return discount > 0n ? discount : 0n;
+}
+
+export interface CouponRefundInput {
+  /** What was paid for the top-up, and the discount the coupon added to it as a grant. */
+  paidUsd: string;
+  discountUsd: string;
+  /** What the coupon's grant still holds. */
+  grantRemainingUsd: string;
+  /** What of the payment has not been refunded yet. */
+  leftUsd: string;
+}
+
+/**
+ * The most of a coupon top-up that can still be refunded. A refund takes the same share of the
+ * discount back as of the payment, out of the coupon's grant; a part of the discount that was
+ * already spent cannot be taken back, so the matching share of the payment cannot be refunded.
+ * With nothing spent this is everything that is left of the payment.
+ */
+export function couponRefundableUnits(input: CouponRefundInput): bigint {
+  const paid = toUnits(input.paidUsd);
+  const discount = toUnits(input.discountUsd);
+  const left = toUnits(input.leftUsd);
+  if (discount <= 0n || paid <= 0n) return left;
+  const covered = (toUnits(input.grantRemainingUsd) * paid) / discount;
+  return covered < left ? covered : left;
+}
+
+/**
+ * The part of the coupon's grant a refund of `refundUsd` takes back: the same share of the
+ * discount, rounded down, and whatever the grant still holds when the refund completes the
+ * payment (so no fraction of the discount is left behind). Null when the grant no longer holds
+ * that much, i.e. when the refund is more than `couponRefundableUnits`.
+ */
+export function couponRevokeUnits(input: CouponRefundInput & { refundUsd: string }): bigint | null {
+  const paid = toUnits(input.paidUsd);
+  const discount = toUnits(input.discountUsd);
+  const remaining = toUnits(input.grantRemainingUsd);
+  const refund = toUnits(input.refundUsd);
+  if (discount <= 0n || paid <= 0n) return 0n;
+  const share = (discount * refund) / paid;
+  if (share > remaining) return null;
+  return refund >= toUnits(input.leftUsd) ? remaining : share;
 }
 
 export interface CouponQuote {

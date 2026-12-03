@@ -29,8 +29,11 @@
  * only while its grant is untouched; the grant is taken back with its bonus.
  */
 import {
+  couponRefundableUnits,
+  couponRevokeUnits,
   fromUnits,
   grantedUnits,
+  LedgerError,
   isRetryableTransactionError,
   issueCreditNote,
   type LedgerLeg,
@@ -107,6 +110,9 @@ const MANUAL_NEEDS_REFERENCE =
 const NOT_PAID_CREDIT =
   'the paid credit has been spent; the balance that is left was given, not paid, and cannot be refunded';
 
+const COUPON_SPENT =
+  'the discount of the coupon used for this payment has been spent, so the payment cannot be refunded';
+
 /** How often the debit transaction is run when the database rolls it back for a deadlock. */
 const DEBIT_ATTEMPTS = 4;
 
@@ -172,6 +178,27 @@ export class RefundsService {
   }
 
   /**
+   * The grant that holds the discount of a top-up paid with a coupon (card 35.5), with the
+   * figures the refund arithmetic needs. Null for a payment without a coupon, and for one that
+   * was credited without its discount because the coupon had no use left.
+   */
+  async #couponGrant(db: Db | Tx, payment: PaymentRow) {
+    if (!payment.couponId || payment.packageId) return null;
+    const grant = await db.creditGrant.findFirst({
+      where: { source: 'coupon', sourceRef: payment.id },
+    });
+    if (!grant) return null;
+    return {
+      id: grant.id,
+      terms: {
+        paidUsd: dec(payment.amountUsd),
+        discountUsd: dec(grant.amountUsd),
+        grantRemainingUsd: dec(grant.remainingUsd),
+      },
+    };
+  }
+
+  /**
    * How much of the payment can be refunded right now and how. `refundableUsd` is never more
    * than the wallet's unspent plain credit.
    */
@@ -218,14 +245,21 @@ export class RefundsService {
     // Of the plain balance only the customer's own paid money can go back: credit that was
     // given without conditions (a gift code, a manual credit) is spent last and never refunded.
     const cash = toUnits((await paidCreditLeft(this.db, organizationId)).leftUsd);
-    const refundable = [left, plain, cash].reduce((least, x) => (x < least ? x : least));
+    // A coupon's discount goes back with the payment; where it was spent, the payment stays.
+    const coupon = await this.#couponGrant(this.db, payment);
+    const withDiscount = coupon
+      ? couponRefundableUnits({ ...coupon.terms, leftUsd: fromUnits(left) })
+      : left;
+    const refundable = [withDiscount, plain, cash].reduce((least, x) => (x < least ? x : least));
     return view(
       refundable,
       refundable > 0n
         ? undefined
-        : plain > 0n && left > 0n
-          ? NOT_PAID_CREDIT
-          : 'no unspent credit to refund',
+        : left > 0n && withDiscount <= 0n
+          ? COUPON_SPENT
+          : plain > 0n && left > 0n
+            ? NOT_PAID_CREDIT
+            : 'no unspent credit to refund',
     );
   }
 
@@ -427,6 +461,45 @@ export class RefundsService {
       { walletId: SYSTEM_WALLETS.funding, amountUsd: fromUnits(amount) },
     ];
     let grantId: string | undefined;
+    /** What this refund takes out of the grant, so a reversal can put exactly that back. */
+    let grantTaken = 0n;
+    const coupon = await this.#couponGrant(tx, payment);
+    if (coupon) {
+      // The same share of the coupon's discount goes back to promo with the money.
+      const terms = { ...coupon.terms, leftUsd: fromUnits(paid - held.usd) };
+      const revoke = couponRevokeUnits({ ...terms, refundUsd: fromUnits(amount) });
+      if (revoke === null) {
+        const most = couponRefundableUnits(terms);
+        throw new DiRouterError('validation_failed', {
+          message:
+            most > 0n
+              ? `part of the coupon discount of this payment has been spent; at most USD ${fromUnits(most)} can be refunded`
+              : COUPON_SPENT,
+        });
+      }
+      if (revoke > 0n) {
+        // The ledger's own check is off for a debit that takes from a grant, so the paid part
+        // is checked here: it may only come out of the plain balance.
+        const [state] = await tx.$queryRaw<{ balance: string }[]>`
+          SELECT "balance_usd"::text AS "balance" FROM "wallets" WHERE "id" = ${walletId}`;
+        const plain = toUnits(state?.balance ?? '0') - (await grantedUnits(tx, walletId));
+        if (amount > plain)
+          throw new LedgerError(
+            'insufficient_funds',
+            `wallet ${walletId} has ${fromUnits(plain > 0n ? plain : 0n)} outside its credit grants, needs ${fromUnits(amount)}`,
+          );
+        legs = [
+          { walletId, amountUsd: fromUnits(-(amount + revoke)) },
+          { walletId: SYSTEM_WALLETS.funding, amountUsd: fromUnits(amount) },
+          { walletId: SYSTEM_WALLETS.promo, amountUsd: fromUnits(revoke) },
+        ];
+        grantId = coupon.id;
+        grantTaken = revoke;
+        await tx.$executeRaw`
+          UPDATE "credit_grants" SET "remaining_usd" = "remaining_usd" - ${fromUnits(revoke)}::numeric,
+                 "updated_at" = CURRENT_TIMESTAMP WHERE "id" = ${coupon.id}`;
+      }
+    }
     if (payment.packageId) {
       // The whole grant goes back: the price to funding, the bonus to promo.
       const grant = await this.#packageGrant(tx, payment);
@@ -443,6 +516,7 @@ export class RefundsService {
           : []),
       ];
       grantId = grant.id;
+      grantTaken = total;
       await tx.creditGrant.update({ where: { id: grant.id }, data: { remainingUsd: 0 } });
     }
     const posted = await postInTransaction(tx, {
@@ -455,7 +529,7 @@ export class RefundsService {
         paymentId: payment.id,
         currency: refund.currency,
         amountMinor: refund.amountMinor.toString(),
-        ...(grantId ? { grantId } : {}),
+        ...(grantId ? { grantId, grantTakenUsd: fromUnits(grantTaken) } : {}),
       },
       legs,
       ...(grantId ? { spendsGrants: true } : {}),
@@ -506,7 +580,10 @@ export class RefundsService {
         where: { id: refund.transactionId ?? '' },
         include: { entries: true },
       });
-      const grantId = (original.metadata as { grantId?: string }).grantId;
+      const { grantId, grantTakenUsd } = original.metadata as {
+        grantId?: string;
+        grantTakenUsd?: string;
+      };
       const posted = await postInTransaction(tx, {
         kind: 'refund',
         idempotencyKey: `refund-reversal:${refund.id}`,
@@ -517,8 +594,16 @@ export class RefundsService {
           amountUsd: fromUnits(-toUnits(dec(e.amountUsd))),
         })),
       });
-      // A package's grant holds its credit again.
-      if (grantId)
+      // The grant holds again what the refund took from it: a package's whole credit, or the
+      // share of a coupon's discount. (Refunds posted before the amount was recorded were
+      // package refunds, which take everything.)
+      if (grantId && grantTakenUsd !== undefined)
+        await tx.$executeRaw`
+          UPDATE "credit_grants"
+             SET "remaining_usd" = "remaining_usd" + ${grantTakenUsd}::numeric,
+                 "updated_at" = CURRENT_TIMESTAMP
+           WHERE "id" = ${grantId}`;
+      else if (grantId)
         await tx.$executeRaw`
           UPDATE "credit_grants" SET "remaining_usd" = "amount_usd", "updated_at" = CURRENT_TIMESTAMP
            WHERE "id" = ${grantId}`;
