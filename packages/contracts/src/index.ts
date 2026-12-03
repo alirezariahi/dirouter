@@ -19,6 +19,7 @@ export * from './json-schema.js';
 export * from './budget.js';
 export * from './wallet.js';
 export * from './mcp.js';
+export * from './mcp-controls.js';
 export * from './plugins.js';
 export * from './breaker-state.js';
 export * from './upstream-balance.js';

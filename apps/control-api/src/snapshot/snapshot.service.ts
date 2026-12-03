@@ -39,6 +39,7 @@ import { keyModelScopeId, storedModelLimits } from '../keys/keys.service.js';
 import { ByokSettings } from '../byok/byok.service.js';
 import { fromDbPeriod } from '../limits/periods.js';
 import { storedSaleRules } from '../models/models.service.js';
+import { mcpControlsSnapshot } from '../mcp/controls-snapshot.js';
 import { storedQuotaWindows } from '../providers/provider-spend.service.js';
 import { CONFIG_CHANNEL, REBUILD_CHANNEL } from './channels.js';
 
@@ -812,6 +813,8 @@ export class SnapshotService implements OnModuleInit, OnModuleDestroy {
             },
           }
         : {}),
+      // Virtual MCP servers and the other tool controls (epic 38); absent while none is set.
+      ...(await mcpControlsSnapshot(db)),
     };
   }
 

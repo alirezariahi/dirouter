@@ -2224,10 +2224,35 @@ model McpToolCall {
   errorMessage    String?  @map("error_message")
   latencyMs       Int      @map("latency_ms")
   gatewayInstance String   @map("gateway_instance")
+  /// The virtual server (card 38.2) the call came through; null on /mcp.
+  virtualServerId String?  @map("virtual_server_id")
 
   @@index([organizationId, occurredAt])
   @@index([apiKeyId, occurredAt])
   @@map("mcp_tool_calls")
+}
+
+/// A virtual MCP server (card 38.2): a toolset curated from several upstream servers, served by the
+/// gateway at /mcp/v/<slug>. Like the call log it has no foreign keys: the tools name servers by
+/// id, and the gateway drops a tool whose server is gone.
+model McpVirtualServer {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  name           String
+  slug           String
+  description    String?
+  enabled        Boolean  @default(true)
+  /// [{ serverId, tool, alias?, description? }] (contracts `McpVirtualTool`).
+  tools          Json     @default("[]")
+  /// Who may use it: teams, projects and keys; all empty means every key of the organization.
+  teamIds        String[] @default([]) @map("team_ids")
+  projectIds     String[] @default([]) @map("project_ids")
+  apiKeyIds      String[] @default([]) @map("api_key_ids")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([organizationId, slug])
+  @@map("mcp_virtual_servers")
 }
 
 /// A coding-agent setup (card 20.5): tool, main model and the fast model for background tasks.

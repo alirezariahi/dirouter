@@ -39,6 +39,7 @@ import type { McpToolGuard } from '../guardrail-pipeline.js';
 import { tenantFetch } from '../upstream.js';
 import { maskArguments } from './mask.js';
 import { McpOAuthSession } from './oauth.js';
+import { listVirtualTools, resolveTool, toolsetOnly, virtualServerOf } from './toolset.js';
 import { CLIENT_PROTOCOL, McpUpstream, McpUpstreamError } from './upstream.js';
 
 const SUPPORTED_PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -156,6 +157,9 @@ export class McpGateway {
     // Notifications get no answer.
     if (message.id === undefined || message.id === null) return undefined;
     const id = message.id;
+    // A virtual server (card 38.2) is a toolset: no resources or prompts.
+    const toolsetAnswer = toolsetOnly(req, message.method, id);
+    if (toolsetAnswer) return toolsetAnswer;
     try {
       switch (message.method) {
         case 'initialize': {
@@ -182,7 +186,7 @@ export class McpGateway {
         case 'ping':
           return { jsonrpc: '2.0', id, result: {} };
         case 'tools/list':
-          return { jsonrpc: '2.0', id, result: { tools: await this.#listTools(config, key) } };
+          return { jsonrpc: '2.0', id, result: { tools: await this.#listTools(config, key, req) } };
         case 'tools/call':
           return { jsonrpc: '2.0', id, result: await this.#callTool(config, key, message, req) };
         case 'resources/list':
@@ -313,7 +317,20 @@ export class McpGateway {
     return lists.flat();
   }
 
-  async #listTools(config: LoadedConfig, key: VirtualKeyConfig): Promise<Tool[]> {
+  async #listTools(
+    config: LoadedConfig,
+    key: VirtualKeyConfig,
+    req: FastifyRequest,
+  ): Promise<Tool[]> {
+    const vs = virtualServerOf(req);
+    if (vs)
+      return (await listVirtualTools(vs, this.#servers(config, key.organizationId), key, (server) =>
+        this.#serverList(config, server, 'tools/list').catch((error: unknown) => {
+          this.stats.upstreamErrors++;
+          this.options.logger.warn({ err: error, server: server.slug }, 'MCP tools/list failed');
+          return [];
+        }),
+      )) as Tool[];
     const tools = await this.#gather(config, key, 'tools/list', (server, tool) => ({
       ...tool,
       name: `${server.slug}${MCP_TOOL_SEPARATOR}${String(tool.name)}`,
@@ -477,10 +494,10 @@ export class McpGateway {
       message.params?.arguments && typeof message.params.arguments === 'object'
         ? (message.params.arguments as Record<string, unknown>)
         : {};
-    const split = name.indexOf(MCP_TOOL_SEPARATOR);
-    const slug = split > 0 ? name.slice(0, split) : '';
-    const tool = split > 0 ? name.slice(split + MCP_TOOL_SEPARATOR.length) : '';
-    const server = this.#servers(config, key.organizationId).find((s) => s.slug === slug);
+    // `<server>__<tool>`, or an entry of the virtual server's toolset (card 38.2).
+    const vs = virtualServerOf(req);
+    const target = resolveTool(this.#servers(config, key.organizationId), vs, name);
+    const { server, slug, tool } = target;
     const started = Date.now();
     const record = (status: McpCallRecord['status'], errorMessage?: string) => {
       this.options.record?.({
@@ -496,10 +513,11 @@ export class McpGateway {
         ...(errorMessage ? { errorMessage: errorMessage.slice(0, 500) } : {}),
         latencyMs: Date.now() - started,
         gatewayInstance: this.options.instance,
+        ...(vs ? { virtualServerId: vs.id } : {}),
       });
     };
     // A tool outside the allowlist looks exactly like one that does not exist.
-    if (!server || !tool || !mcpToolAllowed(key.mcpTools, name)) {
+    if (!server || !tool || !mcpToolAllowed(key.mcpTools, target.qualified)) {
       if (server) {
         this.stats.denied++;
         record('denied');

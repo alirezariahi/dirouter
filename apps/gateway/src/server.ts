@@ -57,6 +57,7 @@ import { BudgetGuard } from './budget-guard.js';
 import { WalletGuard } from './wallet-guard.js';
 import { McpGateway } from './mcp/gateway.js';
 import { mcpToolGuard } from './guardrail-pipeline.js';
+import { virtualServerHandler } from './mcp/toolset.js';
 import { probeMcpServer } from './mcp/probe.js';
 import { A2aAgent } from './a2a/agent.js';
 import { RateLimiter } from './rate-limiter.js';
@@ -657,6 +658,16 @@ export function buildGateway(opts: GatewayOptions) {
     method: ['POST', 'GET', 'DELETE'],
     url: '/mcp',
     handler: (req, reply) => mcp.handle(req, reply),
+  });
+  // Virtual MCP servers (card 38.2): one endpoint per curated toolset.
+  app.route({
+    method: ['POST', 'GET', 'DELETE'],
+    url: '/mcp/v/:slug',
+    handler: virtualServerHandler({
+      store,
+      pepper: opts.pepper,
+      handle: (req, reply) => mcp.handle(req, reply),
+    }),
   });
   app.addHook('onClose', () => {
     mcp.close();

@@ -23,6 +23,8 @@ export const McpCallRecord = z.object({
   errorMessage: z.string().max(500).optional(),
   latencyMs: NonNegativeInt,
   gatewayInstance: z.string(),
+  /** The virtual server (card 38.2) the call came through; absent on /mcp. */
+  virtualServerId: z.string().optional(),
 });
 export type McpCallRecord = z.infer<typeof McpCallRecord>;
 

@@ -12,6 +12,7 @@ import { z } from 'zod';
 
 import { IsoDateTime, Slug, UsdAmount } from './common.js';
 import { GuardrailPolicy } from './guardrails.js';
+import { McpControls } from './mcp-controls.js';
 import { BodyCaptureRule, BodyCaptureSettings } from './request-body.js';
 import {
   AutoRoutingPolicyConfig,
@@ -931,6 +932,8 @@ export const ConfigSnapshot = z.object({
   routingPolicies: z.array(RoutingPolicyRule).default([]),
   /** Customers' own provider keys (card 35.8); absent while the operator keeps BYOK off. */
   byok: ByokConfig.optional(),
+  /** Virtual MCP servers and the other tool controls of epic 38; absent while none is set. */
+  mcpControls: McpControls.optional(),
 });
 export type ConfigSnapshot = z.infer<typeof ConfigSnapshot>;
 

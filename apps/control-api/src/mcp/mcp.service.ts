@@ -460,6 +460,7 @@ export class McpService {
       status: c.status,
       errorMessage: c.errorMessage,
       latencyMs: c.latencyMs,
+      virtualServerId: c.virtualServerId,
     }));
   }
 }
