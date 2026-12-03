@@ -20,6 +20,7 @@ import {
   offersContextEditing,
   withBeta,
   withContextEditing,
+  refusesContextEditing,
 } from './context-editing.js';
 import { buildGateway } from './server.js';
 import { sessionRequests } from './testing/claude-code-session.js';
@@ -158,6 +159,26 @@ describe('withContextEditing', () => {
   });
 });
 
+describe('refusesContextEditing', () => {
+  it('recognises a 400 about context management or its beta, and nothing else', () => {
+    for (const body of [
+      '{"type":"error","error":{"type":"invalid_request_error","message":"context_management: Extra inputs are not permitted"}}',
+      '{"type":"error","error":{"type":"invalid_request_error","message":"Unexpected value(s) `context-management-2025-06-27` for the `anthropic-beta` header. Please consult our documentation at docs.anthropic.com or try again without the header."}}',
+      '{"error":{"message":"context_management.edits.0.type: Input tag \'clear_tool_uses_20250919\' found using \'type\' does not match any of the expected tags"}}',
+      'context management is not supported on this endpoint',
+    ])
+      expect(refusesContextEditing(body)).toBe(true);
+    for (const body of [
+      '{"type":"error","error":{"type":"invalid_request_error","message":"messages.3: tool_use ids were found without tool_result blocks immediately after"}}',
+      '{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: 64000 > 32000, which is the maximum allowed"}}',
+      '{"type":"error","error":{"type":"invalid_request_error","message":"Unexpected value(s) `foo-2025-01-01` for the `anthropic-beta` header"}}',
+      'Bad request',
+      '',
+    ])
+      expect(refusesContextEditing(body)).toBe(false);
+  });
+});
+
 describe('context editing through the gateway (mock provider)', () => {
   const keyring = parseKeyring(generateKey());
   const pepper = 'p'.repeat(32);
@@ -216,8 +237,10 @@ describe('context editing through the gateway (mock provider)', () => {
         provider('an', 'sk-ant-mock'),
         // An endpoint that refuses context_management with a 400.
         provider('an-old', 'mock:no_context_management'),
+        // An endpoint that answers 400 to every request, for a reason of its own.
+        provider('an-bad', 'mock:status=400'),
       ],
-      models: [model('claude', 'an'), model('claude-old', 'an-old')],
+      models: [model('claude', 'an'), model('claude-old', 'an-old'), model('claude-bad', 'an-bad')],
       combos: [],
       aliases: [],
       virtualKeys: [
@@ -382,5 +405,16 @@ describe('context editing through the gateway (mock provider)', () => {
       400,
     );
     expect((await mockStats()).requests).toBe(1);
+  });
+
+  it('a 400 about something else is returned as it is, without a retry', async () => {
+    const request = sessionRequests(8, 'claude-bad').at(-1) ?? {};
+    const res = await messages(EDITING, request);
+    expect(res.status).toBe(400);
+    const stats = await mockStats();
+    // One call, with the configuration: the refusal was not about it, so nothing is resent.
+    expect(stats.requests).toBe(1);
+    expect(stats.byStatus).toEqual({ '400': 1 });
+    expect(stats.last[0]?.context_management).toBeDefined();
   });
 });

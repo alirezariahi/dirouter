@@ -135,7 +135,7 @@ import {
   readsCache,
 } from './cache-control.js';
 import { compressRequest } from './compress.js';
-import { withBeta, withContextEditing } from './context-editing.js';
+import { refusesContextEditing, withBeta, withContextEditing } from './context-editing.js';
 import { overflowPolicyFor, shortenForContext, TRUNCATION_HEADER } from './context-overflow.js';
 import {
   aliasPolicyFor,
@@ -1854,12 +1854,22 @@ async function runRoute(
     try {
       call = await send(up);
       // The provider refused the context editing the gateway added (card 43.2): the request is
-      // sent once more without it, exactly as it would have gone otherwise.
+      // sent once more without it, exactly as it would have gone otherwise. A 400 about anything
+      // else is the request's own error and is returned as it is.
       if (uneditedRequest && call.response.status === 400) {
-        const refusal = await readErrorBody(call.response, 500);
+        const refusal = await readErrorBody(call.response);
         call.done();
+        if (!refusesContextEditing(refusal))
+          return {
+            ok: false,
+            error: adapter.classifyError({
+              status: 400,
+              headers: call.response.headers,
+              body: refusal,
+            }),
+          };
         deps.logger.info(
-          { requestId, provider: candidate.provider.slug, refusal },
+          { requestId, provider: candidate.provider.slug, refusal: refusal.slice(0, 500) },
           'provider refused context editing; retrying without it',
         );
         call = await send(buildUpstream(uneditedRequest));
