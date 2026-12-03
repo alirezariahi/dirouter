@@ -118,9 +118,44 @@ Every new incident and every update is sent to the URL as a `POST` with this bod
 }
 ```
 
-`type` is `incident.created` or `incident.updated`. The `x-dirouter-signature` header is
-`sha256=` followed by the HMAC-SHA256 of the raw body with the subscription's secret, in hex.
-Verify it before trusting the request.
+`type` is `incident.created` or `incident.updated`. Verify the request before trusting it.
+
+Every delivery carries three headers:
+
+| header                 | content                                                                                   |
+| ---------------------- | ----------------------------------------------------------------------------------------- |
+| `x-dirouter-timestamp` | when this request was made, in seconds since the epoch                                    |
+| `x-dirouter-delivery`  | an id of this change of the incident (`dlv_…`)                                            |
+| `x-dirouter-signature` | `v1=` and the HMAC-SHA256, in hex, of `<timestamp>.<delivery>.<raw body>` with the secret |
+
+To verify a request:
+
+1. Compute the HMAC over the **raw** body exactly as received (before any JSON parsing), joined to
+   the two header values with dots, and compare it with the header in constant time.
+2. Refuse a timestamp more than five minutes away from your clock.
+3. Refuse a delivery id you have already handled (keep the ids of the last few minutes).
+
+The time and the id are part of what is signed, so a request somebody captured cannot be sent
+again later, or under another id.
+
+```js
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+function verify(headers, rawBody, secret) {
+  const timestamp = headers['x-dirouter-timestamp'];
+  const delivery = headers['x-dirouter-delivery'];
+  const expected = `v1=${createHmac('sha256', secret)
+    .update(`${timestamp}.${delivery}.${rawBody}`)
+    .digest('hex')}`;
+  const given = Buffer.from(headers['x-dirouter-signature'] ?? '');
+  const signed = given.length === expected.length && timingSafeEqual(given, Buffer.from(expected));
+  const fresh = Math.abs(Date.now() / 1000 - Number(timestamp)) <= 300;
+  return signed && fresh; // then check that `delivery` was not seen before
+}
+```
+
+The alert channels of the operator ([alerts](../alerts.md)) keep their older header,
+`x-dirouter-signature: sha256=<hmac of the body>`; the scheme above is used by the status page and customer notifications only.
 
 To unsubscribe, send the token:
 
@@ -132,10 +167,15 @@ curl -X POST https://admin.example.com/api/v1/portal/status/unsubscribe \
 Rules that protect the server and the receivers:
 
 - The URL goes through the same outbound policy as alert channels: in production it must use
-  HTTPS and resolve only to public addresses, and redirects are not followed.
-- One client address may create 5 subscriptions per hour; there can be at most 1000.
-- A URL can be subscribed once. Subscribing it again is refused, so nobody can replace another
-  subscriber's secret.
+  HTTPS and resolve only to public addresses. Every delivery checks again and connects to the
+  address it checked, so a name that resolves differently a moment later (DNS rebinding) gets
+  nowhere; a redirect is a failed delivery, not followed.
+- One client address may create 5 subscriptions per hour (counted before the host is looked up);
+  there can be at most 1000, and at most 3 for one host.
+- A URL is stored in one spelling: scheme and host in lower case, no default port, no fragment;
+  path and query as they were sent. The answer shows the stored form.
+- A URL can be subscribed once. Subscribing it again, in any spelling, is refused, so nobody can
+  replace another subscriber's secret.
 - A delivery is tried once, with a 10-second timeout. After 10 failed deliveries in a row the
   webhook is disabled; the operator sees it in **Subscribed webhooks** and can remove it.
 

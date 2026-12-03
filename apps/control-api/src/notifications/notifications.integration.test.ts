@@ -109,6 +109,14 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('customer notifications over HTTP'
     ).toBe(400);
     expect((await put({ webhookUrl: 'ftp://example.test/x' })).statusCode).toBe(400);
     expect((await put({ telegramChatId: 'not a chat' })).statusCode).toBe(422);
+    // A public channel name proves nothing about who owns the channel; only a numeric id is kept.
+    const named = await put({ telegramChatId: '@somebody_elses_channel' });
+    expect(named.statusCode).toBe(422);
+    expect(named.body).toContain('numeric chat id');
+    expect(
+      (await db.notificationPreference.findMany({ where: { telegramChatId: { startsWith: '@' } } }))
+        .length,
+    ).toBe(0);
     expect((await put({ lowBalanceUsd: '-1' })).statusCode).toBe(422);
 
     const saved = await put({

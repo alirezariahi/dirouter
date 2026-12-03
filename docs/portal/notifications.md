@@ -50,16 +50,61 @@ entirely, the inbox included.
 }
 ```
 
-With a secret set, the `x-dirouter-signature` header is `sha256=` followed by the HMAC-SHA256 of
-the raw body, in hex. The URL goes through the outbound policy of alert channels: in production it
-must use HTTPS and resolve to public addresses only, and redirects are not followed.
+Every delivery carries three headers:
+
+| header                 | content                                                                                                                  |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `x-dirouter-timestamp` | when this request was made, in seconds since the epoch                                                                   |
+| `x-dirouter-delivery`  | the notification's id; a retry of the same notification carries the same id                                              |
+| `x-dirouter-signature` | `v1=` and the HMAC-SHA256, in hex, of `<timestamp>.<delivery>.<raw body>` with the secret (absent when no secret is set) |
+
+To verify a request:
+
+1. Compute the HMAC over the **raw** body exactly as received (before any JSON parsing), joined to
+   the two header values with dots, and compare it with the header in constant time.
+2. Refuse a timestamp more than five minutes away from your clock.
+3. Refuse a delivery id you have already handled (keep the ids of the last few minutes).
+
+The time and the id are part of what is signed, so a request somebody captured cannot be sent
+again later, or under another id.
+
+```js
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+function verify(headers, rawBody, secret) {
+  const timestamp = headers['x-dirouter-timestamp'];
+  const delivery = headers['x-dirouter-delivery'];
+  const expected = `v1=${createHmac('sha256', secret)
+    .update(`${timestamp}.${delivery}.${rawBody}`)
+    .digest('hex')}`;
+  const given = Buffer.from(headers['x-dirouter-signature'] ?? '');
+  const signed = given.length === expected.length && timingSafeEqual(given, Buffer.from(expected));
+  const fresh = Math.abs(Date.now() / 1000 - Number(timestamp)) <= 300;
+  return signed && fresh; // then check that `delivery` was not seen before
+}
+```
+
+The alert channels of the operator ([alerts](../alerts.md)) keep their older header,
+`x-dirouter-signature: sha256=<hmac of the body>`; the scheme above is used by customer notifications and the status page only.
+
+The URL goes through the outbound policy of alert channels: in production it must use HTTPS and
+resolve to public addresses only. The request is sent to the address that was checked, so a name
+that resolves differently a moment later (DNS rebinding) gets nowhere, and a redirect is a failed
+delivery, not followed.
 
 ### Telegram
 
 1. The operator creates a bot with BotFather and sets its token as `NOTIFY_TELEGRAM_BOT_TOKEN` for
    the worker and control-api.
 2. The customer starts a conversation with the bot (or adds it to a group or channel) and enters
-   the chat id in the portal: a number such as `-1001234567890`, or `@channelname`.
+   the chat id in the portal: a number such as `-1001234567890`.
+
+Only a numeric chat id is accepted. A public name (`@channelname`) is refused, because typing a
+name does not prove that the channel is yours, and the bot would post one customer's notices into
+somebody else's channel. **Limit:** the chat id is not confirmed with a code yet, so a numeric id
+is taken as entered. The bot can only write to a chat where it was started or added, and a chat's
+numeric id is not public, which keeps this to chats the customer can already see; the operator
+should still use a bot that serves these notifications alone.
 
 If the token is not set, the portal shows the Telegram column as unavailable.
 

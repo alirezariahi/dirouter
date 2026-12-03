@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -23,6 +24,7 @@ import {
   postPinned,
   safePost,
   sendTestMessage,
+  signedWebhookHeaders,
   signWebhook,
   thresholdOf,
 } from './alerts.js';
@@ -880,5 +882,34 @@ describe('pinned outbound requests (DNS rebinding)', () => {
       error: 'HTTP 500',
     });
     expect(requests.at(-1)).toEqual({ url: 'http://mailpit:8025/x', addresses: undefined });
+  });
+});
+
+describe('signed webhooks of customer notifications and the status page', () => {
+  it('signs the time, the delivery id and the body together', () => {
+    const body = '{"type":"notification"}';
+    const headers = signedWebhookHeaders(body, 'whsec', 'ntf_1', 1_700_000_000_999);
+    expect(headers).toEqual({
+      'content-type': 'application/json',
+      'x-dirouter-timestamp': '1700000000',
+      'x-dirouter-delivery': 'ntf_1',
+      'x-dirouter-signature': `v1=${createHmac('sha256', 'whsec')
+        .update(`1700000000.ntf_1.${body}`)
+        .digest('hex')}`,
+    });
+    // Another time, another delivery or another body: another signature.
+    const signature = (h: Record<string, string>) => h['x-dirouter-signature'];
+    for (const other of [
+      signedWebhookHeaders(body, 'whsec', 'ntf_1', 1_700_000_060_000),
+      signedWebhookHeaders(body, 'whsec', 'ntf_2', 1_700_000_000_999),
+      signedWebhookHeaders(`${body} `, 'whsec', 'ntf_1', 1_700_000_000_999),
+    ])
+      expect(signature(other)).not.toBe(signature(headers));
+    // Without a secret the time and the id are still sent, and nothing claims to be a signature.
+    expect(signedWebhookHeaders(body, null, 'ntf_1', 1_700_000_000_999)).toEqual({
+      'content-type': 'application/json',
+      'x-dirouter-timestamp': '1700000000',
+      'x-dirouter-delivery': 'ntf_1',
+    });
   });
 });

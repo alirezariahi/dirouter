@@ -19,8 +19,9 @@
  * at most `MAX_ATTEMPTS` times; the inbox row exists either way.
  *
  * - email goes to the verified addresses of the organization's owners, never to a typed address;
- * - a webhook is a signed JSON POST through the outbound URL policy of alert channels, sent to
- *   the address the policy checked (`safePost`);
+ * - a webhook is a JSON POST signed over its time, delivery id and body
+ *   (`signedWebhookHeaders`), through the outbound URL policy of alert channels and sent to the
+ *   address the policy checked (`safePost`);
  * - Telegram is sent by the operator's bot (`NOTIFY_TELEGRAM_BOT_TOKEN`) to the customer's chat.
  */
 import { createHash } from 'node:crypto';
@@ -37,7 +38,12 @@ import {
 import { type Logger, prefixedId } from '@dirouter/shared';
 import type { Mailer } from '@dirouter/shared/mail';
 
-import { type PinnedPost, safePost, signWebhook, type UrlPolicyOptions } from './alerts.js';
+import {
+  type PinnedPost,
+  safePost,
+  signedWebhookHeaders,
+  type UrlPolicyOptions,
+} from './alerts.js';
 
 /** A customer "used" a model if it has usage of it within this many days. */
 export const USAGE_LOOKBACK_DAYS = 90;
@@ -432,12 +438,14 @@ async function send(
       return await safePost(
         preference.webhookUrl,
         {
-          headers: {
-            'content-type': 'application/json',
-            ...(preference.webhookSecret
-              ? { 'x-dirouter-signature': signWebhook(body, preference.webhookSecret) }
-              : {}),
-          },
+          // The notification id is the delivery id: a retry of the same notice carries the same
+          // one, so a receiver that already handled it can tell.
+          headers: signedWebhookHeaders(
+            body,
+            preference.webhookSecret,
+            row.id,
+            (deps.now ?? Date.now)(),
+          ),
           body,
           timeoutMs: deps.timeoutMs ?? 10_000,
         },

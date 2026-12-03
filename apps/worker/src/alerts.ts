@@ -688,6 +688,39 @@ export function signWebhook(body: string, secret: string): string {
   return `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`;
 }
 
+/**
+ * Headers of a webhook to a customer or a status subscriber (the scheme of the operator's alert
+ * channels, `sha256=<hmac of the body>`, is older and stays as it is).
+ *
+ * - `x-dirouter-timestamp`: seconds since the epoch when this request was made;
+ * - `x-dirouter-delivery`: an id that stays the same when the same event is sent again;
+ * - `x-dirouter-signature`: `v1=` and the HMAC-SHA256, in hex, of `<timestamp>.<delivery>.<body>`
+ *   with the receiver's secret (left out when there is none).
+ *
+ * The time and the id are inside the signature, so a captured request cannot be sent again later
+ * or relabelled: the receiver refuses an old timestamp and a delivery id it has already seen.
+ */
+export function signedWebhookHeaders(
+  body: string,
+  secret: string | null | undefined,
+  deliveryId: string,
+  nowMs = Date.now(),
+): Record<string, string> {
+  const timestamp = String(Math.floor(nowMs / 1000));
+  return {
+    'content-type': 'application/json',
+    'x-dirouter-timestamp': timestamp,
+    'x-dirouter-delivery': deliveryId,
+    ...(secret
+      ? {
+          'x-dirouter-signature': `v1=${createHmac('sha256', secret)
+            .update(`${timestamp}.${deliveryId}.${body}`)
+            .digest('hex')}`,
+        }
+      : {}),
+  };
+}
+
 function asRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : {};
 }

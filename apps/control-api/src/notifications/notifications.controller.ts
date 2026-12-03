@@ -39,11 +39,16 @@ export const PreferencesBody = z.object({
   events: z.partialRecord(z.enum(NOTIFY_EVENTS), EventPreference).optional(),
   webhookUrl: z.string().trim().min(1).max(2000).nullable().optional(),
   webhookSecret: z.string().max(200).nullable().optional(),
-  /** A numeric chat id, or `@channelname`. */
+  /**
+   * A numeric chat id. `@channelname` is refused: whoever types a public name does not have to
+   * own it, and the operator's bot would then post one customer's notices into somebody else's
+   * channel. A numeric id is not proof of ownership either (there is no confirmation step yet),
+   * but the bot can only write where it was started or added, and the id of a chat is not public.
+   */
   telegramChatId: z
     .string()
     .trim()
-    .regex(/^(-?\d{1,20}|@[A-Za-z0-9_]{5,32})$/, 'a numeric chat id or @channelname')
+    .regex(/^-?\d{1,20}$/, 'a numeric chat id (a @channelname is not accepted)')
     .nullable()
     .optional(),
   /** Balance in USD at or below which `low_balance` is sent; `null` turns it off. */

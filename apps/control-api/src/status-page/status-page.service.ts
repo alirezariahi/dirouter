@@ -15,7 +15,7 @@
  *
  * A provider is public by slug and name only; ids, base URLs and credentials never leave here.
  */
-import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 import { DiRouterError, type Logger, prefixedId, RateLimitError } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
@@ -26,6 +26,7 @@ import {
   type PinnedPost,
   postPinned,
   safePost,
+  signedWebhookHeaders,
 } from '../alerts/alert-url.js';
 import { ENV, type Env } from '../env.js';
 import { PrismaService } from '../infra/prisma.service.js';
@@ -428,9 +429,11 @@ export class StatusPageService {
   async #deliverAll(type: string, incident: PublicIncident): Promise<void> {
     const subscriptions = await this.db.statusSubscription.findMany({ where: { enabled: true } });
     const body = JSON.stringify({ type, sentAt: new Date().toISOString(), incident });
+    // One id for this change of the incident; every subscriber gets it under its own signature.
+    const deliveryId = prefixedId('dlv');
     await Promise.all(
       subscriptions.map(async (sub) => {
-        const error = await this.#post(sub.url, sub.secret, body);
+        const error = await this.#post(sub.url, sub.secret, body, deliveryId);
         if (error === undefined)
           await this.db.statusSubscription.update({
             where: { id: sub.id },
@@ -455,14 +458,17 @@ export class StatusPageService {
    * differently the second time gets nowhere); a redirect is a failed delivery. Returns the
    * error, or undefined on success.
    */
-  async #post(url: string, secret: string, body: string): Promise<string | undefined> {
+  async #post(
+    url: string,
+    secret: string,
+    body: string,
+    deliveryId: string,
+  ): Promise<string | undefined> {
     const sent = await safePost(
       url,
       {
-        headers: {
-          'content-type': 'application/json',
-          'x-dirouter-signature': `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`,
-        },
+        // Signed over the time, the delivery id and the body (`signedWebhookHeaders`).
+        headers: signedWebhookHeaders(body, secret, deliveryId),
         body,
         timeoutMs: 10_000,
       },

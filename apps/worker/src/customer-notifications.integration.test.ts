@@ -10,7 +10,8 @@ import { createLogger, prefixedId } from '@dirouter/shared';
 import type { Mailer, MailMessage } from '@dirouter/shared/mail';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { signWebhook } from './alerts.js';
+import { createHmac } from 'node:crypto';
+
 import {
   deliverPending,
   MAX_ATTEMPTS,
@@ -28,7 +29,13 @@ const logger = createLogger({ service: 'test', level: 'silent' });
 describe.skipIf(!DATABASE_URL || !VALKEY_URL)('customer notifications on real Postgres', () => {
   const db = createPrismaClient({ databaseUrl: DATABASE_URL ?? '', maxConnections: 4 });
   const mails: MailMessage[] = [];
-  const posts: { url: string; body: string; signature: string | null }[] = [];
+  const posts: {
+    url: string;
+    body: string;
+    signature: string | null;
+    timestamp?: string | undefined;
+    delivery?: string | undefined;
+  }[] = [];
   /** Hosts that answer 500, as a broken receiver would. */
   const broken = new Set<string>();
   const mailer: Mailer = {
@@ -61,6 +68,8 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('customer notifications on real Po
         url: url.href,
         body: init.body,
         signature: init.headers['x-dirouter-signature'] ?? null,
+        timestamp: init.headers['x-dirouter-timestamp'],
+        delivery: init.headers['x-dirouter-delivery'],
       });
       return Promise.resolve({ status: broken.has(url.host) ? 500 : 200 });
     },
@@ -262,7 +271,18 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('customer notifications on real Po
         data: { model: 'shop/alpha', after: { inputPerMTok: '6.00000000' } },
       },
     });
-    expect(webhook?.signature).toBe(signWebhook(webhook?.body ?? '', 'ann-secret'));
+    // Signed over the time, the delivery id and the body, so a capture cannot be replayed later
+    // or passed off as another delivery. The delivery id is the notification's id.
+    const notice = await db.customerNotification.findFirstOrThrow({
+      where: { organizationId: 'org_ann', type: 'price_change' },
+    });
+    expect(webhook?.delivery).toBe(notice.id);
+    expect(Math.abs(Number(webhook?.timestamp) - Date.now() / 1000)).toBeLessThan(60);
+    expect(webhook?.signature).toBe(
+      `v1=${createHmac('sha256', 'ann-secret')
+        .update(`${webhook?.timestamp ?? ''}.${notice.id}.${webhook?.body ?? ''}`)
+        .digest('hex')}`,
+    );
     const telegram = posts.find((p) => p.url.startsWith('https://api.telegram.org/'));
     expect(telegram?.url).toBe('https://api.telegram.org/botbot-token/sendMessage');
     expect(JSON.parse(telegram?.body ?? '{}')).toMatchObject({ chat_id: '4242' });
@@ -290,6 +310,10 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('customer notifications on real Po
       expect(await deliverPending(deps)).toEqual({ delivered: 0, failed: 1 });
     expect(await deliverPending(deps)).toEqual({ delivered: 0, failed: 0 });
     expect(posts.filter((p) => p.url.includes('hooks.ann'))).toHaveLength(MAX_ATTEMPTS);
+    // Every retry of one notice carries the same delivery id.
+    expect(
+      new Set(posts.filter((p) => p.url.includes('hooks.ann')).map((p) => p.delivery)).size,
+    ).toBe(1);
     expect(posts.filter((p) => p.url.includes('telegram'))).toHaveLength(1);
     const row = await db.customerNotification.findFirstOrThrow({
       where: { organizationId: 'org_ann', attempts: MAX_ATTEMPTS },

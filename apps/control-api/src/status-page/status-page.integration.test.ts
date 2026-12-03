@@ -52,7 +52,13 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('status page over HTTP', () => {
   let beta = '';
   let db: PrismaService['client'];
   let service: StatusPageService;
-  const delivered: { url: string; body: string; signature: string | null }[] = [];
+  const delivered: {
+    url: string;
+    body: string;
+    signature: string | null;
+    timestamp?: string | undefined;
+    delivery?: string | undefined;
+  }[] = [];
   /** URLs whose deliveries fail, as an unreachable or broken receiver would. */
   const broken = new Set<string>();
 
@@ -133,6 +139,8 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('status page over HTTP', () => {
         url,
         body: init.body,
         signature: init.headers['x-dirouter-signature'] ?? null,
+        timestamp: init.headers['x-dirouter-timestamp'],
+        delivery: init.headers['x-dirouter-delivery'],
       });
       return Promise.resolve({ status: broken.has(url) ? 500 : 200 });
     };
@@ -303,9 +311,14 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('status page over HTTP', () => {
     // The webhook got the incident as signed JSON.
     expect(delivered).toHaveLength(1);
     expect(delivered[0]?.url).toBe(hook);
-    expect(delivered[0]?.signature).toBe(
-      `sha256=${createHmac('sha256', secret)
-        .update(delivered[0]?.body ?? '')
+    // The signature covers the time and the delivery id with the body, so a captured request
+    // cannot be sent again later or as another delivery.
+    const sent = delivered[0];
+    expect(sent?.delivery).toMatch(/^dlv_/);
+    expect(Math.abs(Number(sent?.timestamp) - Date.now() / 1000)).toBeLessThan(60);
+    expect(sent?.signature).toBe(
+      `v1=${createHmac('sha256', secret)
+        .update(`${sent?.timestamp ?? ''}.${sent?.delivery ?? ''}.${sent?.body ?? ''}`)
         .digest('hex')}`,
     );
     expect(JSON.parse(delivered[0]?.body ?? '{}')).toMatchObject({
