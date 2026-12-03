@@ -7,7 +7,7 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": "Whether the setup wizard is still required",
+            "description": "Whether the setup wizard is still required, and whether it needs the setup token",
             "content": {
               "application/json": {
                 "schema": {
@@ -15,10 +15,14 @@
                   "properties": {
                     "required": {
                       "type": "boolean"
+                    },
+                    "tokenRequired": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
-                    "required"
+                    "required",
+                    "tokenRequired"
                   ]
                 }
               }
@@ -59,6 +63,10 @@
                     "type": "string",
                     "minLength": 10,
                     "maxLength": 256
+                  },
+                  "setupToken": {
+                    "type": "string",
+                    "maxLength": 200
                   }
                 },
                 "required": [
@@ -14190,6 +14198,10 @@
                             "minimum": -9007199254740991,
                             "maximum": 9007199254740991
                           },
+                          "configAgeSeconds": {
+                            "nullable": true,
+                            "type": "number"
+                          },
                           "ready": {
                             "type": "boolean"
                           },
@@ -22709,40 +22721,40 @@
       }
     },
     "/api/v1/portal/oauth/callback": {
-      "get": {
+      "post": {
         "operationId": "PortalSigninController_oauthCallback",
-        "parameters": [
-          {
-            "name": "code",
-            "required": true,
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 4096
-            }
-          },
-          {
-            "name": "state",
-            "required": true,
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 512
-            }
-          },
-          {
-            "name": "mfaCode",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "minLength": 6,
-              "maxLength": 16
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
+                  },
+                  "state": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "mfaCode": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 16
+                  }
+                },
+                "required": [
+                  "code",
+                  "state"
+                ]
+              }
             }
           }
-        ],
+        },
         "responses": {
           "200": {
             "description": "",

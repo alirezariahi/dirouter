@@ -27,6 +27,7 @@ import type {
 import { orvalFetch } from '../lib/api';
 export type AuthControllerSetupStatus200 = {
   required: boolean;
+  tokenRequired: boolean;
 };
 
 export type AuthControllerSetupBody = {
@@ -50,6 +51,8 @@ export type AuthControllerSetupBody = {
      * @maxLength 256
      */
   password: string;
+  /** @maxLength 200 */
+  setupToken?: string;
 };
 
 export type AuthControllerSetup200User = {
@@ -6453,6 +6456,8 @@ export type StatsControllerHealth200NodesItem = {
      * @maximum 9007199254740991
      */
   configVersion: number;
+  /** @nullable */
+  configAgeSeconds?: number | null;
   ready: boolean;
   lastSeen: string;
   startedAt: string;
@@ -8524,21 +8529,21 @@ export type PortalSigninControllerOauthStart200 = {
   authorizationUrl: string;
 };
 
-export type PortalSigninControllerOauthCallbackParams = {
+export type PortalSigninControllerOauthCallbackBody = {
   /**
-   * @minLength 1
-   * @maxLength 4096
-   */
+     * @minLength 1
+     * @maxLength 4096
+     */
   code: string;
   /**
-   * @minLength 1
-   * @maxLength 512
-   */
+     * @minLength 1
+     * @maxLength 512
+     */
   state: string;
   /**
-   * @minLength 6
-   * @maxLength 16
-   */
+     * @minLength 6
+     * @maxLength 16
+     */
   mfaCode?: string;
 };
 
@@ -39214,29 +39219,36 @@ export type portalSigninControllerOauthCallbackResponseSuccess = (portalSigninCo
 
 export type portalSigninControllerOauthCallbackResponse = (portalSigninControllerOauthCallbackResponseSuccess)
 
-export const getPortalSigninControllerOauthCallbackUrl = (params: PortalSigninControllerOauthCallbackParams,) => {
-  const normalizedParams = new URLSearchParams();
+export const getPortalSigninControllerOauthCallbackUrl = () => {
 
-  Object.entries(params || {}).forEach(([key, value]) => {
 
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
 
-  const stringifiedParams = normalizedParams.toString();
 
-  return stringifiedParams.length > 0 ? `/api/v1/portal/oauth/callback?${stringifiedParams}` : `/api/v1/portal/oauth/callback`
+  return `/api/v1/portal/oauth/callback`
 }
 
-export const portalSigninControllerOauthCallback = async (params: PortalSigninControllerOauthCallbackParams, options?: Parameters<typeof orvalFetch>[1]): Promise<portalSigninControllerOauthCallbackResponse> => {
+export const portalSigninControllerOauthCallback = async (portalSigninControllerOauthCallbackBody: PortalSigninControllerOauthCallbackBody, options?: Parameters<typeof orvalFetch>[1]): Promise<portalSigninControllerOauthCallbackResponse> => {
 
-  return orvalFetch<portalSigninControllerOauthCallbackResponse>(getPortalSigninControllerOauthCallbackUrl(params),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<portalSigninControllerOauthCallbackResponse>(getPortalSigninControllerOauthCallbackUrl(),
   {
     ...options,
-    method: 'GET'
-
-
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(portalSigninControllerOauthCallbackBody)
   }
 );}
 
@@ -39244,50 +39256,77 @@ export const portalSigninControllerOauthCallback = async (params: PortalSigninCo
 
 
 
-export const getPortalSigninControllerOauthCallbackMutationKey = () => ['portalSigninControllerOauthCallback'] as const;
-
-export const getPortalSigninControllerOauthCallbackMutationOptions = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>, TError,PortalSigninControllerOauthCallbackMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>, TError,PortalSigninControllerOauthCallbackMutationVariables, TContext> => {
-
-const mutationKey = getPortalSigninControllerOauthCallbackMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>, PortalSigninControllerOauthCallbackMutationVariables> = (props) => {
-          const {params} = props ?? {};
-
-          return  portalSigninControllerOauthCallback(params,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type PortalSigninControllerOauthCallbackMutationResult = NonNullable<Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>>
-
-    export type PortalSigninControllerOauthCallbackMutationError = unknown
-    export type PortalSigninControllerOauthCallbackMutationVariables = {params: PortalSigninControllerOauthCallbackParams}
-
-    export const usePortalSigninControllerOauthCallback = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>, TError,PortalSigninControllerOauthCallbackMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>,
-        TError,
-        PortalSigninControllerOauthCallbackMutationVariables,
-        TContext
-      > => {
-      return useMutation(getPortalSigninControllerOauthCallbackMutationOptions(options), queryClient);
+export const getPortalSigninControllerOauthCallbackQueryKey = (portalSigninControllerOauthCallbackBody?: PortalSigninControllerOauthCallbackBody,) => {
+    return [
+    'POST', `/api/v1/portal/oauth/callback`, portalSigninControllerOauthCallbackBody
+    ] as const;
     }
+
+
+export const getPortalSigninControllerOauthCallbackQueryOptions = <TData = Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>, TError = unknown>(portalSigninControllerOauthCallbackBody: PortalSigninControllerOauthCallbackBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getPortalSigninControllerOauthCallbackQueryKey(portalSigninControllerOauthCallbackBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>> = ({ signal }) => portalSigninControllerOauthCallback(portalSigninControllerOauthCallbackBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type PortalSigninControllerOauthCallbackQueryResult = NonNullable<Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>>
+export type PortalSigninControllerOauthCallbackQueryError = unknown
+
+
+export function usePortalSigninControllerOauthCallback<TData = Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>, TError = unknown>(
+ portalSigninControllerOauthCallbackBody: PortalSigninControllerOauthCallbackBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>,
+          TError,
+          Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePortalSigninControllerOauthCallback<TData = Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>, TError = unknown>(
+ portalSigninControllerOauthCallbackBody: PortalSigninControllerOauthCallbackBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>,
+          TError,
+          Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePortalSigninControllerOauthCallback<TData = Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>, TError = unknown>(
+ portalSigninControllerOauthCallbackBody: PortalSigninControllerOauthCallbackBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function usePortalSigninControllerOauthCallback<TData = Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>, TError = unknown>(
+ portalSigninControllerOauthCallbackBody: PortalSigninControllerOauthCallbackBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof portalSigninControllerOauthCallback>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getPortalSigninControllerOauthCallbackQueryOptions(portalSigninControllerOauthCallbackBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export type portalSigninControllerTelegramResponse200 = {
   data: PortalSigninControllerTelegram200
