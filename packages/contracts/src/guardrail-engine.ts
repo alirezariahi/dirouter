@@ -1194,8 +1194,11 @@ export function evaluateGuardrails(
       if (!verdict.flagged) continue;
       if (result.matches && verdict.categories) result.matches.push(...verdict.categories);
       // A replacement (a webhook's answer, a masking service) rewrites the text it covers unless
-      // the policy only flags or monitors; it is not a block.
-      if (verdict.replacements && REPLACING_TYPES.has(policy.type)) {
+      // the policy only flags or monitors; it is not a block. A service policy set to `block`
+      // blocks on what the service found, masked or not: its action is honoured. (A webhook's
+      // `replace` is the customer's own decision, applied with `block` and `redact` alike.)
+      const blocksOnFinding = policy.type === 'external' && enforcedAction(policy) === 'block';
+      if (verdict.replacements && REPLACING_TYPES.has(policy.type) && !blocksOnFinding) {
         let replaced = 0;
         if (enforcedAction(policy) !== 'flag')
           verdict.replacements.forEach((value, i) => {

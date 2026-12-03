@@ -207,6 +207,34 @@ describe('adapter contracts against the simulators (card 39.1)', () => {
     await expect(check(bedrock, config, 'not-a-credential', ['x'])).rejects.toThrow(/bedrock/);
   });
 
+  it('Bedrock Guardrails: masked outputs that do not map onto the blocks sent are a failure', async () => {
+    const parsed = externalServiceConfig({
+      provider: 'bedrock',
+      endpoint: 'https://bedrock.example.com',
+      region: 'us-east-1',
+      guardrailId: 'gr-123',
+    });
+    if (!parsed) throw new Error('bad config');
+    // One masked output for two text blocks: which block it belongs to is unknown.
+    const answer = {
+      action: 'GUARDRAIL_INTERVENED',
+      assessments: [
+        { sensitiveInformationPolicy: { piiEntities: [{ type: 'EMAIL', action: 'ANONYMIZED' }] } },
+      ],
+      outputs: [{ text: 'mail {EMAIL}' }],
+    };
+    await expect(
+      bedrock.check({
+        config: parsed,
+        secret: JSON.stringify({ accessKeyId: 'AKIDEXAMPLE', secretAccessKey: 'secret' }),
+        segments: ['mail a@b.io', 'and c@d.io'],
+        stage: 'request',
+        fetch: () => Promise.resolve(Response.json(answer)),
+        signal: AbortSignal.timeout(5_000),
+      }),
+    ).rejects.toThrow(/masked outputs for 2 text blocks/);
+  });
+
   it('Azure Content Safety: analyze with a severity threshold, Prompt Shields on prompts', async () => {
     const config = { provider: 'azure_content_safety', endpoint: `${mock}/azure` };
     expect(await check(azureContentSafety, config, 'az-key', ['nice weather'])).toEqual({
@@ -362,6 +390,23 @@ describe('external guardrail policies in the gateway (card 39.1)', () => {
     const sent = JSON.stringify(await kit.upstreamBodies());
     expect(sent).toContain('mail me at <EMAIL_ADDRESS> please');
     expect(sent).not.toContain('ali@example.com');
+  });
+
+  it('Presidio with block blocks what it finds instead of masking it', async () => {
+    kit.setPolicies([
+      policy({
+        id: 'x-presidio',
+        type: 'external',
+        stage: 'request',
+        action: 'block',
+        config: { provider: 'presidio', endpoint: `${mock}/presidio` },
+      }),
+    ]);
+    const res = await ask('mail me at ali@example.com please');
+    expect(res.status).toBe(400);
+    expect(res.text).toMatch(/guardrail service/);
+    expect(await kit.upstreamBodies()).toHaveLength(0);
+    expect((await ask('nothing personal here')).status).toBe(200);
   });
 
   it('a local redaction runs first, so the service never sees the secret', async () => {

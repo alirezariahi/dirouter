@@ -370,8 +370,15 @@ export const bedrock: ExternalGuardrailAdapter = {
     const categories = names.length > 0 ? names : ['guardrail_intervened'];
     const outputs = Array.isArray(answer.outputs) ? answer.outputs.filter(isObject) : [];
     // Masking only (sensitive information anonymized, nothing blocked): the masked text replaces
-    // the original, block by block.
-    if (!actions.has('BLOCKED') && actions.size > 0 && outputs.length === indexes.length) {
+    // the original, block by block. Masked outputs that do not map onto the blocks sent cannot be
+    // applied: that is a failed check (settled by the fail mode), never the original text passed
+    // on as if nothing had been found.
+    const masked = !actions.has('BLOCKED') && actions.size > 0;
+    if (masked && outputs.length !== indexes.length)
+      throw new GuardrailServiceError(
+        `bedrock: ${String(outputs.length)} masked outputs for ${String(indexes.length)} text blocks`,
+      );
+    if (masked) {
       const replacements: (string | undefined)[] = input.segments.map(() => undefined);
       outputs.forEach((output, k) => {
         const at = indexes[k];

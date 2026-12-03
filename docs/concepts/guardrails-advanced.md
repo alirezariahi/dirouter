@@ -58,11 +58,11 @@ What counts as a hit:
 
 - Lakera: `flagged`. The detected `detector_type`s are the categories.
 - Model Armor: `sanitizationResult.filterMatchState` is `MATCH_FOUND`. The matching filters are the categories.
-- Bedrock: `action` is `GUARDRAIL_INTERVENED`. When the guardrail only masked sensitive information and blocked nothing, the masked `outputs` replace the text.
+- Bedrock: `action` is `GUARDRAIL_INTERVENED`. When the guardrail only masked sensitive information and blocked nothing, the masked `outputs` replace the text, one output per text block sent. Outputs that do not map onto the blocks (another count) cannot be applied: the check is a failure, settled by `failMode`, never a pass of the unmasked text.
 - Azure: any category at or above `severityThreshold`, a blocklist match, or an attack Prompt Shields detected.
 - Presidio: any entity at or above `scoreThreshold`. The entities are masked as `<ENTITY_TYPE>`, by the anonymizer when one is set, otherwise by the gateway (offsets in code points, as Presidio counts them).
 
-With `block` a hit rejects the text. With `redact`, a service that rewrites the text (Presidio, Bedrock masking) replaces it, and a service that only judges records the hit like `flag`.
+With `block` a hit rejects the text, including a hit of a service that masks (Presidio, Bedrock masking): what it found blocks the request instead of being masked. With `redact`, a service that rewrites the text replaces it, and a service that only judges records the hit like `flag`.
 
 A request body kept by [body capture](request-bodies.md) is stored with the same replacements a service or a webhook made: the text it masked is rewritten in the stored body too, and when the client's body says that text differently, the request is stored as the guardrails left it instead. Masked text is never stored.
 

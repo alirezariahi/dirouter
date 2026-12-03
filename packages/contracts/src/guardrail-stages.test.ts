@@ -258,6 +258,39 @@ describe('verdict replacements (cards 39.1 and 39.2)', () => {
     expect(blocked.blocked?.message).toBe('No thanks');
   });
 
+  it("a masking service honours the policy's action: block blocks, redact masks, flag records", () => {
+    const service = p({
+      id: 's',
+      type: 'external',
+      config: { provider: 'presidio', endpoint: 'https://presidio.example.com' },
+    });
+    const verdict = new Map([
+      [
+        's',
+        { flagged: true, categories: ['EMAIL_ADDRESS'], replacements: ['mail <EMAIL_ADDRESS>'] },
+      ],
+    ]);
+    const run = (action: 'block' | 'redact' | 'flag', mode?: 'monitor') => {
+      const req = request('mail a@b.io');
+      const result = evaluateGuardrails([{ ...service, action, ...(mode ? { mode } : {}) }], {
+        stage: 'request',
+        request: req,
+        external: verdict,
+      });
+      return { result, text: guardrailSegments({ stage: 'request', request: req })[0] };
+    };
+    const blocked = run('block');
+    expect(blocked.result.blocked?.policy.id).toBe('s');
+    expect(blocked.result.blocked?.message).toMatch(/guardrail service/);
+    expect(run('redact')).toMatchObject({ text: 'mail <EMAIL_ADDRESS>' });
+    expect(run('redact').result.blocked).toBeUndefined();
+    expect(run('flag')).toMatchObject({ text: 'mail a@b.io' });
+    // Monitored, a block only records.
+    const monitored = run('block', 'monitor');
+    expect(monitored.result.blocked).toBeUndefined();
+    expect(monitored.result.hits[0]).toMatchObject({ policyId: 's', monitor: true });
+  });
+
   it('the new types need a call when configured', () => {
     const policies = [
       hook,
