@@ -5,7 +5,13 @@
  * retries with fallback and the usage event all work as for chat. Each endpoint only says how to
  * build the upstream request for a candidate, how to read its response and what it consumed.
  */
-import type { CanonicalUsage, InboundApi, MediaUsage, UsageEvent } from '@dirouter/contracts';
+import type {
+  CanonicalUsage,
+  InboundApi,
+  MediaUsage,
+  UpstreamErrorClass,
+  UsageEvent,
+} from '@dirouter/contracts';
 import { USAGE_EVENT_SCHEMA_VERSION } from '@dirouter/contracts';
 import { computeCostUsd } from '@dirouter/model-catalog';
 import {
@@ -37,7 +43,10 @@ import {
   byokFeeUnits,
   byokKeyOf,
   byokPlan,
+  byokWorstCaseUnits,
   executeWithByok,
+  hasCustomerKeys,
+  settleByokPlan,
 } from './byok.js';
 import { chargeUnits } from './pricing.js';
 import { COST_HEADER, wantsCost } from './request-cost.js';
@@ -158,14 +167,38 @@ export async function runMetered<T>(
   } catch (error) {
     return { ok: false, error: error as DiRouterError };
   }
-  const resolved = config.router.resolve(key, input.model, {
-    estimatedInputTokens: input.estimatedInputTokens,
-  });
-  const route =
-    dataPolicy && !isRouteError(resolved) ? applyDataPolicy(resolved, dataPolicy) : resolved;
-  if ('error' in route && route.error === 'no_provider_matches_data_policy')
+  // Customer BYOK (card 35.8): the route's targets whatever the state of the platform's own
+  // credentials for them, narrowed like the platform's candidates. Resolved first: it reads a
+  // round-robin combo without moving it on.
+  const plan = (ignoreHealth: boolean) => {
+    const resolved = config.router.resolve(key, input.model, {
+      estimatedInputTokens: input.estimatedInputTokens,
+      ...(ignoreHealth ? { ignoreHealth } : {}),
+    });
+    return dataPolicy && !isRouteError(resolved) ? applyDataPolicy(resolved, dataPolicy) : resolved;
+  };
+  const ownRoute = hasCustomerKeys(config.snapshot, key) ? plan(true) : undefined;
+  const ownTargets = ownRoute && !('error' in ownRoute) ? input.select(ownRoute.candidates) : [];
+  const targets = byokPlan(
+    config.snapshot,
+    key,
+    ownTargets instanceof DiRouterError ? [] : ownTargets,
+  );
+  const route = plan(false);
+  let selected: Candidate[];
+  let fallbackOn: UpstreamErrorClass[] = BYOK_FALLBACK_ON;
+  if (!('error' in route)) {
+    const fits = input.select(route.candidates);
+    if (!(fits instanceof DiRouterError)) selected = fits;
+    else if (targets) selected = [];
+    else return { ok: false, error: fits };
+    fallbackOn = route.fallbackOn;
+  }
+  // The platform has nothing to serve the request with, the customer's own keys do.
+  else if (targets) selected = [];
+  else if (route.error === 'no_provider_matches_data_policy')
     return { ok: false, error: planErrorToClient(route, input.model) };
-  if ('error' in route)
+  else
     return {
       ok: false,
       error:
@@ -180,8 +213,9 @@ export async function runMetered<T>(
                 message: `No provider can serve '${input.model}'`,
               }),
     };
-  const selected = input.select(route.candidates);
-  if (selected instanceof DiRouterError) return { ok: false, error: selected };
+  // Without fallback only the customer's own keys may serve the request: no platform candidate
+  // is ever run for it.
+  if (targets && !targets.fallback) selected = [];
 
   // Budgets and rate limits (RPM and TPM on the input estimate) apply before any provider is
   // called (spend-guard.ts); a used-up model or provider budget takes its candidates out.
@@ -195,6 +229,7 @@ export async function runMetered<T>(
     config,
     key,
     candidates: selected,
+    ...(targets ? { own: targets.candidates } : {}),
     requested: input.model,
     estimatedTokens: input.estimatedInputTokens,
     requestId,
@@ -208,28 +243,46 @@ export async function runMetered<T>(
     admission.cancel();
   };
 
-  // Customer BYOK (card 35.8): the route's targets with this organization's own provider keys.
-  const byok = byokPlan(config.snapshot, key, candidates);
+  // The customer's own keys the organization's budgets allow, and whether the platform has a
+  // candidate of its own to fall back to.
+  const byok = settleByokPlan(targets, admission.own, candidates);
+  if (!byok && candidates.length === 0) {
+    releaseAdmission();
+    return {
+      ok: false,
+      error: new DiRouterError('service_unavailable', {
+        message: `No provider can serve '${input.model}'`,
+      }),
+    };
+  }
 
   // Prepaid wallet (card 19.1): reserve the worst case at the most expensive candidate's price.
   const walletId = key.walletId;
   if (walletId && deps.wallets) {
-    let worst = 0n;
-    for (const c of candidates) {
-      const charge = chargeUnits(fullUsage(input.worstCase.usage), c.model, {
-        groupMultiplier: key.priceMultiplier,
-        media: input.worstCase.media,
-      });
-      if (charge > worst) worst = charge;
-    }
-    // Without fallback only the customer's own keys can serve it, at the BYOK fee.
-    if (byok && !byok.fallback) worst = byokFeeUnits(worst, byok.feePercent);
+    const worstOf = (list: readonly Candidate[]) => {
+      let worst = 0n;
+      for (const c of list) {
+        const charge = chargeUnits(fullUsage(input.worstCase.usage), c.model, {
+          groupMultiplier: key.priceMultiplier,
+          media: input.worstCase.media,
+        });
+        if (charge > worst) worst = charge;
+      }
+      return worst;
+    };
+    // The customer's own keys at the BYOK fee, and the platform's candidates at the platform
+    // price while fallback to them is possible.
+    const payable = byok ? [...byok.candidates, ...(byok.platform ? candidates : [])] : candidates;
     const reservation = await deps.wallets.reserve(
       walletId,
       requestId,
-      formatUsd(worst),
+      formatUsd(
+        byok
+          ? byokWorstCaseUnits(byok, worstOf(byok.candidates), worstOf(candidates))
+          : worstOf(candidates),
+      ),
       undefined,
-      candidates.map((c) => c.model.id),
+      [...new Set(payable.map((c) => c.model.id))],
     );
     if (!reservation.ok) {
       releaseAdmission();
@@ -391,7 +444,7 @@ export async function runMetered<T>(
       () =>
         executeWithFallback(candidates, attempt, {
           retry: settings.defaultRetry,
-          fallbackOn: route.fallbackOn,
+          fallbackOn,
           deadline: started + timeouts.totalMs,
           budget: deps.budget,
           health: deps.store.healthRegistry,

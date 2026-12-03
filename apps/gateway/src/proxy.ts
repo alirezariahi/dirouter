@@ -51,6 +51,7 @@ import {
   parseModelSuffixes,
   planRoute,
   type ResolvedRoute,
+  type RoutePlan,
   type RetryBudget,
   type RouteExplanation,
   withAttempts,
@@ -98,11 +99,13 @@ import type { BudgetGuard } from './budget-guard.js';
 import {
   BYOK_FALLBACK_ON,
   BYOK_HEADER,
-  byokFeeUnits,
   byokKeyOf,
   byokPlan,
   type ByokPlan,
+  byokWorstCaseUnits,
   executeWithByok,
+  hasCustomerKeys,
+  settleByokPlan,
 } from './byok.js';
 import {
   billRequest,
@@ -911,7 +914,7 @@ async function proxyRequest(
   const explainAllowed = requestRouting.policy.explain && wantsExplanation(req.headers);
   // Same planner as the routing simulator (cards 12.5 and 32.1): resolve, fallback models, then
   // provider preferences.
-  const route = planRoute(config.router, {
+  const planInput = {
     key,
     model: routing?.target ?? routeName,
     // Only the rule's, split's or automatic routing's own target skips the key's allow-list; the
@@ -930,28 +933,48 @@ async function proxyRequest(
       // Power-of-two-choices for `latency` combos (card 12.1); other strategies ignore it.
       p2c: true,
     },
-  });
-  if (isPlanError(route)) {
-    const error = planErrorToClient(route, routeName);
-    if (route.error === 'no_provider_matches_data_policy')
+  };
+  // Customer BYOK (card 35.8): the same plan over the route's targets whatever the state of the
+  // platform's own credentials for them. The customer's key is another account at the provider, so
+  // an open breaker or a cooling platform credential must not take its target away. Planned first:
+  // it reads a round-robin combo without moving it on.
+  const ownPlan = hasCustomerKeys(config.snapshot, key)
+    ? planRoute(config.router, {
+        ...planInput,
+        resolve: { ...planInput.resolve, ignoreHealth: true },
+      })
+    : undefined;
+  let byokTargets =
+    ownPlan && !isPlanError(ownPlan)
+      ? byokPlan(config.snapshot, key, ownPlan.candidates)
+      : undefined;
+  const planned = planRoute(config.router, planInput);
+  let route: RoutePlan;
+  if (!isPlanError(planned)) route = planned;
+  // The platform has nothing to serve the request with, the customer's own keys do.
+  else if (ownPlan && !isPlanError(ownPlan) && byokTargets)
+    route = { ...ownPlan, candidates: [], skipped: planned.skipped };
+  else {
+    const error = planErrorToClient(planned, routeName);
+    if (planned.error === 'no_provider_matches_data_policy')
       deps.logger.info(
-        { requestId, dataPolicy: requestRouting.dataPolicy, skipped: route.skipped },
+        { requestId, dataPolicy: requestRouting.dataPolicy, skipped: planned.skipped },
         'no provider satisfies the data policy',
       );
-    else deps.logger.debug({ requestId, skipped: route.skipped }, 'route failed');
+    else deps.logger.debug({ requestId, skipped: planned.skipped }, 'route failed');
     if (explainAllowed)
       void reply.header(
         EXPLAIN_HEADER,
         Buffer.from(
           JSON.stringify({
             requested: canonical.model,
-            error: route.error,
-            skipped: route.skipped,
+            error: planned.error,
+            skipped: planned.skipped,
           }),
         ).toString('base64url'),
       );
     sendError(reply, api, error, requestId);
-    finishSpan('error', { 'gateway.error': route.error });
+    finishSpan('error', { 'gateway.error': planned.error });
     // A request on a split branch is always logged with its branch, so the split report counts the
     // canary requests that failed before reaching a provider (its breaker open, say) as errors too.
     if (policy?.split) {
@@ -968,7 +991,7 @@ async function proxyRequest(
         ok: false,
         httpStatus: reply.statusCode,
         ttftMs: undefined,
-        errorCode: route.error,
+        errorCode: planned.error,
         attempts: [],
         policy,
       });
@@ -976,11 +999,21 @@ async function proxyRequest(
     return;
   }
 
+  // Without fallback only the customer's own keys may serve the request: no platform candidate is
+  // ever run for it, whatever happens to those keys from here on.
+  if (byokTargets && !byokTargets.fallback) route.candidates.splice(0, route.candidates.length);
+
   // The automatic routing policy (card 32.8) holds every candidate, so a combo's fallback cannot
   // bring an expensive or excluded model back; `auto` also picks a reasoning effort.
   if (routing && controls && autoClassification) {
     const problem = controls.restrict(route);
-    if (problem) {
+    // The policy holds the customer's own targets as well.
+    if (
+      byokTargets &&
+      controls.restrict({ ...route, candidates: byokTargets.candidates, skipped: [] })
+    )
+      byokTargets = undefined;
+    if (problem && !byokTargets) {
       sendError(
         reply,
         api,
@@ -1006,10 +1039,12 @@ async function proxyRequest(
   // client gets a 400 that says so instead of an answer to a request with its files removed.
   const needs = mediaNeeds(canonical);
   if (needs.documents || needs.audio) {
-    const fits = route.candidates.filter((c) =>
-      acceptsMedia(c.provider.type, c.model.capabilities, needs),
-    );
-    if (fits.length === 0) {
+    const fitsMedia = (c: Candidate) => acceptsMedia(c.provider.type, c.model.capabilities, needs);
+    const fits = route.candidates.filter(fitsMedia);
+    const ownFits = byokTargets?.candidates.filter(fitsMedia) ?? [];
+    byokTargets =
+      byokTargets && ownFits.length > 0 ? { ...byokTargets, candidates: ownFits } : undefined;
+    if (fits.length === 0 && !byokTargets) {
       const what = [needs.documents && 'document (PDF or file)', needs.audio && 'audio']
         .filter(Boolean)
         .join(' and ');
@@ -1032,23 +1067,28 @@ async function proxyRequest(
 
   // The routing decision (card 32.7): the same view as the simulator's, kept with the request log
   // and, when allowed and asked for, returned in the x-dirouter-routing header.
-  const explanation = explainPlan(route, {
-    estimatedInputTokens,
-    maxOutputTokens: canonical.maxOutputTokens,
-    priceMultiplier: key.priceMultiplier,
-    priced: (m) => ({ ...m, pricing: pricingForServiceTier(m.pricing, canonical.serviceTier) }),
-    suffixes: suffix.suffixes,
-    ...(ruleDecided
-      ? { rule: ruleDecided }
-      : routing
-        ? {
-            rule: {
-              id: `auto:${routing.alias}`,
-              name: `${routing.alias} → ${routing.target}${routing.taskType ? ` (${routing.taskType})` : ''}`,
-            },
-          }
-        : {}),
-  });
+  const explanation = explainPlan(
+    byokTargets
+      ? { ...route, candidates: [...byokTargets.candidates, ...route.candidates] }
+      : route,
+    {
+      estimatedInputTokens,
+      maxOutputTokens: canonical.maxOutputTokens,
+      priceMultiplier: key.priceMultiplier,
+      priced: (m) => ({ ...m, pricing: pricingForServiceTier(m.pricing, canonical.serviceTier) }),
+      suffixes: suffix.suffixes,
+      ...(ruleDecided
+        ? { rule: ruleDecided }
+        : routing
+          ? {
+              rule: {
+                id: `auto:${routing.alias}`,
+                name: `${routing.alias} → ${routing.target}${routing.taskType ? ` (${routing.taskType})` : ''}`,
+              },
+            }
+          : {}),
+    },
+  );
   if (explainAllowed) void reply.header(EXPLAIN_HEADER, encodeExplanation(explanation));
 
   // Web search for the `:online` suffix (card 31.5): the extension (card 30.8) adds the results to
@@ -1097,6 +1137,7 @@ async function proxyRequest(
     config,
     key,
     candidates: route.candidates,
+    ...(byokTargets ? { own: byokTargets.candidates } : {}),
     requested: canonical.model,
     estimatedTokens: {
       input: estimatedInputTokens,
@@ -1116,41 +1157,67 @@ async function proxyRequest(
     return;
   }
   route.candidates.splice(0, route.candidates.length, ...admission.candidates);
-  // Customer BYOK (card 35.8): the route's targets with this organization's own provider keys.
-  const byok = byokPlan(config.snapshot, key, route.candidates);
+  // Customer BYOK (card 35.8): the route's targets with this organization's own provider keys,
+  // and whether the platform has a candidate of its own to fall back to.
+  const byok = settleByokPlan(byokTargets, admission.own, route.candidates);
+  if (!byok && route.candidates.length === 0) {
+    // The organization's budgets left nothing of the customer's own targets, and the platform may
+    // not (fallback off) or cannot serve the request.
+    admission.cancel();
+    sendError(
+      reply,
+      api,
+      new DiRouterError('service_unavailable', {
+        message: `No provider can serve '${canonical.model}'`,
+      }),
+      requestId,
+    );
+    finishSpan('error', { 'gateway.error': 'no_available_provider' });
+    observeEarly(reply.statusCode);
+    return;
+  }
 
   // Prepaid wallet (card 19.1): reserve the worst-case charge so concurrent requests cannot spend
   // the same credit; the reservation becomes the real charge when the request ends.
   const walletId = key.walletId;
   if (walletId && deps.wallets) {
-    // Without fallback only the customer's own keys can serve the request, and it can only ever
-    // cost the BYOK fee; with fallback the platform price is still possible.
-    const worstCase = (usd: string) =>
-      byok && !byok.fallback ? formatUsd(byokFeeUnits(parseUsd(usd), byok.feePercent)) : usd;
+    // A service tier (card 31.5) is reserved at its own price, or at the standard price when that
+    // is higher: the provider may not honour the tier, and then bills the standard one.
+    const worstOf = (candidates: readonly Candidate[]) =>
+      worstCaseChargeUsd(
+        candidates.flatMap((c) => [
+          { model: c.model },
+          {
+            model: {
+              ...c.model,
+              pricing: pricingForServiceTier(c.model.pricing, canonical.serviceTier),
+            },
+          },
+        ]),
+        estimatedInputTokens,
+        canonical.maxOutputTokens,
+        key.priceMultiplier,
+      );
+    // What can serve the request: the customer's own keys at the BYOK fee, and the platform's
+    // candidates at the platform price while fallback to them is possible.
+    const payable = byok
+      ? [...byok.candidates, ...(byok.platform ? route.candidates : [])]
+      : route.candidates;
     const reservation = await deps.wallets.reserve(
       walletId,
       requestId,
-      worstCase(
-        worstCaseChargeUsd(
-          // A service tier (card 31.5) is reserved at its own price, or at the standard price when
-          // that is higher: the provider may not honour the tier, and then bills the standard one.
-          route.candidates.flatMap((c) => [
-            { model: c.model },
-            {
-              model: {
-                ...c.model,
-                pricing: pricingForServiceTier(c.model.pricing, canonical.serviceTier),
-              },
-            },
-          ]),
-          estimatedInputTokens,
-          canonical.maxOutputTokens,
-          key.priceMultiplier,
-        ),
-      ),
+      byok
+        ? formatUsd(
+            byokWorstCaseUnits(
+              byok,
+              parseUsd(worstOf(byok.candidates)),
+              parseUsd(worstOf(route.candidates)),
+            ),
+          )
+        : worstOf(route.candidates),
       undefined,
       // Credit limited to some models (card 35.2) only counts when it allows every candidate.
-      route.candidates.map((c) => c.model.id),
+      [...new Set(payable.map((c) => c.model.id))],
     );
     if (!reservation.ok) {
       admission.cancel();
@@ -1182,7 +1249,7 @@ async function proxyRequest(
   const cacheBypass =
     String(req.headers['x-dirouter-cache'] ?? '').toLowerCase() === 'bypass' ||
     (req.headers['cache-control'] ?? '').toLowerCase().includes('no-cache');
-  const firstCandidate = route.candidates[0];
+  const firstCandidate = route.candidates[0] ?? byok?.candidates[0];
   let cached: CanonicalResponse | undefined;
   let cacheKind: 'exact' | 'semantic' | undefined;
   if (!cacheBypass && firstCandidate) {

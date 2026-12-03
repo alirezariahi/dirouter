@@ -17,7 +17,7 @@ import {
   walletKey,
 } from '@dirouter/contracts';
 import { buildServer as buildMock } from '@dirouter/mock-provider/server';
-import type { Candidate, ExecuteResult } from '@dirouter/routing';
+import type { Candidate, ExecuteResult, HealthRegistry } from '@dirouter/routing';
 import {
   createLogger,
   encrypt,
@@ -29,8 +29,17 @@ import {
 import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { byokFeeUnits, byokKeyOf, byokPlan, executeWithByok } from './byok.js';
+import type { BudgetGuard, ScopedBudget } from './budget-guard.js';
+import {
+  byokFeeUnits,
+  byokKeyOf,
+  byokPlan,
+  byokWorstCaseUnits,
+  executeWithByok,
+  settleByokPlan,
+} from './byok.js';
 import { chargeUnits } from './pricing.js';
+import { admitRequest } from './spend-guard.js';
 import { buildGateway } from './server.js';
 
 const logger = createLogger({ service: 'test', level: 'silent' });
@@ -60,6 +69,8 @@ interface Harness {
   mockRoot: string;
   usage: UsageEvent[];
   snapshot: ConfigSnapshotInput;
+  /** The platform's health registry, to make its providers unhealthy. */
+  health: HealthRegistry;
   close(): Promise<void>;
 }
 
@@ -183,6 +194,7 @@ async function harness(
     mockRoot,
     usage,
     snapshot,
+    health: gw.health,
     async close() {
       await gw.app.close();
       await mock.close();
@@ -423,6 +435,183 @@ describe('customer BYOK on the request path', () => {
   });
 });
 
+describe('BYOK does not depend on the health and budgets of the platform', () => {
+  let h: Harness;
+  const openBreaker = (providerId: string) => {
+    for (let i = 0; i < 20; i++) h.health.providerBreaker(providerId).record(false);
+    expect(h.health.providerBreaker(providerId).allow()).toBe(false);
+  };
+  beforeAll(async () => {
+    h = await harness();
+    // The platform's own account at `plat` is failing; nothing is wrong with the provider for a
+    // customer that calls it with its own key.
+    openBreaker('plat');
+  });
+  afterAll(async () => {
+    await h.close();
+  });
+
+  it('the platform itself cannot serve the model while its breaker is open', async () => {
+    await reset(h);
+    const res = await ask(h, 'platform', chat());
+    expect(res.status).toBe(503);
+    await res.text();
+    expect(await calls(h)).toEqual({});
+  });
+
+  it("the customer's own key still serves chat, streams and embeddings, for the fee", async () => {
+    await reset(h);
+    for (const request of [
+      () => ask(h, 'a', chat()),
+      () => ask(h, 'a', { ...chat(), stream: true }),
+      () => ask(h, 'a', { model: 'embed', input: 'mine' }, '/v1/embeddings'),
+    ]) {
+      const res = await request();
+      expect(res.status).toBe(200);
+      expect(res.headers.get('x-dirouter-byok')).toBe('true');
+      await res.text();
+      const event = await eventOf(h, res.headers.get('x-request-id'));
+      expect(event).toMatchObject({
+        status: 'success',
+        providerId: 'plat',
+        credentialId: 'cpk-a',
+        costUsd: '0',
+        byok: { keyId: 'cpk-a', feePercent: FEE },
+      });
+      expect(parseUsd(event.chargeUsd ?? '0')).toBe(byokFeeUnits(normalPrice(event, '0.8'), FEE));
+    }
+    expect(await calls(h)).toEqual({ [SECRET.a]: 3 });
+  });
+
+  it('with fallback off, a combo is not served by another platform provider at full price', async () => {
+    await reset(h);
+    // `both` is plat then plat2. A has a key for plat only and no fallback: before, the open
+    // breaker removed plat from the route and the platform's plat2 answered at the sale price.
+    const res = await ask(h, 'a', chat('both'));
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-dirouter-byok')).toBe('true');
+    expect(res.headers.get('x-dirouter-provider')).toBe('plat');
+    await res.text();
+    const event = await eventOf(h, res.headers.get('x-request-id'));
+    expect(event.byok?.keyId).toBe('cpk-a');
+    expect(event.attempts.every((a) => a.credentialId === 'cpk-a')).toBe(true);
+    const seen = await calls(h);
+    expect(seen[SECRET.platform2]).toBeUndefined();
+    expect(seen).toEqual({ [SECRET.a]: 1 });
+  });
+
+  it('with fallback off, a failing customer key is the answer and no platform credential runs', async () => {
+    await reset(h);
+    for (const request of [
+      () => ask(h, 'b', chat('both')),
+      () => ask(h, 'b', { model: 'embed', input: 'x' }, '/v1/embeddings'),
+    ]) {
+      const res = await request();
+      expect(res.status).toBe(502);
+      await res.text();
+    }
+    expect(Object.keys(await calls(h))).toEqual(['mock:status=401']);
+  });
+
+  it('with fallback on and no healthy platform provider, the customer error is the answer', async () => {
+    await reset(h);
+    const res = await ask(h, 'c', chat());
+    // C's key fails with a 500 upstream; the platform has nothing of its own to fall back to.
+    expect(res.status).toBe(502);
+    await res.text();
+    const event = await eventOf(h, res.headers.get('x-request-id'));
+    expect(event.status).toBe('error');
+    expect(event.attempts.length).toBeGreaterThan(0);
+    expect(event.attempts.every((a) => a.credentialId === 'cpk-c')).toBe(true);
+    expect((await calls(h))[SECRET.platform]).toBeUndefined();
+  });
+});
+
+describe('BYOK and the budgets of the platform account', () => {
+  const snapshot = (h: Harness) => {
+    const parsed = ConfigSnapshot.parse(h.snapshot);
+    return {
+      ...parsed,
+      providers: parsed.providers.map((p) =>
+        p.id === 'plat'
+          ? {
+              ...p,
+              budgets: [
+                {
+                  id: 'plat-budget',
+                  period: 'monthly' as const,
+                  limitUsd: '1',
+                  alertThresholds: [],
+                },
+              ],
+            }
+          : p,
+      ),
+    };
+  };
+  /** A budget guard in which the platform's account budget on `plat` is used up. */
+  const usedUp = () => {
+    const recorded: ScopedBudget[][] = [];
+    const guard = {
+      check: (budgets: ScopedBudget[]) =>
+        Promise.resolve({
+          ok: true as const,
+          exhausted: budgets
+            .filter((b) => b.scope === 'provider_account')
+            .map((budget) => ({ budget, resetAt: new Date(Date.now() + 60_000) })),
+        }),
+      record: (budgets: ScopedBudget[]) => void recorded.push(budgets),
+    } as unknown as BudgetGuard;
+    return { guard, recorded };
+  };
+  let h: Harness;
+  beforeAll(async () => {
+    h = await harness();
+  });
+  afterAll(async () => {
+    await h.close();
+  });
+
+  it("a used-up platform provider budget leaves the customer's own target in the route", async () => {
+    const snap = snapshot(h);
+    const key = snap.virtualKeys.find((k) => k.id === 'vk-a');
+    const model = snap.models.find((m) => m.id === 'm-fast');
+    const provider = snap.providers.find((p) => p.id === 'plat');
+    if (!key || !model || !provider) throw new Error('fixture');
+    const platform: Candidate[] = provider.credentials.map((credential) => ({
+      model,
+      provider,
+      credential,
+    }));
+    const own = byokPlan(snap, key, platform)?.candidates ?? [];
+    expect(own).toHaveLength(1);
+    // The twin does not carry the platform's account budgets.
+    expect(own[0]?.provider.budgets).toBeUndefined();
+
+    const input = {
+      config: { snapshot: snap },
+      key,
+      candidates: platform,
+      requested: 'fast',
+      estimatedTokens: 10,
+      requestId: 'r1',
+    };
+    // Without a key of its own the request is refused: the platform's budget is used up.
+    const refused = await admitRequest({ budgets: usedUp().guard }, input);
+    expect(refused.ok).toBe(false);
+
+    const { guard, recorded } = usedUp();
+    const admitted = await admitRequest({ budgets: guard }, { ...input, own });
+    if (!admitted.ok) throw new Error('not admitted');
+    expect(admitted.candidates).toEqual([]);
+    expect(admitted.own).toEqual(own);
+    // Served by the customer's key: the platform's account budget is not counted either.
+    admitted.finish({ tokens: 10, costUsd: '0', candidate: own[0] });
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]?.some((b) => b.scope === 'provider_account')).toBe(false);
+  });
+});
+
 describe('BYOK endpoints under the SSRF guard', () => {
   let h: Harness;
   beforeAll(async () => {
@@ -457,7 +646,12 @@ describe('BYOK endpoints under the SSRF guard', () => {
 
 describe('BYOK execution order', () => {
   const candidate = { model: { id: 'm' } } as Candidate;
-  const plan = (fallback: boolean) => ({ candidates: [candidate], fallback, feePercent: FEE });
+  const plan = (fallback: boolean, platform = fallback) => ({
+    candidates: [candidate],
+    fallback,
+    platform,
+    feePercent: FEE,
+  });
   const ok: ExecuteResult<string> = { ok: true, value: 'own', candidate, attempts: [] };
   const failed = (
     errorClass: 'auth' | 'bad_request' | 'server' | 'content_filter',
@@ -546,6 +740,37 @@ describe('BYOK execution order', () => {
         value: undefined,
         platformCalled: false,
       });
+  });
+
+  it('fallback on, but the platform has no candidate of its own: the customer error is the answer', async () => {
+    for (const result of [failed('auth'), failed('server')])
+      expect(await run(plan(true, false), result)).toMatchObject({
+        value: undefined,
+        platformCalled: false,
+        attempts: 1,
+      });
+  });
+
+  it('the plan falls back only while the platform has a candidate left', () => {
+    const twin = { model: { id: 'm' } } as Candidate;
+    const base = { candidates: [twin], fallback: true, platform: true, feePercent: FEE };
+    expect(settleByokPlan(base, [twin], [candidate])?.platform).toBe(true);
+    expect(settleByokPlan(base, [twin], [])?.platform).toBe(false);
+    expect(settleByokPlan({ ...base, fallback: false }, [twin], [candidate])?.platform).toBe(false);
+    // No target of the customer's own left: there is no BYOK plan to run.
+    expect(settleByokPlan(base, [], [candidate])).toBeUndefined();
+    expect(settleByokPlan(undefined, [twin], [candidate])).toBeUndefined();
+  });
+
+  it('reserves the fee on the own targets, or the platform price while it may still serve', () => {
+    const own = parseUsd('2');
+    const platformPrice = parseUsd('1');
+    const base = { candidates: [candidate], fallback: true, platform: true, feePercent: FEE };
+    expect(byokWorstCaseUnits(base, own, platformPrice)).toBe(platformPrice);
+    expect(byokWorstCaseUnits({ ...base, platform: false }, own, platformPrice)).toBe(
+      parseUsd('0.1'),
+    );
+    expect(byokWorstCaseUnits({ ...base, feePercent: '100' }, own, platformPrice)).toBe(own);
   });
 
   it('the fee is a percentage of the price, rounded half up', () => {

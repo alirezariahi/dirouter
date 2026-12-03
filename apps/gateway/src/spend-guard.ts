@@ -50,6 +50,7 @@ import type {
   ScopedBudget,
 } from './budget-guard.js';
 import { matchesTarget } from './budget-guard.js';
+import { byokKeyOf } from './byok.js';
 import type { LimitScope, RateLimiter } from './rate-limiter.js';
 
 type ScopeIndex = Map<string, ScopeLimitConfig>;
@@ -367,11 +368,20 @@ export interface Spent {
   candidate?: Candidate | undefined;
 }
 
+/**
+ * Budgets of the platform's own upstream accounts (card 32.6). They count what the platform's
+ * credentials spend, so they neither block nor count a request served by a customer's own key.
+ */
+const isPlatformAccountBudget = (b: ScopedBudget) =>
+  b.scope === 'provider_account' || b.scope === 'credential';
+
 export type Admission =
   | {
       ok: true;
       /** The route's candidates without those whose model or provider budget is used up. */
       candidates: Candidate[];
+      /** The customer's own targets (`AdmitInput.own`) that the organization's budgets allow. */
+      own: Candidate[];
       headers: Record<string, string>;
       /** Settles the rate windows and counts the spend in every budget; call once. */
       finish: (spent: Spent) => void;
@@ -389,6 +399,12 @@ export interface AdmitInput {
   config: { snapshot: ConfigSnapshot };
   key: VirtualKeyConfig;
   candidates: readonly Candidate[];
+  /**
+   * The route's targets on the customer's own provider keys (BYOK, card 35.8). The organization's
+   * budgets on a model or provider apply to them; the platform's budgets and quota windows on its
+   * upstream accounts do not. The request is admitted while either list has a target left.
+   */
+  own?: readonly Candidate[];
   /** The name the client asked for, for error messages. */
   requested: string;
   /**
@@ -419,7 +435,10 @@ export async function admitRequest(
       }),
       metric: { guard: 'end_user', reason: 'blocked' },
     };
-  const budgets = budgetScopes(config, key, input.candidates, attribution, input.requested);
+  const ownInput = input.own ?? [];
+  // The customer's targets first: they are tried first, and they carry no platform account.
+  const all = [...ownInput, ...input.candidates];
+  const budgets = budgetScopes(config, key, all, attribution, input.requested);
   const quotas = quotaRefs(input.candidates);
   const check: BudgetCheck = deps.budgets
     ? await deps.budgets.check(budgets, quotas)
@@ -439,11 +458,12 @@ export async function admitRequest(
   }
 
   let candidates = [...input.candidates];
+  let own = [...ownInput];
   if (check.exhausted) {
     const spent = check.exhausted;
     const blocking = (c: Candidate) =>
       spent.filter(({ budget }) =>
-        budget.target
+        budget.target && !(byokKeyOf(c) && isPlatformAccountBudget(budget))
           ? matchesTarget(budget.target, {
               modelId: c.model.id,
               providerId: c.provider.id,
@@ -452,10 +472,11 @@ export async function admitRequest(
           : false,
       );
     candidates = candidates.filter((c) => blocking(c).length === 0);
-    if (candidates.length === 0) {
+    own = own.filter((c) => blocking(c).length === 0);
+    if (candidates.length === 0 && own.length === 0) {
       // A target comes back when the last budget blocking it resets; the request can be retried
       // when the first target comes back, and that target's longest budget is the one to name.
-      const first = firstBackBudget(input.candidates.map(blocking), spent);
+      const first = firstBackBudget(all.map(blocking), spent);
       return {
         ok: false,
         headers: { 'retry-after': retryAfter(first.resetAt) },
@@ -472,7 +493,7 @@ export async function admitRequest(
     const left = candidates.filter(
       (c) => !full.some((q) => q.ref.credentialId === c.credential.id),
     );
-    if (left.length === 0) {
+    if (left.length === 0 && own.length === 0) {
       const resets = full.flatMap((q) => (q.resetAt ? [q.resetAt.getTime()] : []));
       return {
         ok: false,
@@ -489,7 +510,7 @@ export async function admitRequest(
 
   const limiter = deps.limiter
     ? await deps.limiter.acquire(
-        limitScopes(config, key, candidates[0], attribution, input.requested, input.candidates),
+        limitScopes(config, key, own[0] ?? candidates[0], attribution, input.requested, all),
         input.estimatedTokens,
         input.requestId,
       )
@@ -513,6 +534,7 @@ export async function admitRequest(
   return {
     ok: true,
     candidates,
+    own,
     headers: limiter?.headers ?? {},
     finish: (spent) => {
       if (done) return;
@@ -525,7 +547,8 @@ export async function admitRequest(
       limiter?.release();
       const served = spent.candidate;
       deps.budgets?.record(
-        budgets,
+        // A customer's own key used nothing of the platform's upstream accounts.
+        byokKeyOf(served) ? budgets.filter((b) => !isPlatformAccountBudget(b)) : budgets,
         spent.costUsd,
         spent.tokens,
         served

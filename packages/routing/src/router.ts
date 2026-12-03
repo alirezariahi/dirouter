@@ -157,6 +157,13 @@ export interface ResolveOptions {
   p2c?: boolean;
   /** Prefer the last successful target of this combo (last-known-good). */
   preferLastKnownGood?: boolean;
+  /**
+   * The route's targets regardless of the platform's own health: open breakers, cooling or
+   * disabled credentials. For a caller that serves the targets with credentials of its own (a
+   * customer's BYOK key), which the state of the platform's credentials says nothing about. Every
+   * credential of a target is listed; a round-robin combo is read without being advanced.
+   */
+  ignoreHealth?: boolean;
 }
 
 export interface RouterOptions {
@@ -256,7 +263,8 @@ export class Router {
       } else if (c.strategy === 'round-robin') {
         const rrKey = `${c.id}:${key.id}`;
         const n = this.#rr.get(rrKey) ?? 0;
-        this.#rr.set(rrKey, n + 1);
+        // A second view of the same request (`ignoreHealth`) must not move the rotation on.
+        if (!options.ignoreHealth) this.#rr.set(rrKey, n + 1);
         const start = byOrder.length ? n % byOrder.length : 0;
         models = [...byOrder.slice(start), ...byOrder.slice(0, start)].map((x) => x.model);
       } else if (c.strategy === 'latency') {
@@ -306,6 +314,13 @@ export class Router {
       }
       if (model.contextWindow !== undefined && needed > model.contextWindow) {
         skipped.push({ modelId: model.id, reason: 'context_window' });
+        continue;
+      }
+      if (options.ignoreHealth) {
+        // Whoever asks brings credentials of its own: which platform credential stands in here
+        // does not matter, and neither does its state.
+        for (const credential of provider.credentials)
+          candidates.push({ model, provider, credential });
         continue;
       }
       if (!this.#health.providerBreaker(provider.id).allow()) {

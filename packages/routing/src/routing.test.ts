@@ -270,6 +270,61 @@ describe('router: resolution', () => {
   });
 });
 
+describe('router: targets regardless of platform health (ignoreHealth)', () => {
+  it('lists a target whose breaker is open or whose credentials are cooling or disabled', () => {
+    const s = setup(
+      snapshot({
+        providers: snapshot().providers.map((p) =>
+          p.id === 'c' ? { ...p, credentials: [cred('c-k1', 1, false)] } : p,
+        ),
+      }),
+    );
+    for (let i = 0; i < 20; i++) s.health.providerBreaker('a').record(false);
+    s.health.recordFailure(
+      { providerId: 'b', modelId: 'm2', credentialId: 'b-k1' },
+      classified('rate_limit', { status: 429, retryAfterMs: 60_000 }),
+    );
+    // The platform itself has nothing left to serve the combo with.
+    expect(ids(s.router.resolve(key(), 'smart', { random: () => 0 }))).toBe(
+      'no_available_provider',
+    );
+    // A caller with its own credentials still sees every target, in the combo's order.
+    const own = s.router.resolve(key(), 'smart', { random: () => 0, ignoreHealth: true });
+    expect(ids(own)).toEqual(['m1:a-k1', 'm1:a-k2', 'm2:b-k1', 'm3:c-k1']);
+  });
+
+  it('still leaves out disabled models, disabled providers and too small context windows', () => {
+    const base = snapshot();
+    const s = setup(
+      snapshot({
+        providers: base.providers.map((p) => (p.id === 'b' ? { ...p, enabled: false } : p)),
+        models: base.models.map((m) => (m.id === 'm3' ? { ...m, enabled: false } : m)),
+      }),
+    );
+    expect(ids(s.router.resolve(key(), 'smart', { ignoreHealth: true }))).toEqual([
+      'm1:a-k1',
+      'm1:a-k2',
+    ]);
+    expect(
+      ids(s.router.resolve(key(), 'smart', { ignoreHealth: true, estimatedInputTokens: 10_000 })),
+    ).toBe('context_length_exceeded');
+  });
+
+  it('does not advance a round-robin combo', () => {
+    const { router } = setup();
+    const first = (o: { ignoreHealth?: boolean } = {}) => {
+      const r = router.resolve(key(), 'rr', { random: () => 0, ...o });
+      return isRouteError(r) ? r.error : r.candidates[0]?.model.id;
+    };
+    expect(first({ ignoreHealth: true })).toBe('m1');
+    expect(first({ ignoreHealth: true })).toBe('m1');
+    expect(first()).toBe('m1');
+    // The plain resolution moved the rotation on; the second view follows it.
+    expect(first({ ignoreHealth: true })).toBe('m2');
+    expect(first()).toBe('m2');
+  });
+});
+
 describe('router: filters', () => {
   it('skips models whose context window is too small', () => {
     const r = setup().router.resolve(key(), 'smart', {

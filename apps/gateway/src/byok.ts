@@ -74,24 +74,71 @@ export interface ByokPlan {
   candidates: Candidate[];
   /** Every key involved lets the platform's capacity take over when it fails. */
   fallback: boolean;
+  /**
+   * The platform has a candidate of its own to fall back to. False when its providers for this
+   * route are unhealthy or out of budget: then the customer's error is the answer, as it is
+   * without fallback.
+   */
+  platform: boolean;
   feePercent: string;
+}
+
+/** The plan as it runs once the platform's own candidates for the request are known. */
+export function settleByokPlan(
+  plan: ByokPlan | undefined,
+  own: readonly Candidate[],
+  platformCandidates: readonly Candidate[],
+): ByokPlan | undefined {
+  if (!plan || own.length === 0) return undefined;
+  return {
+    ...plan,
+    candidates: [...own],
+    platform: plan.fallback && platformCandidates.length > 0,
+  };
+}
+
+/**
+ * The most a request can be charged under a plan, given the worst sale price over the customer's
+ * targets and over the platform's candidates: the fee on the customer's own keys, or the platform
+ * price when the platform may still serve it.
+ */
+export function byokWorstCaseUnits(
+  plan: ByokPlan,
+  ownWorst: bigint,
+  platformWorst: bigint,
+): bigint {
+  const fee = byokFeeUnits(ownWorst, plan.feePercent);
+  return plan.platform && platformWorst > fee ? platformWorst : fee;
+}
+
+/** Whether the organization of `key` has any provider key of its own in this snapshot. */
+export function hasCustomerKeys(
+  snapshot: ConfigSnapshot,
+  key: Pick<VirtualKeyConfig, 'organizationId'>,
+): boolean {
+  return snapshot.byok !== undefined && keyIndex(snapshot).has(key.organizationId);
 }
 
 /**
  * The BYOK twins of a route for the organization of `key`; undefined when that organization has
  * no key for any provider on the route.
+ *
+ * `targets` are the route's targets as resolved with `ignoreHealth` (router.ts): a twin calls the
+ * provider with the customer's credentials, so the platform's breaker, the state of the platform's
+ * credentials and the platform's own budgets on that provider say nothing about it and must not
+ * take it out of the route.
  */
 export function byokPlan(
   snapshot: ConfigSnapshot,
   key: Pick<VirtualKeyConfig, 'organizationId'>,
-  candidates: readonly Candidate[],
+  targets: readonly Candidate[],
 ): ByokPlan | undefined {
   const own = snapshot.byok ? keyIndex(snapshot).get(key.organizationId) : undefined;
   if (!own || !snapshot.byok) return undefined;
   const twins: Candidate[] = [];
   const seen = new Set<string>();
   let fallback = true;
-  for (const candidate of candidates) {
+  for (const candidate of targets) {
     const customerKey = own.get(candidate.provider.id);
     // The index is per organization already; this is the isolation rule stated once more where
     // the key is about to be used.
@@ -110,7 +157,8 @@ export function byokPlan(
       headers: {},
     };
     served.set(credential, customerKey);
-    const { proxy: _platformProxy, budgets: _platformBudgets, ...provider } = candidate.provider;
+    // The platform's budgets on its own upstream account do not count a customer's key.
+    const { proxy: platformProxy, budgets: _platformBudgets, ...provider } = candidate.provider;
     twins.push({
       model: candidate.model,
       provider: customerKey.baseUrl
@@ -121,12 +169,17 @@ export function byokPlan(
             baseUrl: customerKey.baseUrl,
             credentials: [credential],
           }
-        : { ...candidate.provider, credentials: [credential] },
+        : {
+            ...provider,
+            // The platform's own endpoint, reached the way the platform reaches it.
+            ...(platformProxy ? { proxy: platformProxy } : {}),
+            credentials: [credential],
+          },
       credential,
     });
   }
   return twins.length > 0
-    ? { candidates: twins, fallback, feePercent: snapshot.byok.feePercent }
+    ? { candidates: twins, fallback, platform: fallback, feePercent: snapshot.byok.feePercent }
     : undefined;
 }
 
@@ -146,7 +199,7 @@ export async function executeWithByok<T>(
     (own.reason === 'exhausted' || own.reason === 'no_fallback') &&
     (own.error === undefined ||
       (own.error.fallbackAllowed && FALLBACK_CLASSES.has(own.error.class)));
-  if (!plan.fallback || !retriable) return own;
+  if (!plan.fallback || !plan.platform || !retriable) return own;
   const platform = await runPlatform();
   return { ...platform, attempts: [...own.attempts, ...platform.attempts] };
 }
