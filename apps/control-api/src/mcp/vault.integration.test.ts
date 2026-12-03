@@ -4,13 +4,13 @@
  */
 import { MOCK_OAUTH_CLIENT } from '@dirouter/mock-provider/mcp';
 import { buildServer as buildMock } from '@dirouter/mock-provider/server';
-import { prefixedId } from '@dirouter/shared';
+import { decrypt, encrypt, prefixedId } from '@dirouter/shared';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createApp } from '../bootstrap.js';
 import { TokenService } from '../auth/crypto.js';
-import { envSchema } from '../env.js';
+import { ENV, type Env, envSchema } from '../env.js';
 import { PrismaService } from '../infra/prisma.service.js';
 
 const DATABASE_URL = process.env.INTEGRATION_DATABASE_URL;
@@ -353,6 +353,69 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('per-user MCP connections (card 38
       where: { targetId: serverId, action: { startsWith: 'mcp_connection.' } },
     });
     expect(audit.map((a) => a.action)).toContain('mcp_connection.revoked');
+  });
+
+  it('revoking waits for a renewal in flight and revokes the tokens it rotated to', async () => {
+    const db = app.get(PrismaService).client;
+    const env = app.get<Env>(ENV);
+    expect((await connect('alice')).statusCode).toBe(200);
+    const where = { serverId_userId: { serverId, userId: users.alice ?? '' } };
+    const aad = `mcp-user-rt:${serverId}:${users.alice ?? ''}`;
+    const before = await db.mcpUserConnection.findUniqueOrThrow({ where });
+    const original = decrypt(env.MASTER_KEY, before.refreshTokenEnc ?? '', aad);
+    // What reaches the authorization server's revocation endpoint (RFC 7009).
+    const revoked: string[] = [];
+    const realFetch = globalThis.fetch;
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith('/oauth/revoke') && typeof init?.body === 'string')
+        revoked.push(new URLSearchParams(init.body).get('token') ?? '');
+      return realFetch(input, init);
+    });
+    try {
+      // A gateway replica renews the token: it holds the row lock while the refresh token rotates.
+      let release: () => void = () => undefined;
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let locked: () => void = () => undefined;
+      const isLocked = new Promise<void>((resolve) => {
+        locked = resolve;
+      });
+      const renewal = db.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT id FROM mcp_user_connections WHERE server_id = ${serverId} AND user_id = ${users.alice} FOR UPDATE`;
+          await tx.mcpUserConnection.update({
+            where,
+            data: { refreshTokenEnc: encrypt(env.MASTER_KEY, 'rt-rotated-in-flight', aad) },
+          });
+          locked();
+          await released;
+        },
+        { timeout: 30_000 },
+      );
+      await isLocked;
+      const revoking = call('alice', 'DELETE', `mcp/connections/${serverId}`);
+      // The revocation waits on the row lock (looked at until a deadline, not for a fixed time).
+      const deadline = Date.now() + 10_000;
+      for (;;) {
+        const [waiting] = await db.$queryRaw<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE wait_event_type = 'Lock' AND query ILIKE '%mcp_user_connections%'`;
+        if ((waiting?.n ?? 0) > 0) break;
+        if (Date.now() > deadline) throw new Error('the revocation never waited for the lock');
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      release();
+      await renewal;
+      expect((await revoking).statusCode).toBe(204);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await db.mcpUserConnection.findUnique({ where })).toBeNull();
+    // The refresh token the renewal rotated to is the one revoked, not the one it replaced.
+    expect(revoked).toContain('rt-rotated-in-flight');
+    expect(revoked).not.toContain(original);
   });
 
   it('maps a session token to its member for the gateway, and guards the internal API', async () => {

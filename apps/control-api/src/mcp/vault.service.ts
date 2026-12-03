@@ -337,12 +337,21 @@ export class McpVaultService {
 
   /** Revokes the caller's own connection (or, for an administrator, `userId`'s). */
   async revoke(ctx: OrgContext, serverId: string, userId = ctx.userId) {
-    const connection = await this.#db.mcpUserConnection.findFirst({
-      where: { serverId, userId, organizationId: ctx.organizationId },
-    });
+    // Out of the vault first: from now on the gateway gets no token for this user. Under the row
+    // lock a renewal holds, so a renewal in flight ends first and the tokens read here (and
+    // revoked at the server) are the ones it rotated to, not the ones it replaced.
+    const connection = await this.#db.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM mcp_user_connections WHERE server_id = ${serverId} AND user_id = ${userId} FOR UPDATE`;
+        const row = await tx.mcpUserConnection.findFirst({
+          where: { serverId, userId, organizationId: ctx.organizationId },
+        });
+        if (row) await tx.mcpUserConnection.delete({ where: { id: row.id } });
+        return row;
+      },
+      { timeout: 30_000, maxWait: 10_000 },
+    );
     if (!connection) throw new DiRouterError('not_found', { message: 'no such connection' });
-    // Out of the vault first: from now on the gateway gets no token for this user.
-    await this.#db.mcpUserConnection.delete({ where: { id: connection.id } });
     await this.#revokeAtServer(ctx.organizationId, serverId, connection);
     await this.#audit(ctx, 'mcp_connection.revoked', serverId, { userId });
   }
