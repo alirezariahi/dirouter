@@ -45,10 +45,16 @@ const keyring = parseKeyring(env.MASTER_KEY ?? '');
 const pepper = env.KEY_PEPPER ?? '';
 
 async function main() {
+  // The dev organization is the operator's when no other one is: on a fresh database the
+  // migration that picks the platform organization ran before any organization existed.
+  const operator = await db.organization.findFirst({
+    where: { isPlatform: true, deletedAt: null, id: { not: ORG } },
+    select: { id: true },
+  });
   await db.organization.upsert({
     where: { id: ORG },
-    create: { id: ORG, name: 'DiRouter Dev', slug: 'dev' },
-    update: { name: 'DiRouter Dev', deletedAt: null },
+    create: { id: ORG, name: 'DiRouter Dev', slug: 'dev', isPlatform: !operator },
+    update: { name: 'DiRouter Dev', deletedAt: null, ...(operator ? {} : { isPlatform: true }) },
   });
 
   // Admin: the password is generated and written to a git-ignored file only when the user is new.
