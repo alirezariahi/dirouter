@@ -462,6 +462,7 @@ export class McpService {
       latencyMs: c.latencyMs,
       virtualServerId: c.virtualServerId,
       policy: c.policy,
+      approvalId: c.approvalId,
     }));
   }
 }

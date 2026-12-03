@@ -1,7 +1,8 @@
 /**
- * Controls on MCP tools over HTTP (epic 38): virtual servers (card 38.2) and tool access policies
- * (card 38.4), validated, audited and published in the snapshot.
+ * Controls on MCP tools over HTTP (epic 38): virtual servers (card 38.2), tool access policies
+ * (card 38.4) and the approvals inbox (card 38.5), validated, audited and published.
  */
+import { type McpApprovalEvent, mcpApprovalKey } from '@dirouter/contracts';
 import { generateKey } from '@dirouter/shared';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -9,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../bootstrap.js';
 import { envSchema } from '../env.js';
 import { PrismaService } from '../infra/prisma.service.js';
+import { ValkeyService } from '../infra/valkey.service.js';
 import { SnapshotService } from '../snapshot/snapshot.service.js';
 
 const DATABASE_URL = process.env.INTEGRATION_DATABASE_URL;
@@ -47,7 +49,7 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('MCP tool controls over HTTP', () 
     await app
       .get(PrismaService)
       .client.$executeRawUnsafe(
-        'TRUNCATE refresh_tokens, memberships, audit_logs, users, api_keys, projects, teams, mcp_servers, mcp_tool_calls, mcp_virtual_servers, mcp_tool_policies, wallet_transactions, wallets, organizations CASCADE',
+        'TRUNCATE refresh_tokens, memberships, audit_logs, users, api_keys, projects, teams, mcp_servers, mcp_tool_calls, mcp_virtual_servers, mcp_tool_policies, mcp_tool_approvals, notification_channels, wallet_transactions, wallets, organizations CASCADE',
       );
     await app.init();
     await http().ready();
@@ -289,6 +291,157 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('MCP tool controls over HTTP', () 
       expect(res.json()).toMatchObject({ effect: 'deny', decidedBy: { name: 'no etc' } });
       expect((await call('DELETE', `mcp/policies/${id}`)).statusCode).toBe(204);
       expect((await call('GET', 'mcp/policies')).json()).toEqual([]);
+    });
+  });
+
+  describe('approval of sensitive calls (card 38.5)', () => {
+    const channel = 'nch_tools_tg';
+    /** A waiting call, as the gateway stores it in Valkey and the worker in the inbox. */
+    const waiting = async (id: string, deadlineInMs: number, organizationId = org) => {
+      const now = Date.now();
+      const event: McpApprovalEvent = {
+        type: 'requested',
+        id,
+        organizationId,
+        projectId: ids.project,
+        virtualKeyId: ids.key,
+        serverId: ids.github,
+        tool: 'delete_repo',
+        toolName: 'github__delete_repo',
+        arguments: { repo: 'acme/web' },
+        policyId: 'mtp_x',
+        policyName: 'Deletes need a human',
+        channelIds: [channel],
+        requestedAt: new Date(now).toISOString(),
+        deadline: new Date(now + deadlineInMs).toISOString(),
+      };
+      await app.get(ValkeyService).client.hset(mcpApprovalKey(id), {
+        status: 'pending',
+        organizationId,
+        deadline: String(now + deadlineInMs),
+        request: JSON.stringify(event),
+      });
+      return event;
+    };
+    const status = (id: string) => app.get(ValkeyService).client.hget(mcpApprovalKey(id), 'status');
+
+    beforeAll(async () => {
+      await db().notificationChannel.create({
+        data: {
+          id: channel,
+          organizationId: org,
+          name: 'tg',
+          type: 'telegram',
+          config: { botToken: 'x', chatId: 1 },
+        },
+      });
+    });
+
+    it('stores an approval policy with its deadline and channels', async () => {
+      const bad = await call('POST', 'mcp/policies', {
+        name: 'x',
+        effect: 'approval',
+        condition: 'true',
+        approvalChannelIds: ['nch_elsewhere'],
+      });
+      expect(bad.statusCode).toBe(422);
+      const res = await call('POST', 'mcp/policies', {
+        name: 'Deletes need a human',
+        effect: 'approval',
+        condition: "tool.upstream.startsWith('delete')",
+        approvalTimeoutSeconds: 120,
+        approvalChannelIds: [channel],
+      });
+      expect(res.statusCode).toBe(201);
+      const controls = (await app.get(SnapshotService).build()).mcpControls;
+      expect(controls?.policies).toContainEqual(
+        expect.objectContaining({
+          effect: 'approval',
+          approvalTimeoutSeconds: 120,
+          approvalChannelIds: [channel],
+        }),
+      );
+      expect(
+        (await call('DELETE', `mcp/policies/${res.json<{ id: string }>().id}`)).statusCode,
+      ).toBe(204);
+    });
+
+    it('approving records the approver and the time in the audit log', async () => {
+      const id = 'mca_tools_1';
+      await waiting(id, 60_000);
+      // The worker has not stored it yet: the inbox entry comes from the request in Valkey.
+      const before = Date.now();
+      const res = await call('POST', `mcp/approvals/${id}/approve`, { comment: 'go ahead' });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({
+        id,
+        status: 'approved',
+        toolName: 'github__delete_repo',
+        decidedBy: { id: userId, email: 'tools@example.com' },
+        comment: 'go ahead',
+      });
+      expect(await status(id)).toBe('approved');
+      const audit = await db().auditLog.findFirstOrThrow({
+        where: { action: 'mcp_approval.approved', targetId: id },
+      });
+      expect(audit.actorUserId).toBe(userId);
+      expect(audit.createdAt.getTime()).toBeGreaterThanOrEqual(before - 1_000);
+      expect(audit.diff).toMatchObject({
+        tool: 'github__delete_repo',
+        decision: 'approved',
+        approverId: userId,
+        decidedAt: audit.createdAt.toISOString(),
+        comment: 'go ahead',
+      });
+      // A second decision changes nothing.
+      expect((await call('POST', `mcp/approvals/${id}/reject`, {})).statusCode).toBe(409);
+    });
+
+    it('rejects, lists the inbox and refuses after the deadline', async () => {
+      await waiting('mca_tools_2', 60_000);
+      await waiting('mca_tools_3', 60_000);
+      expect((await call('GET', 'mcp/approvals/pending-count')).json()).toEqual({ pending: 0 });
+      // The worker stores both requests for the inbox.
+      for (const id of ['mca_tools_2', 'mca_tools_3'])
+        await db().mcpToolApproval.create({
+          data: {
+            id,
+            organizationId: org,
+            projectId: ids.project,
+            apiKeyId: ids.key,
+            serverId: ids.github,
+            tool: 'delete_repo',
+            toolName: 'github__delete_repo',
+            arguments: {},
+            policyId: 'mtp_x',
+            policyName: 'p',
+            requestedAt: new Date(),
+            deadline: new Date(Date.now() + 60_000),
+          },
+        });
+      expect((await call('GET', 'mcp/approvals/pending-count')).json()).toEqual({ pending: 2 });
+      expect(
+        (await call('GET', 'mcp/approvals?status=pending'))
+          .json<{ id: string }[]>()
+          .map((a) => a.id),
+      ).toEqual(expect.arrayContaining(['mca_tools_2', 'mca_tools_3']));
+      const rejected = await call('POST', 'mcp/approvals/mca_tools_2/reject', { comment: 'no' });
+      expect(rejected.json()).toMatchObject({ status: 'rejected', comment: 'no' });
+      expect(await status('mca_tools_2')).toBe('rejected');
+      expect(
+        await db().auditLog.count({
+          where: { action: 'mcp_approval.rejected', targetId: 'mca_tools_2', actorUserId: userId },
+        }),
+      ).toBe(1);
+
+      await waiting('mca_tools_late', -1);
+      const late = await call('POST', 'mcp/approvals/mca_tools_late/approve', {});
+      expect(late.statusCode).toBe(409);
+      expect(await status('mca_tools_late')).toBe('expired');
+      // Another organization's request is not found.
+      await waiting('mca_foreign', 60_000, 'org_somebody_else');
+      expect((await call('POST', 'mcp/approvals/mca_foreign/approve', {})).statusCode).toBe(404);
+      expect(await status('mca_foreign')).toBe('pending');
     });
   });
 });

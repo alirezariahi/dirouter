@@ -56,9 +56,12 @@ export async function mcpControlsSnapshot(db: Db): Promise<{ mcpControls?: McpCo
         enabled: p.enabled,
         priority: p.priority,
         mode: p.mode === 'log_only' ? ('log_only' as const) : ('enforce' as const),
-        effect: p.effect === 'allow' ? ('allow' as const) : ('deny' as const),
+        effect: (['allow', 'approval'].includes(p.effect) ? p.effect : 'deny') as
+          'allow' | 'deny' | 'approval',
         condition: p.condition,
         ...(p.message ? { message: p.message } : {}),
+        ...(p.approvalTimeoutSeconds ? { approvalTimeoutSeconds: p.approvalTimeoutSeconds } : {}),
+        ...(p.approvalChannelIds.length > 0 ? { approvalChannelIds: p.approvalChannelIds } : {}),
       })),
       roles: memberships.map((m) => ({
         organizationId: m.organizationId,

@@ -4,7 +4,13 @@
  */
 import { createServer } from 'node:http';
 
-import { MCP_CALLS_QUEUE, QUEUES, REQUEST_BODIES_QUEUE, UsageEvent } from '@dirouter/contracts';
+import {
+  MCP_APPROVAL_JOB,
+  MCP_CALLS_QUEUE,
+  QUEUES,
+  REQUEST_BODIES_QUEUE,
+  UsageEvent,
+} from '@dirouter/contracts';
 import { createPrismaClient } from '@dirouter/db';
 import { connectValkey, createLogger, loadEnvOrExit } from '@dirouter/shared';
 import { createMailer } from '@dirouter/shared/mail';
@@ -27,6 +33,7 @@ import { drainBalances } from './balances.js';
 import { createMetrics } from './metrics.js';
 import { type ShadowDb, writeShadow } from './shadow.js';
 import { type UsageDb, UsageBatchWriter } from './writer.js';
+import { handleMcpApproval } from './mcp-approvals.js';
 import { dropOldMcpCalls, writeMcpCall } from './mcp-calls.js';
 import { dropOldBodyPartitions, ensureBodyPartitions, writeRequestBody } from './request-bodies.js';
 import { runCatalogSync } from './catalog-sync.js';
@@ -152,12 +159,15 @@ usageWorker.on('error', (error) => {
   logger.warn({ err: error }, 'usage worker error');
 });
 
-// MCP tool-call log (card 20.1); a record that does not parse cannot be fixed by retrying.
+// MCP tool-call log (card 20.1) and approval requests of sensitive calls (card 38.5); a record
+// that does not parse cannot be fixed by retrying.
 const mcpWorker = new Worker(
   MCP_CALLS_QUEUE,
   async (job: Job) => {
     try {
-      await writeMcpCall(db, job.data);
+      if (job.name === MCP_APPROVAL_JOB)
+        await handleMcpApproval(db, job.data, { logger, delivery: { mailer } });
+      else await writeMcpCall(db, job.data);
     } catch (error) {
       if (error instanceof Error && error.name === 'ZodError')
         throw new UnrecoverableError(`invalid MCP call record: ${error.message}`);

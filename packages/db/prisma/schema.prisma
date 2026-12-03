@@ -2228,6 +2228,8 @@ model McpToolCall {
   virtualServerId String?  @map("virtual_server_id")
   /// What the tool access policies decided (card 38.4), log-only matches included.
   policy          Json?
+  /// The approval the call waited for (card 38.5).
+  approvalId      String?  @map("approval_id")
 
   @@index([organizationId, occurredAt])
   @@index([apiKeyId, occurredAt])
@@ -2268,16 +2270,53 @@ model McpToolPolicy {
   priority       Int      @default(100)
   /// enforce | log_only
   mode           String   @default("enforce")
-  /// allow | deny
+  /// allow | deny | approval (card 38.5)
   effect         String
   condition      String
   /// Shown to the client when the policy denies a call.
   message        String?
+  /// approval: seconds a call waits for a decision before it is refused.
+  approvalTimeoutSeconds Int?     @map("approval_timeout_seconds")
+  /// approval: notification channels told of each request.
+  approvalChannelIds     String[] @default([]) @map("approval_channel_ids")
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@index([organizationId, priority])
   @@map("mcp_tool_policies")
+}
+
+/// A sensitive MCP tool call waiting for a human (card 38.5). Written by the worker from the
+/// gateway's approval events and decided through control-api; the gateway holds the call until a
+/// decision or the deadline. No foreign keys, like the call log.
+model McpToolApproval {
+  id              String    @id
+  organizationId  String    @map("organization_id")
+  projectId       String    @map("project_id")
+  apiKeyId        String    @map("api_key_id")
+  serverId        String    @map("server_id")
+  virtualServerId String?   @map("virtual_server_id")
+  /// The tool's name at the upstream server, and the name the client called.
+  tool            String
+  toolName        String    @map("tool_name")
+  /// Masked by the gateway.
+  arguments       Json
+  policyId        String    @map("policy_id")
+  policyName      String    @map("policy_name")
+  endUser         String?   @map("end_user")
+  /// pending | approved | rejected | expired
+  status          String    @default("pending")
+  requestedAt     DateTime  @map("requested_at") @db.Timestamptz(3)
+  deadline        DateTime  @db.Timestamptz(3)
+  decidedAt       DateTime? @map("decided_at") @db.Timestamptz(3)
+  decidedById     String?   @map("decided_by_id")
+  comment         String?
+  /// Channels told of the request: when, and the error per channel that failed.
+  notifiedAt      DateTime? @map("notified_at") @db.Timestamptz(3)
+  notifyErrors    Json?     @map("notify_errors")
+
+  @@index([organizationId, status, requestedAt])
+  @@map("mcp_tool_approvals")
 }
 
 /// A coding-agent setup (card 20.5): tool, main model and the fast model for background tasks.

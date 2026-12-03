@@ -128,6 +128,9 @@ const gateway = buildGateway({
         recordMcpCall: (call) => {
           mcpCalls.record(call);
         },
+        recordMcpApproval: (event) => {
+          mcpCalls.approval(event);
+        },
       }
     : {}),
   ...(bodies

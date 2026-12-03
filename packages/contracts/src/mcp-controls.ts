@@ -1,11 +1,13 @@
 /**
- * Controls on MCP tools (epic 38): virtual servers and toolsets (card 38.2) and tool access
- * policies (card 38.4).
+ * Controls on MCP tools (epic 38): virtual servers and toolsets (card 38.2), tool access policies
+ * (card 38.4) and human approval of sensitive calls (card 38.5).
  *
  * They travel in the snapshot as one `mcpControls` block, absent while an organization uses none
  * of them, so the snapshot (and its checksum) stays the same for everyone else.
  */
 import { z } from 'zod';
+
+import { IsoDateTime } from './common.js';
 
 /** A name an MCP client accepts for a tool: letters, digits, `_`, `-` and `.`, up to 128. */
 export const McpToolName = z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/, 'letters, digits, _ - .');
@@ -44,7 +46,8 @@ export type McpVirtualServerConfig = z.infer<typeof McpVirtualServerConfig>;
 /**
  * A tool access policy (card 38.4): a condition in the routing rule language over the caller and
  * the tool (see `@dirouter/routing` tool-policy.ts), enforced on tools/list and tools/call, or only
- * recorded (`log_only`) to try it out before enforcing it.
+ * recorded (`log_only`) to try it out before enforcing it. The `approval` effect (card 38.5) marks
+ * a tool, or calls with certain arguments, as sensitive: such a call waits for an approver.
  */
 export const McpToolPolicyConfig = z.object({
   id: z.string(),
@@ -54,10 +57,14 @@ export const McpToolPolicyConfig = z.object({
   /** Lower runs first. */
   priority: z.int(),
   mode: z.enum(['enforce', 'log_only']),
-  effect: z.enum(['allow', 'deny']),
+  effect: z.enum(['allow', 'deny', 'approval']),
   condition: z.string().max(2_000),
   /** Shown to the client when the policy denies a call. */
   message: z.string().max(500).optional(),
+  /** `approval`: how long a call waits for a decision before it is refused. */
+  approvalTimeoutSeconds: z.int().min(1).max(86_400).optional(),
+  /** `approval`: notification channels (webhook, Telegram, Slack, email) told of each request. */
+  approvalChannelIds: z.array(z.string()).max(20).optional(),
 });
 export type McpToolPolicyConfig = z.infer<typeof McpToolPolicyConfig>;
 
@@ -92,3 +99,74 @@ export type McpControls = z.infer<typeof McpControls>;
 
 /** Path of a virtual server's endpoint on the gateway. */
 export const mcpVirtualServerPath = (slug: string) => `/mcp/v/${slug}`;
+
+/** Default wait for an approval when the policy sets none. */
+export const MCP_APPROVAL_DEFAULT_TIMEOUT_SECONDS = 300;
+
+/** Name of the approval jobs on the `mcp-calls` queue (the call records have their own). */
+export const MCP_APPROVAL_JOB = 'approval';
+
+/**
+ * A tool call waiting for approval (card 38.5), as the gateway publishes it: `requested` when the
+ * call starts to wait (the worker stores it and notifies the policy's channels), `expired` when
+ * its deadline passed without a decision (the worker records the expiry in the audit log).
+ */
+export const McpApprovalEvent = z.object({
+  type: z.enum(['requested', 'expired']),
+  id: z.string(),
+  organizationId: z.string(),
+  projectId: z.string(),
+  virtualKeyId: z.string(),
+  serverId: z.string(),
+  virtualServerId: z.string().optional(),
+  /** The tool's name at the upstream server. */
+  tool: z.string(),
+  /** The name the client called. */
+  toolName: z.string(),
+  /** Masked like the call log. */
+  arguments: z.record(z.string(), z.unknown()),
+  policyId: z.string(),
+  policyName: z.string(),
+  channelIds: z.array(z.string()).default([]),
+  endUser: z.string().optional(),
+  requestedAt: IsoDateTime,
+  deadline: IsoDateTime,
+});
+export type McpApprovalEvent = z.infer<typeof McpApprovalEvent>;
+
+/**
+ * Valkey hash of one waiting call: `status` (pending, approved, rejected, expired), `deadline`
+ * (epoch ms), `request` (the McpApprovalEvent JSON) and, once decided, `decidedBy`, `decidedAt`
+ * and `comment`. The gateway polls it; control-api decides through MCP_APPROVAL_DECIDE_LUA.
+ */
+export const mcpApprovalKey = (id: string) => `dirouter:mcp-approval:${id}`;
+
+/**
+ * Decides a pending approval, atomically against the gateway's expiry.
+ * KEYS[1] = the hash; ARGV = status (approved | rejected), decidedBy, comment.
+ * Returns `ok`, `missing`, `expired` (deadline passed: now marked so) or the status it already has.
+ */
+export const MCP_APPROVAL_DECIDE_LUA = `
+if redis.call('EXISTS', KEYS[1]) == 0 then return 'missing' end
+local status = redis.call('HGET', KEYS[1], 'status')
+if status ~= 'pending' then return status end
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+if now > tonumber(redis.call('HGET', KEYS[1], 'deadline') or '0') then
+  redis.call('HSET', KEYS[1], 'status', 'expired')
+  return 'expired'
+end
+redis.call('HSET', KEYS[1], 'status', ARGV[1], 'decidedBy', ARGV[2], 'decidedAt', tostring(now), 'comment', ARGV[3])
+return 'ok'
+`;
+
+/** Expires a still pending approval; returns the status it ends with. KEYS[1] = the hash. */
+export const MCP_APPROVAL_EXPIRE_LUA = `
+local status = redis.call('HGET', KEYS[1], 'status')
+if status == false then return 'missing' end
+if status == 'pending' then
+  redis.call('HSET', KEYS[1], 'status', 'expired')
+  return 'expired'
+end
+return status
+`;

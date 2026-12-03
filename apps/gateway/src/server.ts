@@ -9,6 +9,7 @@ import { hostname } from 'node:os';
 import {
   type CanonicalRequest,
   GeminiGenerateContentRequest,
+  type McpApprovalEvent,
   type McpCallRecord,
   type UsageEvent,
   type VirtualKeyConfig,
@@ -112,6 +113,10 @@ export interface GatewayOptions {
   onRequestComplete?: (event: UsageEvent) => void;
   /** Destination of MCP tool-call records (card 20.1). */
   recordMcpCall?: (call: McpCallRecord) => void;
+  /** Approval requests of sensitive MCP tool calls (card 38.5). */
+  recordMcpApproval?: (event: McpApprovalEvent) => void;
+  /** How often a tool call waiting for approval polls it; only shortened for tests. */
+  mcpApprovalPollMs?: number;
   /** Log lines to export over OTLP when settings.tracing.logs is on (card 24.3). */
   otlpLogs?: OtlpLogBuffer;
   /** Tests only: OTLP export tick. */
@@ -653,6 +658,8 @@ export function buildGateway(opts: GatewayOptions) {
     redis: opts.stateRedis ?? opts.limiterRedis,
     ...(opts.recordMcpCall ? { record: opts.recordMcpCall } : {}),
     guardTools: mcpToolGuard(deps),
+    ...(opts.recordMcpApproval ? { recordApproval: opts.recordMcpApproval } : {}),
+    ...(opts.mcpApprovalPollMs ? { approvalPollMs: opts.mcpApprovalPollMs } : {}),
   });
   app.route({
     method: ['POST', 'GET', 'DELETE'],

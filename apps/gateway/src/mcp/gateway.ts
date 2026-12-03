@@ -22,6 +22,7 @@ import { randomUUID } from 'node:crypto';
 import {
   MCP_TOOL_SEPARATOR,
   MCP_URI_SEPARATOR,
+  type McpApprovalEvent,
   type McpCallRecord,
   McpOAuthConfig,
   type McpServerConfig,
@@ -92,6 +93,10 @@ export interface McpGatewayOptions {
   redis?: Redis | undefined;
   /** Guardrails on tool-call arguments and tool results (card 39.3), around the upstream call. */
   guardTools?: McpToolGuard | undefined;
+  /** Destination of approval events (card 38.5, the `mcp-calls` queue); never awaited. */
+  recordApproval?: (event: McpApprovalEvent) => void;
+  /** How often a call waiting for approval looks at it; only shortened for tests. */
+  approvalPollMs?: number;
 }
 
 export class McpGateway {
@@ -101,8 +106,8 @@ export class McpGateway {
   >();
   readonly #lists = new Map<string, { fingerprint: string; until: number; items: Item[] }>();
   readonly stats = { requests: 0, calls: 0, denied: 0, upstreamErrors: 0 };
-  /** Policies on tool calls (epic 38). */
-  readonly #gate = new ToolGate();
+  /** Policies and approvals on tool calls (epic 38). */
+  readonly #gate = new ToolGate(() => this.options);
 
   constructor(private readonly options: McpGatewayOptions) {}
 

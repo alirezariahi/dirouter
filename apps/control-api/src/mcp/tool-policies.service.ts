@@ -14,7 +14,7 @@ import type { OrgContext } from '../rbac/org.guard.js';
 import { SnapshotService } from '../snapshot/snapshot.service.js';
 
 export type PolicyMode = 'enforce' | 'log_only';
-export type PolicyEffect = 'allow' | 'deny';
+export type PolicyEffect = 'allow' | 'deny' | 'approval';
 
 export interface ToolPolicyInputBody {
   name: string;
@@ -24,6 +24,9 @@ export interface ToolPolicyInputBody {
   effect: PolicyEffect;
   condition: string;
   message?: string | null | undefined;
+  /** `approval` (card 38.5): seconds a call waits, and the channels told of each request. */
+  approvalTimeoutSeconds?: number | null | undefined;
+  approvalChannelIds?: string[] | undefined;
 }
 
 type Row = NonNullable<Awaited<ReturnType<PrismaService['client']['mcpToolPolicy']['findFirst']>>>;
@@ -38,6 +41,8 @@ export function toolPolicyView(row: Row) {
     effect: row.effect as PolicyEffect,
     condition: row.condition,
     message: row.message,
+    approvalTimeoutSeconds: row.approvalTimeoutSeconds,
+    approvalChannelIds: row.approvalChannelIds,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -82,6 +87,19 @@ export class McpToolPoliciesService {
     return row;
   }
 
+  /** Approval channels must be notification channels of the organization. */
+  async #assertChannels(ctx: OrgContext, ids: string[] | undefined) {
+    const unique = [...new Set(ids ?? [])];
+    if (unique.length === 0) return;
+    const found = await this.db.notificationChannel.count({
+      where: { id: { in: unique }, organizationId: ctx.organizationId },
+    });
+    if (found !== unique.length)
+      throw new DiRouterError('validation_failed', {
+        message: 'approvalChannelIds: not every channel belongs to this organization',
+      });
+  }
+
   async list(ctx: OrgContext) {
     const rows = await this.db.mcpToolPolicy.findMany({
       where: { organizationId: ctx.organizationId },
@@ -92,6 +110,7 @@ export class McpToolPoliciesService {
 
   async create(ctx: OrgContext, input: ToolPolicyInputBody) {
     assertCondition(input.condition);
+    await this.#assertChannels(ctx, input.approvalChannelIds);
     const last = await this.db.mcpToolPolicy.findFirst({
       where: { organizationId: ctx.organizationId },
       orderBy: { priority: 'desc' },
@@ -108,6 +127,8 @@ export class McpToolPoliciesService {
         effect: input.effect,
         condition: input.condition,
         message: input.message ?? null,
+        approvalTimeoutSeconds: input.approvalTimeoutSeconds ?? null,
+        approvalChannelIds: [...new Set(input.approvalChannelIds ?? [])],
       },
     });
     await this.#audit(ctx, 'mcp_tool_policy.created', row.id, {
@@ -123,6 +144,7 @@ export class McpToolPoliciesService {
   async update(ctx: OrgContext, id: string, patch: Partial<ToolPolicyInputBody>) {
     await this.#load(ctx, id);
     if (patch.condition !== undefined) assertCondition(patch.condition);
+    await this.#assertChannels(ctx, patch.approvalChannelIds);
     const row = await this.db.mcpToolPolicy.update({
       where: { id },
       data: {
@@ -133,6 +155,12 @@ export class McpToolPoliciesService {
         ...(patch.effect !== undefined ? { effect: patch.effect } : {}),
         ...(patch.condition !== undefined ? { condition: patch.condition } : {}),
         ...(patch.message !== undefined ? { message: patch.message } : {}),
+        ...(patch.approvalTimeoutSeconds !== undefined
+          ? { approvalTimeoutSeconds: patch.approvalTimeoutSeconds }
+          : {}),
+        ...(patch.approvalChannelIds !== undefined
+          ? { approvalChannelIds: [...new Set(patch.approvalChannelIds)] }
+          : {}),
       },
     });
     // Switching between log-only and enforcing is what an auditor looks for: keep the values.

@@ -28,6 +28,8 @@ export const McpCallRecord = z.object({
   virtualServerId: z.string().optional(),
   /** What the tool access policies decided (card 38.4); absent when the organization has none. */
   policy: McpPolicyTrace.optional(),
+  /** The approval the call waited for (card 38.5). */
+  approvalId: z.string().optional(),
 });
 export type McpCallRecord = z.infer<typeof McpCallRecord>;
 

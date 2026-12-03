@@ -24,6 +24,7 @@ export async function writeMcpCall(db: PrismaClient, data: unknown): Promise<voi
         gatewayInstance: call.gatewayInstance,
         virtualServerId: call.virtualServerId ?? null,
         ...(call.policy ? { policy: call.policy } : {}),
+        approvalId: call.approvalId ?? null,
       },
     ],
     skipDuplicates: true,

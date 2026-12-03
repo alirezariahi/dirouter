@@ -1,17 +1,24 @@
 /**
  * What a tool call passes through between "the tool exists for this key" and the upstream call
- * (epic 38): the tool access policies (card 38.4). The MCP gateway asks `enter` once per call and
- * reports the end of the call to the pass it got back.
+ * (epic 38): the tool access policies (card 38.4) and, for a call a policy marks as sensitive, a
+ * human approval (card 38.5). The MCP gateway asks `enter` once per call and reports the end of
+ * the call to the pass it got back.
  */
-import type {
-  McpCallRecord,
-  McpServerConfig,
-  McpVirtualServerConfig,
-  VirtualKeyConfig,
+import {
+  MCP_APPROVAL_DEFAULT_TIMEOUT_SECONDS,
+  type McpApprovalEvent,
+  type McpCallRecord,
+  type McpServerConfig,
+  type McpVirtualServerConfig,
+  type VirtualKeyConfig,
 } from '@dirouter/contracts';
+import type { Logger } from '@dirouter/shared';
 import type { FastifyRequest } from 'fastify';
+import type { Redis } from 'ioredis';
 
 import type { LoadedConfig } from '../config-store.js';
+import { ApprovalBroker } from './approval.js';
+import { maskArguments } from './mask.js';
 import { checkTool, deniedMessage, policyTrace } from './policy.js';
 import type { ToolTarget } from './toolset.js';
 import { McpUpstreamError } from './upstream.js';
@@ -28,7 +35,7 @@ export class ToolGateError extends McpUpstreamError {
 }
 
 /** Fields the gate adds to the call's log entry. */
-export type GateFields = Pick<McpCallRecord, 'policy'>;
+export type GateFields = Pick<McpCallRecord, 'policy' | 'approvalId'>;
 
 export type GatePass =
   | { ok: true; fields: GateFields; finish(outcome: 'success' | 'error'): void }
@@ -43,26 +50,97 @@ export interface ToolCall {
   args: Record<string, unknown>;
 }
 
+export interface ToolGateOptions {
+  logger: Logger;
+  /** Shared state between replicas: pending approvals. */
+  redis?: Redis | undefined;
+  /** Destination of approval events (the `mcp-calls` queue). */
+  recordApproval?: ((event: McpApprovalEvent) => void) | undefined;
+  /** How often a call waiting for approval looks at it (default 1 s). */
+  approvalPollMs?: number | undefined;
+}
+
+const refuse = (fields: GateFields, message: string): GatePass => ({
+  ok: false,
+  fields,
+  error: new ToolGateError(POLICY_DENIED, message),
+});
+
 export class ToolGate {
-  // eslint-disable-next-line @typescript-eslint/require-await
+  #approvals: ApprovalBroker | undefined;
+
+  /** Options are read when first needed, so the gate can be built before its owner is. */
+  constructor(private readonly options: () => ToolGateOptions) {}
+
+  get approvals(): ApprovalBroker {
+    const options = this.options();
+    return (this.#approvals ??= new ApprovalBroker({
+      redis: options.redis,
+      publish: options.recordApproval,
+      logger: options.logger,
+      ...(options.approvalPollMs ? { pollMs: options.approvalPollMs } : {}),
+    }));
+  }
+
   async enter(call: ToolCall): Promise<GatePass> {
     const fields: GateFields = {};
+    const { key, target, req } = call;
     const decision = checkTool(
       call.config.snapshot,
-      call.key,
-      call.req,
+      key,
+      req,
       call.vs,
-      call.target,
+      target,
       call.args,
       'tools/call',
     );
     if (decision) fields.policy = policyTrace(decision);
-    if (decision?.effect === 'deny')
-      return {
-        ok: false,
-        fields,
-        error: new ToolGateError(POLICY_DENIED, deniedMessage(decision, call.target.name)),
+    if (decision?.effect === 'deny') return refuse(fields, deniedMessage(decision, target.name));
+
+    if (decision?.effect === 'approval' && decision.decidedBy) {
+      const policy = decision.decidedBy;
+      const endUser = req.headers['x-dirouter-user'];
+      // The client going away ends the wait: nobody is left to run the call for.
+      const gone = new AbortController();
+      const onClose = () => {
+        gone.abort();
       };
+      const socket = req.raw.socket as typeof req.raw.socket | null;
+      socket?.once('close', onClose);
+      let outcome;
+      try {
+        outcome = await this.approvals.decide(
+          {
+            organizationId: key.organizationId,
+            projectId: key.projectId,
+            virtualKeyId: key.id,
+            serverId: target.server.id,
+            ...(call.vs ? { virtualServerId: call.vs.id } : {}),
+            tool: target.tool,
+            toolName: target.name,
+            arguments: maskArguments(call.args),
+            policyId: policy.id,
+            policyName: policy.name,
+            channelIds: policy.approvalChannelIds ?? [],
+            ...(typeof endUser === 'string' ? { endUser: endUser.slice(0, 200) } : {}),
+            timeoutSeconds: policy.approvalTimeoutSeconds ?? MCP_APPROVAL_DEFAULT_TIMEOUT_SECONDS,
+          },
+          gone.signal,
+        );
+      } finally {
+        socket?.off('close', onClose);
+      }
+      if (outcome.id) fields.approvalId = outcome.id;
+      if (outcome.status === 'unavailable')
+        return refuse(fields, `Tool '${target.name}' needs an approval, which is unavailable`);
+      if (outcome.status === 'expired')
+        return refuse(fields, `Tool call '${target.name}' was not approved before the deadline`);
+      if (outcome.status === 'rejected')
+        return refuse(
+          fields,
+          `Tool call '${target.name}' was rejected by an approver${outcome.comment ? `: ${outcome.comment}` : ''}`,
+        );
+    }
     return { ok: true, fields, finish: () => undefined };
   }
 }

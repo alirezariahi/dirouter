@@ -23,9 +23,12 @@ const PolicyFields = z.object({
   enabled: z.boolean().optional(),
   priority: z.int().min(0).max(1_000_000).optional(),
   mode: z.enum(['enforce', 'log_only']).optional(),
-  effect: z.enum(['allow', 'deny']),
+  /** `approval` (card 38.5): the call waits for an approver. */
+  effect: z.enum(['allow', 'deny', 'approval']),
   condition: z.string().trim().min(1).max(2_000),
   message: z.string().max(500).nullable().optional(),
+  approvalTimeoutSeconds: z.int().min(10).max(86_400).nullable().optional(),
+  approvalChannelIds: z.array(z.string().min(1).max(100)).max(20).optional(),
 });
 const PolicyPatch = PolicyFields.partial().refine((v) => Object.keys(v).length > 0, 'empty patch');
 const Text = z.string().max(500);
