@@ -1,8 +1,9 @@
 /**
  * What a tool call passes through between "the tool exists for this key" and the upstream call
- * (epic 38): the tool access policies (card 38.4) and, for a call a policy marks as sensitive, a
- * human approval (card 38.5). The MCP gateway asks `enter` once per call and reports the end of
- * the call to the pass it got back.
+ * (epic 38), in this order: the tool access policies (card 38.4), the tool's rate limits, budgets
+ * and wallet when it is priced (card 38.6), and, for a call a policy marks as sensitive, a human
+ * approval (card 38.5). The MCP gateway asks `enter` once per call and reports the end of the call
+ * to the pass it got back.
  */
 import {
   MCP_APPROVAL_DEFAULT_TIMEOUT_SECONDS,
@@ -10,6 +11,7 @@ import {
   type McpCallRecord,
   type McpServerConfig,
   type McpVirtualServerConfig,
+  type UsageEvent,
   type VirtualKeyConfig,
 } from '@dirouter/contracts';
 import type { Logger } from '@dirouter/shared';
@@ -20,11 +22,25 @@ import type { LoadedConfig } from '../config-store.js';
 import { ApprovalBroker } from './approval.js';
 import { maskArguments } from './mask.js';
 import { checkTool, deniedMessage, policyTrace } from './policy.js';
+import { type MeterPass, ToolMeter, type ToolMeterDeps } from './tool-limits.js';
 import type { ToolTarget } from './toolset.js';
 import { McpUpstreamError } from './upstream.js';
 
 /** JSON-RPC error of a call the gate refused (a server error in the -32000 range). */
 export const POLICY_DENIED = -32003;
+/** JSON-RPC error of a call over a tool's rate limit, budget or credit (card 38.6). */
+export const TOOL_LIMITED = -32004;
+
+/** The HTTP answer of a refused call sent alone (429 for a full window), by request. */
+const httpAnswers = new WeakMap<
+  FastifyRequest,
+  { status: number; headers: Record<string, string> }
+>();
+
+/** The HTTP status and headers a refused call asks for, if any. */
+export function gateHttpAnswer(req: FastifyRequest) {
+  return httpAnswers.get(req);
+}
 
 /** A refused call; the MCP gateway answers it like an upstream error. */
 export class ToolGateError extends McpUpstreamError {
@@ -35,10 +51,18 @@ export class ToolGateError extends McpUpstreamError {
 }
 
 /** Fields the gate adds to the call's log entry. */
-export type GateFields = Pick<McpCallRecord, 'policy' | 'approvalId'>;
+export type GateFields = Pick<McpCallRecord, 'policy' | 'approvalId' | 'costUsd'>;
 
 export type GatePass =
-  | { ok: true; fields: GateFields; finish(outcome: 'success' | 'error'): void }
+  | {
+      ok: true;
+      fields: GateFields;
+      /**
+       * Ends the call: `success`, `error` (the tool reported one) or `failed` (no answer from the
+       * server). Returns the fields it adds to the log entry (the price charged).
+       */
+      finish(outcome: 'success' | 'error' | 'failed'): GateFields;
+    }
   | { ok: false; fields: GateFields; error: ToolGateError };
 
 export interface ToolCall {
@@ -50,8 +74,10 @@ export interface ToolCall {
   args: Record<string, unknown>;
 }
 
-export interface ToolGateOptions {
+export interface ToolGateOptions extends Omit<ToolMeterDeps, 'emitUsage'> {
   logger: Logger;
+  /** Usage events of priced tool calls (card 38.6). */
+  emitUsage?: ((event: UsageEvent) => void) | undefined;
   /** Shared state between replicas: pending approvals. */
   redis?: Redis | undefined;
   /** Destination of approval events (the `mcp-calls` queue). */
@@ -68,9 +94,12 @@ const refuse = (fields: GateFields, message: string): GatePass => ({
 
 export class ToolGate {
   #approvals: ApprovalBroker | undefined;
+  readonly #meter: ToolMeter;
 
   /** Options are read when first needed, so the gate can be built before its owner is. */
-  constructor(private readonly options: () => ToolGateOptions) {}
+  constructor(private readonly options: () => ToolGateOptions) {
+    this.#meter = new ToolMeter(() => this.options());
+  }
 
   get approvals(): ApprovalBroker {
     const options = this.options();
@@ -96,6 +125,14 @@ export class ToolGate {
     );
     if (decision) fields.policy = policyTrace(decision);
     if (decision?.effect === 'deny') return refuse(fields, deniedMessage(decision, target.name));
+
+    // Rate limits, budgets and price of the tool (card 38.6), before anybody is asked to approve.
+    const metered = await this.#meter.enter(call.config, key, req, target.qualified);
+    if (!metered.ok) {
+      httpAnswers.set(req, { status: metered.status, headers: metered.headers });
+      return { ok: false, fields, error: new ToolGateError(TOOL_LIMITED, metered.message) };
+    }
+    const meter: MeterPass = metered;
 
     if (decision?.effect === 'approval' && decision.decidedBy) {
       const policy = decision.decidedBy;
@@ -130,6 +167,7 @@ export class ToolGate {
       } finally {
         socket?.off('close', onClose);
       }
+      if (outcome.status !== 'approved') meter.finish('failed');
       if (outcome.id) fields.approvalId = outcome.id;
       if (outcome.status === 'unavailable')
         return refuse(fields, `Tool '${target.name}' needs an approval, which is unavailable`);
@@ -141,6 +179,13 @@ export class ToolGate {
           `Tool call '${target.name}' was rejected by an approver${outcome.comment ? `: ${outcome.comment}` : ''}`,
         );
     }
-    return { ok: true, fields, finish: () => undefined };
+    return {
+      ok: true,
+      fields,
+      finish: (outcome) => {
+        const costUsd = meter.finish(outcome);
+        return costUsd ? { costUsd } : {};
+      },
+    };
   }
 }

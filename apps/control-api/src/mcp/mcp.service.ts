@@ -463,6 +463,7 @@ export class McpService {
       virtualServerId: c.virtualServerId,
       policy: c.policy,
       approvalId: c.approvalId,
+      costUsd: c.costUsd?.toFixed(8) ?? null,
     }));
   }
 }

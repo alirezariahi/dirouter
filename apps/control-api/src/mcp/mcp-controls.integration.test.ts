@@ -1,6 +1,7 @@
 /**
  * Controls on MCP tools over HTTP (epic 38): virtual servers (card 38.2), tool access policies
- * (card 38.4) and the approvals inbox (card 38.5), validated, audited and published.
+ * (card 38.4), the approvals inbox (card 38.5) and per-tool limits, prices and costs (card 38.6),
+ * validated, audited and published.
  */
 import { type McpApprovalEvent, mcpApprovalKey } from '@dirouter/contracts';
 import { generateKey } from '@dirouter/shared';
@@ -49,7 +50,7 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('MCP tool controls over HTTP', () 
     await app
       .get(PrismaService)
       .client.$executeRawUnsafe(
-        'TRUNCATE refresh_tokens, memberships, audit_logs, users, api_keys, projects, teams, mcp_servers, mcp_tool_calls, mcp_virtual_servers, mcp_tool_policies, mcp_tool_approvals, notification_channels, wallet_transactions, wallets, organizations CASCADE',
+        'TRUNCATE refresh_tokens, memberships, audit_logs, users, api_keys, projects, teams, mcp_servers, mcp_tool_calls, mcp_virtual_servers, mcp_tool_policies, mcp_tool_approvals, mcp_tool_limits, notification_channels, wallet_transactions, wallets, organizations CASCADE',
       );
     await app.init();
     await http().ready();
@@ -442,6 +443,109 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('MCP tool controls over HTTP', () 
       await waiting('mca_foreign', 60_000, 'org_somebody_else');
       expect((await call('POST', 'mcp/approvals/mca_foreign/approve', {})).statusCode).toBe(404);
       expect(await status('mca_foreign')).toBe('pending');
+    });
+  });
+
+  describe('per-tool limits, prices and costs (card 38.6)', () => {
+    it('stores limits and prices and publishes them in the snapshot', async () => {
+      const ten = await call('POST', 'mcp/tool-limits', {
+        tool: 'github__create_issue',
+        requestsPerMinute: 10,
+      });
+      expect(ten.statusCode).toBe(201);
+      expect(ten.json()).toMatchObject({ perKey: true, requestsPerMinute: 10, priceUsd: null });
+      const priced = await call('POST', 'mcp/tool-limits', {
+        tool: 'files__*',
+        keyId: ids.key,
+        perKey: false,
+        priceUsd: '0.05',
+      });
+      expect(priced.json()).toMatchObject({ priceUsd: '0.05000000', keyId: ids.key });
+      const limits = (await app.get(SnapshotService).build()).mcpControls?.toolLimits;
+      expect(limits).toEqual(
+        expect.arrayContaining([
+          {
+            id: ten.json<{ id: string }>().id,
+            organizationId: org,
+            tool: 'github__create_issue',
+            perKey: true,
+            requestsPerMinute: 10,
+          },
+          {
+            id: priced.json<{ id: string }>().id,
+            organizationId: org,
+            tool: 'files__*',
+            keyId: ids.key,
+            perKey: false,
+            priceUsd: '0.05000000',
+          },
+        ]),
+      );
+      const patched = await call('PATCH', `mcp/tool-limits/${ten.json<{ id: string }>().id}`, {
+        priceUsd: '0.10',
+      });
+      expect(patched.json()).toMatchObject({ requestsPerMinute: 10, priceUsd: '0.10000000' });
+      expect(
+        await db().auditLog.count({
+          where: { action: { startsWith: 'mcp_tool_limit.' }, organizationId: org },
+        }),
+      ).toBe(3);
+    });
+
+    it("refuses a limit with nothing to limit, a bad pattern or another organization's key", async () => {
+      expect((await call('POST', 'mcp/tool-limits', { tool: 'github__x' })).statusCode).toBe(422);
+      expect(
+        (await call('POST', 'mcp/tool-limits', { tool: 'GitHub', requestsPerMinute: 1 }))
+          .statusCode,
+      ).toBe(422);
+      expect(
+        (
+          await call('POST', 'mcp/tool-limits', {
+            tool: '*',
+            keyId: 'key_elsewhere',
+            requestsPerMinute: 1,
+          })
+        ).statusCode,
+      ).toBe(422);
+    });
+
+    it('shows what each tool cost, from the request log', async () => {
+      const row = (id: string, tool: string, chargeUsd: string, status = 'success') => ({
+        id,
+        createdAt: new Date(),
+        organizationId: org,
+        projectId: ids.project,
+        apiKeyId: ids.key,
+        inboundApi: 'mcp.tool',
+        requestedModel: `mcp:${tool}`,
+        stream: false,
+        status,
+        httpStatus: 200,
+        inputTokens: 0,
+        outputTokens: 0,
+        costUsd: chargeUsd,
+        chargeUsd,
+        latencyMs: 3,
+        configVersion: 1,
+        gatewayInstance: 'gw',
+      });
+      await db().requestLog.createMany({
+        data: [
+          row('mcp_c1', 'github__create_issue', '0.10000000'),
+          row('mcp_c2', 'github__create_issue', '0.10000000', 'error'),
+          row('mcp_c3', 'files__read', '0.05000000'),
+          { ...row('chat_1', 'x', '3.00000000'), inboundApi: 'openai.chat', requestedModel: 'gpt' },
+        ],
+      });
+      const res = await call('GET', 'mcp/tool-costs?days=7');
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({
+        totalUsd: '0.25000000',
+        tools: [
+          { tool: 'github__create_issue', calls: 2, errors: 1, costUsd: '0.20000000' },
+          { tool: 'files__read', calls: 1, errors: 0, costUsd: '0.05000000' },
+        ],
+      });
     });
   });
 });

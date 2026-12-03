@@ -27,6 +27,7 @@ import {
   McpOAuthConfig,
   type McpServerConfig,
   mcpToolAllowed,
+  type UsageEvent,
   type VirtualKeyConfig,
 } from '@dirouter/contracts';
 import type { Keyring, Logger } from '@dirouter/shared';
@@ -35,13 +36,16 @@ import type { Redis } from 'ioredis';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import { authenticate, extractApiKey } from '../auth.js';
+import type { BudgetGuard } from '../budget-guard.js';
+import type { RateLimiter } from '../rate-limiter.js';
+import type { WalletGuard } from '../wallet-guard.js';
 import type { ConfigStore, LoadedConfig } from '../config-store.js';
 import type { McpToolGuard } from '../guardrail-pipeline.js';
 import { tenantFetch } from '../upstream.js';
 import { maskArguments } from './mask.js';
 import { McpOAuthSession } from './oauth.js';
 import { listedByPolicy } from './policy.js';
-import { type GateFields, ToolGate } from './tool-gate.js';
+import { type GateFields, gateHttpAnswer, ToolGate } from './tool-gate.js';
 import { listVirtualTools, resolveTool, toolsetOnly, virtualServerOf } from './toolset.js';
 import { CLIENT_PROTOCOL, McpUpstream, McpUpstreamError } from './upstream.js';
 
@@ -97,6 +101,11 @@ export interface McpGatewayOptions {
   recordApproval?: (event: McpApprovalEvent) => void;
   /** How often a call waiting for approval looks at it; only shortened for tests. */
   approvalPollMs?: number;
+  /** Per-tool limits and prices (card 38.6): the gateway's own guards and usage pipeline. */
+  limiter?: RateLimiter | undefined;
+  budgets?: BudgetGuard | undefined;
+  wallets?: WalletGuard | undefined;
+  emitUsage?: ((event: UsageEvent) => void) | undefined;
 }
 
 export class McpGateway {
@@ -148,7 +157,12 @@ export class McpGateway {
       await reply.status(202).send();
       return;
     }
-    await reply.status(200).send(batch ? answers : answers[0]);
+    // A call refused by a tool's rate limit (card 38.6) is a 429 when it was sent alone.
+    const http = batch ? undefined : gateHttpAnswer(req);
+    await reply
+      .status(http?.status ?? 200)
+      .headers(http?.headers ?? {})
+      .send(batch ? answers : answers[0]);
   }
 
   async #dispatch(
@@ -566,7 +580,7 @@ export class McpGateway {
         ? this.options.guardTools({ req, key, config, tool: name }, args, call)
         : call(args))) as { isError?: boolean; content?: unknown } | undefined;
       const isError = result?.isError === true;
-      pass.finish(isError ? 'error' : 'success');
+      Object.assign(gated, pass.finish(isError ? 'error' : 'success'));
       record(isError ? 'error' : 'success', isError ? 'tool reported an error' : undefined);
       // Resource links and embedded resources point back through the gateway.
       return result && Array.isArray(result.content)
@@ -574,6 +588,7 @@ export class McpGateway {
         : result;
     } catch (error) {
       this.stats.upstreamErrors++;
+      Object.assign(gated, pass.finish('failed'));
       record('error', error instanceof Error ? error.message : String(error));
       throw error;
     }

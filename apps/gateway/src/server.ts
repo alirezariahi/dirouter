@@ -660,6 +660,11 @@ export function buildGateway(opts: GatewayOptions) {
     guardTools: mcpToolGuard(deps),
     ...(opts.recordMcpApproval ? { recordApproval: opts.recordMcpApproval } : {}),
     ...(opts.mcpApprovalPollMs ? { approvalPollMs: opts.mcpApprovalPollMs } : {}),
+    // Per-tool limits, budgets and prices (card 38.6).
+    limiter: deps.limiter,
+    budgets: deps.budgets,
+    wallets: deps.wallets,
+    emitUsage: deliverUsage,
   });
   app.route({
     method: ['POST', 'GET', 'DELETE'],

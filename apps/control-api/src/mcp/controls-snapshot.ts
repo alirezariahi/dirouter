@@ -1,6 +1,7 @@
 /**
  * The `mcpControls` block of the config snapshot (epic 38): virtual servers and toolsets (card
- * 38.2), and tool access policies with the roles of the members whose keys they judge (card 38.4).
+ * 38.2), tool access policies with the roles of the members whose keys they judge (cards 38.4 and
+ * 38.5), and per-tool limits and prices (card 38.6).
  * Absent while no organization has any, so the snapshot of everybody else does not change.
  * A stored row that no longer parses is left out rather than breaking the snapshot.
  */
@@ -18,14 +19,15 @@ export function storedVirtualTools(value: unknown): McpVirtualTool[] {
 }
 
 export async function mcpControlsSnapshot(db: Db): Promise<{ mcpControls?: McpControls }> {
-  const [virtualServers, policies] = await Promise.all([
+  const [virtualServers, policies, toolLimits] = await Promise.all([
     db.mcpVirtualServer.findMany({ orderBy: { id: 'asc' } }),
     db.mcpToolPolicy.findMany({
       where: { enabled: true },
       orderBy: [{ priority: 'asc' }, { id: 'asc' }],
     }),
+    db.mcpToolLimit.findMany({ orderBy: { id: 'asc' } }),
   ]);
-  if (virtualServers.length === 0 && policies.length === 0) return {};
+  if (virtualServers.length === 0 && policies.length === 0 && toolLimits.length === 0) return {};
   // `identity.role`: the role of every member of an organization that has policies.
   const policyOrgs = [...new Set(policies.map((p) => p.organizationId))];
   const memberships =
@@ -62,6 +64,16 @@ export async function mcpControlsSnapshot(db: Db): Promise<{ mcpControls?: McpCo
         ...(p.message ? { message: p.message } : {}),
         ...(p.approvalTimeoutSeconds ? { approvalTimeoutSeconds: p.approvalTimeoutSeconds } : {}),
         ...(p.approvalChannelIds.length > 0 ? { approvalChannelIds: p.approvalChannelIds } : {}),
+      })),
+      toolLimits: toolLimits.map((l) => ({
+        id: l.id,
+        organizationId: l.organizationId,
+        tool: l.tool,
+        ...(l.apiKeyId ? { keyId: l.apiKeyId } : {}),
+        perKey: l.perKey,
+        ...(l.requestsPerMinute ? { requestsPerMinute: l.requestsPerMinute } : {}),
+        ...(l.maxConcurrency ? { maxConcurrency: l.maxConcurrency } : {}),
+        ...(l.priceUsd ? { priceUsd: l.priceUsd.toFixed(8) } : {}),
       })),
       roles: memberships.map((m) => ({
         organizationId: m.organizationId,

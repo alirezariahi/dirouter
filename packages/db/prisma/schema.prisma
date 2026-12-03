@@ -2230,6 +2230,8 @@ model McpToolCall {
   policy          Json?
   /// The approval the call waited for (card 38.5).
   approvalId      String?  @map("approval_id")
+  /// Price charged for the call (card 38.6); null for a free tool.
+  costUsd         Decimal? @map("cost_usd") @db.Decimal(18, 8)
 
   @@index([organizationId, occurredAt])
   @@index([apiKeyId, occurredAt])
@@ -2317,6 +2319,27 @@ model McpToolApproval {
 
   @@index([organizationId, status, requestedAt])
   @@map("mcp_tool_approvals")
+}
+
+/// Rate limit and price of MCP tools (card 38.6): `tool` is `*`, `<server>__*` or
+/// `<server>__<tool>`; counted per tool, per key or shared by the organization.
+model McpToolLimit {
+  id                String   @id
+  organizationId    String   @map("organization_id")
+  tool              String
+  /// Narrows the limit to one key; null covers every key.
+  apiKeyId          String?  @map("api_key_id")
+  /// true: each key has its own counter; false: one counter for the organization.
+  perKey            Boolean  @default(true) @map("per_key")
+  requestsPerMinute Int?     @map("requests_per_minute")
+  maxConcurrency    Int?     @map("max_concurrency")
+  /// Price of one call, recorded in usage and the ledger.
+  priceUsd          Decimal? @map("price_usd") @db.Decimal(18, 8)
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([organizationId])
+  @@map("mcp_tool_limits")
 }
 
 /// A coding-agent setup (card 20.5): tool, main model and the fast model for background tasks.

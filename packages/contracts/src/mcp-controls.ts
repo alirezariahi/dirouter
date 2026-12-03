@@ -1,13 +1,14 @@
 /**
  * Controls on MCP tools (epic 38): virtual servers and toolsets (card 38.2), tool access policies
- * (card 38.4) and human approval of sensitive calls (card 38.5).
+ * (card 38.4), human approval of sensitive calls (card 38.5), and per-tool limits and prices
+ * (card 38.6).
  *
  * They travel in the snapshot as one `mcpControls` block, absent while an organization uses none
  * of them, so the snapshot (and its checksum) stays the same for everyone else.
  */
 import { z } from 'zod';
 
-import { IsoDateTime } from './common.js';
+import { IsoDateTime, UsdAmount } from './common.js';
 
 /** A name an MCP client accepts for a tool: letters, digits, `_`, `-` and `.`, up to 128. */
 export const McpToolName = z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/, 'letters, digits, _ - .');
@@ -89,11 +90,32 @@ export const McpPolicyTrace = z.object({
 });
 export type McpPolicyTrace = z.infer<typeof McpPolicyTrace>;
 
+/**
+ * Limits and price of MCP tools (card 38.6). `tool` is `*`, `<server>__*` or `<server>__<tool>`
+ * (the upstream name, whatever alias a virtual server gives it). Every matching limit applies, each
+ * counted per tool: per key (`perKey`, the default) or shared by all keys of the organization;
+ * `keyId` narrows a limit to one key. The price of a call comes from the most specific matching
+ * limit that has one (a key's own first, then the exact tool, then the server, then `*`).
+ */
+export const McpToolLimitConfig = z.object({
+  id: z.string(),
+  organizationId: z.string(),
+  tool: z.string().regex(/^(\*|[a-z0-9][a-z0-9-]{0,40}__(\*|[A-Za-z0-9_.-]{1,128}))$/),
+  keyId: z.string().optional(),
+  perKey: z.boolean().default(true),
+  requestsPerMinute: z.int().positive().optional(),
+  maxConcurrency: z.int().positive().optional(),
+  /** Price of one call in dollars, recorded in usage and the ledger. */
+  priceUsd: UsdAmount.optional(),
+});
+export type McpToolLimitConfig = z.infer<typeof McpToolLimitConfig>;
+
 export const McpControls = z.object({
   virtualServers: z.array(McpVirtualServerConfig).default([]),
   policies: z.array(McpToolPolicyConfig).default([]),
   /** Roles of the members who created keys, for organizations that have policies. */
   roles: z.array(McpMemberRole).default([]),
+  toolLimits: z.array(McpToolLimitConfig).default([]),
 });
 export type McpControls = z.infer<typeof McpControls>;
 

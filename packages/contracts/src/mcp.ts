@@ -30,6 +30,8 @@ export const McpCallRecord = z.object({
   policy: McpPolicyTrace.optional(),
   /** The approval the call waited for (card 38.5). */
   approvalId: z.string().optional(),
+  /** Price charged for the call (card 38.6), in dollars. */
+  costUsd: z.string().optional(),
 });
 export type McpCallRecord = z.infer<typeof McpCallRecord>;
 
