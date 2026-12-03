@@ -138,7 +138,7 @@ export interface GatewayOptions {
   /** Destination of captured request bodies (card 24.1); its own queue, never the usage path. */
   recordBody?: RecordBody;
   /** Local usage outbox for the backlog-size gauge. */
-  outbox?: { backlogSize(): Promise<number> };
+  outbox?: { backlogSize(): Promise<number>; readonly stats: { spoolFailures: number } };
   /** Tests only: limiter window length. */
   limiterWindowMs?: number;
   /** Provider plugins to load at start (card 21.2). */
@@ -189,7 +189,14 @@ export function buildGateway(opts: GatewayOptions) {
     );
   const metrics = createGatewayMetrics({
     configAgeSeconds: () => store.current?.ageSeconds(),
-    ...(opts.outbox ? { outbox: { size: opts.outbox.backlogSize.bind(opts.outbox) } } : {}),
+    ...(opts.outbox
+      ? {
+          outbox: {
+            size: opts.outbox.backlogSize.bind(opts.outbox),
+            spoolFailures: () => opts.outbox?.stats.spoolFailures ?? 0,
+          },
+        }
+      : {}),
     breakerStates: () => {
       const report = health.report();
       const providerModel = new Map<string, string>();

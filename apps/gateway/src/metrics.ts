@@ -21,6 +21,8 @@ export type GuardrailCallOutcome = 'pass' | 'flagged' | 'timeout' | 'error' | 'c
 
 export interface OutboxStats {
   size(): Promise<number>;
+  /** Batches neither the queue nor the outbox file accepted (they stay in memory and retry). */
+  spoolFailures?(): number;
 }
 
 export interface GatewayMetricOptions {
@@ -154,6 +156,17 @@ export function createGatewayMetrics(options: GatewayMetricOptions) {
       } catch {
         // A scrape must not fail because of a dirty outbox or Valkey being down; the previous value stays.
       }
+    },
+  });
+
+  new Counter({
+    name: 'dirouter_gateway_usage_spool_failures_total',
+    help: 'Usage batches that neither the queue nor the local outbox accepted; kept in memory to retry',
+    registers: [registry],
+    collect() {
+      const failures = options.outbox?.spoolFailures?.() ?? 0;
+      this.reset();
+      this.inc(failures);
     },
   });
 

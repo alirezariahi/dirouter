@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -158,6 +158,106 @@ describe('usage sink', () => {
     await sink.flush(); // full replay; the first batch is a duplicate
     expect(queue.order).toEqual(['req_0', 'req_1', 'req_2', 'req_3', 'req_4', 'req_5']);
     expect(await outboxFiles(dir)).toHaveLength(0);
+    await sink.close();
+  });
+});
+
+describe('usage sink when both the queue and the outbox fail', () => {
+  it('keeps the events in memory and delivers them once either one is back', async () => {
+    const queue = new FakeQueue();
+    queue.up = false;
+    // The outbox directory is a regular file, so every write to it fails.
+    const blocked = join(dir, 'blocked');
+    writeFileSync(blocked, '');
+    const sink = new UsageSink({ logger, dataDir: blocked, queue, flushIntervalMs: 60_000 });
+    for (let i = 0; i < 3; i++) sink.emit(event(i));
+    await sink.flush();
+    await sink.flush();
+    expect(sink.stats).toMatchObject({ emitted: 3, enqueued: 0, spooled: 0, pending: 3 });
+    expect(sink.stats.spoolFailures).toBe(2);
+    expect(await sink.backlogSize()).toBe(3);
+
+    sink.emit(event(3));
+    queue.up = true;
+    await sink.flush();
+    expect(queue.order).toEqual(['req_0', 'req_1', 'req_2', 'req_3']);
+    expect(sink.stats).toMatchObject({ enqueued: 4, pending: 0 });
+    await sink.close();
+  });
+
+  it('a recovered disk takes the kept events and replays them in order', async () => {
+    const queue = new FakeQueue();
+    queue.up = false;
+    const sink = new UsageSink({
+      logger,
+      dataDir: dir,
+      queue,
+      flushIntervalMs: 60_000,
+      batchSize: 2,
+    });
+    // The outbox path is occupied by a file: the first spool fails.
+    writeFileSync(join(dir, 'outbox'), '');
+    for (let i = 0; i < 5; i++) sink.emit(event(i));
+    await sink.flush();
+    // Every emit that fills a batch also triggers a flush, so each of those failed too.
+    expect(sink.stats).toMatchObject({ spooled: 0, pending: 5 });
+    expect(sink.stats.spoolFailures).toBeGreaterThan(0);
+
+    rmSync(join(dir, 'outbox'));
+    await sink.flush();
+    expect(sink.stats).toMatchObject({ spooled: 5, pending: 0 });
+
+    queue.up = true;
+    await sink.flush();
+    expect(queue.order).toEqual(['req_0', 'req_1', 'req_2', 'req_3', 'req_4']);
+    expect(await outboxFiles(dir)).toHaveLength(0);
+    await sink.close();
+  });
+});
+
+describe('usage sink outbox files', () => {
+  it('starts a new file past the size bound and replays them all in order', async () => {
+    const queue = new FakeQueue();
+    queue.up = false;
+    const sink = new UsageSink({
+      logger,
+      dataDir: dir,
+      queue,
+      flushIntervalMs: 60_000,
+      batchSize: 5,
+      maxFileBytes: 2_000,
+    });
+    for (let i = 0; i < 40; i++) {
+      sink.emit(event(i));
+      if (i % 5 === 4) await sink.flush();
+    }
+    await sink.flush();
+    expect((await outboxFiles(dir)).length).toBeGreaterThan(1);
+    expect(await sink.backlogSize()).toBe(40);
+
+    queue.up = true;
+    await sink.flush();
+    expect(queue.order).toEqual(Array.from({ length: 40 }, (_, i) => `req_${String(i)}`));
+    expect(await outboxFiles(dir)).toHaveLength(0);
+    expect(sink.stats.replayed).toBe(40);
+    await sink.close();
+  });
+
+  it('counts the backlog by what was appended since the last scrape', async () => {
+    const queue = new FakeQueue();
+    queue.up = false;
+    const sink = new UsageSink({ logger, dataDir: dir, queue, flushIntervalMs: 60_000 });
+    for (let i = 0; i < 3; i++) sink.emit(event(i));
+    await sink.flush();
+    expect(await sink.backlogSize()).toBe(3);
+    for (let i = 3; i < 10; i++) sink.emit(event(i));
+    await sink.flush();
+    expect(await sink.backlogSize()).toBe(10);
+    sink.emit(event(10)); // still in memory
+    expect(await sink.backlogSize()).toBe(11);
+    queue.up = true;
+    await sink.flush();
+    expect(await sink.backlogSize()).toBe(0);
     await sink.close();
   });
 });
