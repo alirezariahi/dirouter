@@ -295,6 +295,45 @@ describe('sign-in with a mobile number', () => {
 });
 
 describe('captcha', () => {
+  it('verifying a number on the signed-in account waits for the captcha and sends its answer', async () => {
+    let answer: (token: string) => void = () => undefined;
+    (window as unknown as Record<string, unknown>).turnstile = {
+      render: (_element: HTMLElement, options: { callback: (t: string) => void }) => {
+        answer = options.callback;
+        return 1;
+      },
+    };
+    const calls = mockApi({
+      'POST /auth/refresh': () => ({ status: 200, body: { accessToken: 'token' } }),
+      'GET /portal/config': () => ({
+        status: 200,
+        body: config({ captcha: { enabled: true, provider: 'turnstile', siteKey: 'site-key' } }),
+      }),
+      'GET /auth/me': () => ({
+        status: 200,
+        body: account({ hasEmail: true, emailVerified: true, phone: null, phoneVerified: false }),
+      }),
+      'GET /orgs/org1/wallet': wallet,
+      'POST /portal/phone/link/start': () => ({ status: 200, body: challenge }),
+    });
+    navigate('/app', true);
+    renderApp();
+    await screen.findByText('Your mobile number is not verified yet.');
+    type('Mobile number', '09123456789');
+    fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
+    expect(await screen.findByText('Confirm that you are not a robot first.')).toBeTruthy();
+    expect(calls.some((c) => c.route === 'POST /portal/phone/link/start')).toBe(false);
+    act(() => {
+      answer('solved');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
+    await screen.findByText('+98912***6789');
+    expect(calls.find((c) => c.route === 'POST /portal/phone/link/start')?.body).toEqual({
+      phone: '09123456789',
+      captchaToken: 'solved',
+    });
+  });
+
   it('password sign-in waits for the captcha and sends its answer', async () => {
     const rendered: string[] = [];
     let answer: (token: string) => void = () => undefined;

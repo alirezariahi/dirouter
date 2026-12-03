@@ -15,6 +15,11 @@ export const OTP_MAX_ATTEMPTS = 5;
 export const OTP_RESEND_GAP_SECONDS = 60;
 export const OTP_SENDS_PER_HOUR = 5;
 export const OTP_SENDS_PER_DAY = 10;
+/**
+ * Codes above the caps of a number that are kept for a requester who has asked for fewer than
+ * this many in the window: whoever uses up a number's sends cannot lock its owner out alone.
+ */
+export const OTP_SENDS_RESERVED = 2;
 /** Codes one client address may request per hour, whatever the numbers. */
 export const OTP_SENDS_PER_IP_PER_HOUR = 20;
 

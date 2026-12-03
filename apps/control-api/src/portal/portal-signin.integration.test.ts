@@ -24,6 +24,7 @@ import {
   OTP_RESEND_GAP_SECONDS,
   OTP_SENDS_PER_HOUR,
   OTP_SENDS_PER_IP_PER_HOUR,
+  OTP_SENDS_RESERVED,
   phoneHash,
 } from './phone.js';
 
@@ -172,12 +173,14 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)(
       );
       return res.json<SessionBody>();
     };
-    const linkPhone = async (token: string, phone: string, national: string, ip: string) => {
-      const started = await inject('POST', 'portal/phone/link/start', {
+    const linkStart = (token: string, phone: string, ip: string, captchaToken = CAPTCHA) =>
+      inject('POST', 'portal/phone/link/start', {
         token,
         ip,
-        body: { phone },
+        body: { phone, ...(captchaToken ? { captchaToken } : {}) },
       });
+    const linkPhone = async (token: string, phone: string, national: string, ip: string) => {
+      const started = await linkStart(token, phone, ip);
       expect(started.statusCode, started.body).toBe(200);
       return inject('POST', 'portal/phone/link/verify', {
         token,
@@ -475,14 +478,68 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)(
       expect(await smsCount('09121110022')).toBe(0);
       // Verifying a number on an account is limited the same way.
       const mail = await emailUser('limits@example.com', '10.36.1.5');
-      const link = () =>
-        inject('POST', 'portal/phone/link/start', {
-          token: mail.accessToken,
-          ip: '10.36.1.5',
-          body: { phone: '09121110023' },
-        });
+      const link = () => linkStart(mail.accessToken, '09121110023', '10.36.1.5');
       expect((await link()).statusCode).toBe(200);
       expect((await link()).statusCode).toBe(429);
+    });
+
+    it('a code somebody else asks for a number neither cancels the owner’s code nor locks them out', async () => {
+      const owner = '10.36.10.1';
+      const stranger = '10.36.10.2';
+      const mine = await start('09121110070', owner);
+      expect(mine.statusCode, mine.body).toBe(200);
+      const myCode = await smsCode('09121110070');
+
+      // A stranger asks for a code to the same number right away, from elsewhere and from an
+      // account: neither is held back by the owner's pause, and the owner's code stays alive.
+      expect((await start('+98 912 111 0070', stranger)).statusCode).toBe(200);
+      const account = await emailUser('otp-stranger@example.com', '10.36.10.3');
+      expect((await linkStart(account.accessToken, '09121110070', '10.36.10.3')).statusCode).toBe(
+        200,
+      );
+      expect(await smsCount('09121110070')).toBe(3);
+      const signedIn = await verify(mine.json<Challenge>().challengeId, myCode, owner, 'Owner');
+      expect(signedIn.statusCode, signedIn.body).toBe(200);
+
+      // A requester's own new code still replaces its own earlier one.
+      const backdate = (e164: string, ip: string) =>
+        db()
+          .$executeRaw`UPDATE phone_otps SET created_at = created_at - interval '2 minutes' WHERE phone_hash = ${phoneHash(e164, PEPPER)} AND ip = ${ip}`;
+      const first = await start('09121110071', owner);
+      const firstCode = await smsCode('09121110071');
+      await backdate('+989121110071', owner);
+      expect((await start('09121110071', owner)).statusCode).toBe(200);
+      expect(
+        (await verify(first.json<Challenge>().challengeId, firstCode, owner, 'X')).statusCode,
+      ).toBe(400);
+
+      // The stranger uses up the hourly cap of another number alone…
+      const sent: number[] = [];
+      for (let i = 0; i < OTP_SENDS_PER_HOUR + 1; i++) {
+        sent.push((await start('09121110073', stranger)).statusCode);
+        await backdate('+989121110073', stranger);
+      }
+      expect(sent).toEqual([...Array<number>(OTP_SENDS_PER_HOUR).fill(200), 429]);
+      // …and its owner, who has not asked yet, still gets a code. What is kept back is small:
+      // once it is used the number is closed for everyone, so the cap still bounds the SMS.
+      for (let i = 0; i < OTP_SENDS_RESERVED; i++) {
+        expect((await start('09121110073', owner)).statusCode).toBe(200);
+        await backdate('+989121110073', owner);
+      }
+      expect((await start('09121110073', owner)).statusCode).toBe(429);
+      expect((await start('09121110073', '10.36.10.4')).statusCode).toBe(429);
+      expect(await smsCount('09121110073')).toBe(OTP_SENDS_PER_HOUR + OTP_SENDS_RESERVED);
+    });
+
+    it('verifying a number on an account needs the captcha like signing in with one', async () => {
+      const mail = await emailUser('link-captcha@example.com', '10.36.10.5');
+      const none = await linkStart(mail.accessToken, '09121110072', '10.36.10.5', '');
+      expect(none.statusCode).toBe(400);
+      expect(none.json<Problem>().code).toBe('captcha_failed');
+      const robot = await linkStart(mail.accessToken, '09121110072', '10.36.10.5', 'robot');
+      expect(robot.json<Problem>().code).toBe('captcha_failed');
+      expect(await smsCount('09121110072')).toBe(0);
+      expect((await linkStart(mail.accessToken, '09121110072', '10.36.10.5')).statusCode).toBe(200);
     });
 
     it('one number gets the welcome credit once: across accounts, spellings and re-registration', async () => {
@@ -533,11 +590,7 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)(
       expect(linked.json()).toEqual({ verified: true, phone: '+98912***0031' });
       expect(await mailAccount.balance()).toBe('1.50000000');
       expect(await welcomeGifts(mailAccount.org)).toBe(1);
-      const relink = await inject('POST', 'portal/phone/link/start', {
-        token: mail.accessToken,
-        ip: '10.36.2.2',
-        body: { phone: '09121110032' },
-      });
+      const relink = await linkStart(mail.accessToken, '09121110032', '10.36.2.2');
       expect(relink.statusCode).toBe(409);
       // The registry holds one row per number, keyed by a hash and not by the number itself.
       const grants = await db().phoneWelcomeGrant.findMany({
@@ -552,11 +605,7 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)(
     it('a code of one account cannot verify a number for another account', async () => {
       const a = await emailUser('link-a@example.com', '10.36.2.5');
       const b = await emailUser('link-b@example.com', '10.36.2.6');
-      const started = await inject('POST', 'portal/phone/link/start', {
-        token: a.accessToken,
-        ip: '10.36.2.5',
-        body: { phone: '09121110040' },
-      });
+      const started = await linkStart(a.accessToken, '09121110040', '10.36.2.5');
       const body = {
         challengeId: started.json<Challenge>().challengeId,
         code: await smsCode('09121110040'),

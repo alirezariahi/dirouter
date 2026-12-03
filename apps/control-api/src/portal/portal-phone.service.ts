@@ -4,12 +4,19 @@
  *
  * - A code is sent through the configured SMS service (portal/sms.ts). Only its hash is stored;
  *   it lives a few minutes, tolerates a few wrong answers and works once.
- * - Sending is limited per number (a pause between two codes, and a cap per hour and per day,
- *   counted in the database so the limit holds without Valkey) and per client address.
+ * - Sending is limited per number (a cap per hour and per day, counted in the database so the
+ *   limit holds without Valkey) and per client address, with a pause between two codes of the
+ *   same requester.
+ * - Anyone can ask for a code to anybody's number, so one requester must not be able to disturb
+ *   another: a new code replaces only the requester's own earlier one, the pause is the
+ *   requester's own, and a few sends above the caps stay reserved for a requester who has hardly
+ *   asked (`OTP_SENDS_RESERVED`). A requester is the client address when signing in and the
+ *   account when verifying a number on it. Both start routes sit behind the captcha.
  * - A verified number unlocks the welcome credit, once per number (PortalService.grantWelcome).
  * - One number belongs to one account. The number of a deleted account is released when somebody
  *   registers with it again; the welcome-credit registry still remembers it.
  */
+import type { Prisma } from '@dirouter/db';
 import { DiRouterError, prefixedId, RateLimitError } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
@@ -30,6 +37,7 @@ import {
   OTP_SENDS_PER_DAY,
   OTP_SENDS_PER_HOUR,
   OTP_SENDS_PER_IP_PER_HOUR,
+  OTP_SENDS_RESERVED,
   OTP_TTL_MS,
   otpMatches,
   phoneHash,
@@ -38,6 +46,10 @@ import { placeholderEmail, PortalService } from './portal.service.js';
 import { createSmsSender, type SmsSender } from './sms.js';
 
 type Purpose = 'signin' | 'link';
+/** Who asked for a code: the account that verifies a number, else the client address. */
+type Requester = { purpose: 'link'; userId: string } | { purpose: 'signin'; ip: string };
+/** Serialises the sends of one number (transaction-scoped advisory lock, keyed by its hash). */
+const OTP_LOCK_SPACE = 364_004;
 
 const HOUR_MS = 3_600_000;
 const invalid = (message: string) => new DiRouterError('otp_invalid', { message });
@@ -81,28 +93,40 @@ export class PortalPhoneService {
     return phone;
   }
 
-  /** Send limits of one number, from the codes already issued to it. */
-  async #limitPhone(hash: string, now: number) {
-    const rows = await this.#db.phoneOtp.findMany({
+  /**
+   * Send limits of one number, from the codes already issued to it. The pause counts the
+   * requester's own codes only, so nobody can keep another person waiting. The caps count every
+   * code, but a requester with fewer than `OTP_SENDS_RESERVED` of them may go that far above.
+   */
+  async #limitPhone(db: Prisma.TransactionClient, hash: string, now: number, requester: Requester) {
+    const rows = await db.phoneOtp.findMany({
       where: { phoneHash: hash, createdAt: { gt: new Date(now - 24 * HOUR_MS) } },
       orderBy: { createdAt: 'desc' },
-      select: { createdAt: true },
+      select: { createdAt: true, purpose: true, userId: true, ip: true },
     });
-    const sinceLast = rows[0] ? now - rows[0].createdAt.getTime() : Infinity;
+    const own = rows.filter((row) =>
+      requester.purpose === 'link'
+        ? row.purpose === 'link' && row.userId === requester.userId
+        : row.purpose === 'signin' && row.ip === requester.ip,
+    );
+    const sinceLast = own[0] ? now - own[0].createdAt.getTime() : Infinity;
     if (sinceLast < OTP_RESEND_GAP_SECONDS * 1000)
       throw new RateLimitError({
         message: 'A code was sent a moment ago; wait before asking for another',
         retryAfterMs: OTP_RESEND_GAP_SECONDS * 1000 - sinceLast,
       });
-    const lastHour = rows.filter((row) => row.createdAt.getTime() > now - HOUR_MS);
+    const inHour = (row: { createdAt: Date }) => row.createdAt.getTime() > now - HOUR_MS;
+    const over = (all: number, mine: number, cap: number) =>
+      all >= cap && (mine >= OTP_SENDS_RESERVED || all >= cap + OTP_SENDS_RESERVED);
+    const lastHour = rows.filter(inHour);
     const oldestInHour = lastHour.at(-1);
-    if (oldestInHour && lastHour.length >= OTP_SENDS_PER_HOUR)
+    if (oldestInHour && over(lastHour.length, own.filter(inHour).length, OTP_SENDS_PER_HOUR))
       throw new RateLimitError({
         message: 'Too many codes for this number; try again later',
         retryAfterMs: oldestInHour.createdAt.getTime() + HOUR_MS - now,
       });
     const oldestInDay = rows.at(-1);
-    if (oldestInDay && rows.length >= OTP_SENDS_PER_DAY)
+    if (oldestInDay && over(rows.length, own.length, OTP_SENDS_PER_DAY))
       throw new RateLimitError({
         message: 'Too many codes for this number today; try again tomorrow',
         retryAfterMs: oldestInDay.createdAt.getTime() + 24 * HOUR_MS - now,
@@ -120,44 +144,47 @@ export class PortalPhoneService {
       });
   }
 
-  /** Issues a code for the number and sends it; earlier unused codes for it stop working. */
-  async #send(phone: string, purpose: Purpose, client: ClientInfo, userId?: string) {
+  /**
+   * Issues a code for the number and sends it. The requester's own earlier code stops working;
+   * a live code somebody else asked for is left alone, or anyone could cancel the code a person
+   * is about to type by asking for one to their number.
+   */
+  async #send(phone: string, requester: Requester, client: ClientInfo) {
     const sender = this.sender;
     if (!sender) throw new DiRouterError('not_found');
     const hash = phoneHash(phone, this.env.KEY_PEPPER);
     const now = Date.now();
-    await this.#limitPhone(hash, now);
+    await this.#limitPhone(this.#db, hash, now, requester);
     await this.#limitIp(client.ip);
-    // Two requests at the same instant both pass the count above; this lets only one continue.
-    const slot = await this.valkey.client
-      .set(`portal:otp:gap:${hash}`, '1', 'EX', OTP_RESEND_GAP_SECONDS, 'NX')
-      .catch(() => 'OK');
-    if (slot !== 'OK')
-      throw new RateLimitError({
-        message: 'A code was sent a moment ago; wait before asking for another',
-        retryAfterMs: OTP_RESEND_GAP_SECONDS * 1000,
-      });
     const id = prefixedId('otp');
     const code = newOtpCode();
-    await this.#db.$transaction([
-      this.#db.phoneOtp.updateMany({
-        where: { phoneHash: hash, usedAt: null, expiresAt: { gt: new Date(now) } },
+    const own =
+      requester.purpose === 'link'
+        ? { purpose: 'link', userId: requester.userId }
+        : { purpose: 'signin', ip: requester.ip };
+    await this.#db.$transaction(async (tx) => {
+      // Requests at the same instant all pass the count above; behind the lock they are counted
+      // one after another, so the caps and the pause hold exactly.
+      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(${OTP_LOCK_SPACE}::int, hashtext(${hash}))`;
+      await this.#limitPhone(tx, hash, now, requester);
+      await tx.phoneOtp.updateMany({
+        where: { phoneHash: hash, usedAt: null, expiresAt: { gt: new Date(now) }, ...own },
         data: { expiresAt: new Date(now) },
-      }),
-      this.#db.phoneOtp.create({
+      });
+      await tx.phoneOtp.create({
         data: {
           id,
           phone,
           phoneHash: hash,
-          purpose,
-          userId: userId ?? null,
+          purpose: requester.purpose,
+          userId: requester.purpose === 'link' ? requester.userId : null,
           codeHash: hashOtp(id, code, this.env.KEY_PEPPER),
           expiresAt: new Date(now + OTP_TTL_MS),
           ip: client.ip,
           createdAt: new Date(now),
         },
-      }),
-    ]);
+      });
+    });
     try {
       await sender.sendOtp(phone, code);
     } catch (error) {
@@ -226,7 +253,7 @@ export class PortalPhoneService {
     if (!this.sender) throw new DiRouterError('not_found');
     const phone = this.#phone(input.phone);
     await this.captcha.assert(input.captchaToken, client.ip);
-    return this.#send(phone, 'signin', client);
+    return this.#send(phone, { purpose: 'signin', ip: client.ip }, client);
   }
 
   /**
@@ -277,10 +304,18 @@ export class PortalPhoneService {
     return { ...(await this.auth.issueSession(user, client)), created: true };
   }
 
-  /** Sends a code to verify a number on the signed-in account. */
-  async linkStart(userId: string, input: { phone: string }, client: ClientInfo) {
+  /**
+   * Sends a code to verify a number on the signed-in account. Behind the captcha like `start`:
+   * an account is free to make, so being signed in must not be a way to send codes unchecked.
+   */
+  async linkStart(
+    userId: string,
+    input: { phone: string; captchaToken?: string | undefined },
+    client: ClientInfo,
+  ) {
     if (!this.sender) throw new DiRouterError('not_found');
     const phone = this.#phone(input.phone);
+    await this.captcha.assert(input.captchaToken, client.ip);
     const user = await this.#db.user.findUnique({
       where: { id: userId },
       select: { phone: true, phoneVerifiedAt: true },
@@ -290,7 +325,7 @@ export class PortalPhoneService {
       throw new DiRouterError('conflict', {
         message: 'This account already has a verified mobile number',
       });
-    return this.#send(phone, 'link', client, userId);
+    return this.#send(phone, { purpose: 'link', userId }, client);
   }
 
   /** Attaches the verified number to the account and grants the welcome credit waiting for it. */

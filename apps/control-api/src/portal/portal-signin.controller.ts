@@ -66,7 +66,7 @@ export const PhoneVerifyBody = z.object({
   name: z.string().trim().min(1).max(100).optional(),
   organizationName: z.string().trim().min(1).max(100).optional(),
 });
-export const PhoneLinkBody = z.object({ phone: z.string().min(8).max(32) });
+export const PhoneLinkBody = PhoneStartBody;
 export const PhoneLinkVerifyBody = PhoneVerifyBody.pick({ challengeId: true, code: true });
 const Challenge = z.object({
   challengeId: z.string(),

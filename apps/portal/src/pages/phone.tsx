@@ -62,7 +62,8 @@ export function PhoneFlow({
   const [busy, setBusy] = useState(false);
   const wait = useCountdown(resendAt);
   const base = mode === 'link' ? '/portal/phone/link' : '/portal/phone';
-  const needsCaptcha = mode !== 'link' && captcha?.enabled === true;
+  // Every code that is sent needs the captcha, also the one for a signed-in account.
+  const needsCaptcha = captcha?.enabled === true;
 
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -229,7 +230,7 @@ export function PhoneNotice({ onVerified }: { onVerified: () => void }) {
   const s = useSigninText();
   const config = useQuery({
     queryKey: ['portal-config'],
-    queryFn: () => api<{ phone?: { enabled: boolean } }>('/portal/config'),
+    queryFn: () => api<{ phone?: { enabled: boolean }; captcha?: CaptchaConfig }>('/portal/config'),
   });
   const client = useQueryClient();
   const [done, setDone] = useState(false);
@@ -242,6 +243,7 @@ export function PhoneNotice({ onVerified }: { onVerified: () => void }) {
       <div className="max-w-sm">
         <PhoneFlow
           mode="link"
+          captcha={config.data.captcha}
           onDone={async () => {
             await restore();
             // The welcome credit may just have been added.
