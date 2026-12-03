@@ -11,6 +11,7 @@ All documentation is in English. Detailed guides live in `code/docs/`. See the [
 - Portal (sprint 6): [public model pages](portal/model-pages.md), [status page and SLOs](portal/status-page.md), [customer notifications and announcements](portal/notifications.md)
 - Sprint 6 pricing: [sale pricing: per request, tiered and by expression](concepts/sale-pricing.md), [cost of a request in the answer and by lookup](gateway/request-cost.md), [customer BYOK](concepts/byok.md)
 - Sprint 6 billing: [auto-recharge and the low-balance alert](auto-recharge.md), [payment gateways](payment-gateways.md), [toman pricing and the automatic exchange rate](exchange-rates.md), [legal details and official top-up invoices](official-invoices.md)
+- Sprint 7 guardrails: [external services, custom webhook, tool-call and tool-result stages, platform baseline and monitor mode, hit statistics, judge and topic policies](concepts/guardrails-advanced.md)
 - [Sales operator guide](sales-operator-guide.md) — packages, coupons, referral terms, refunds, the exchange rate, gateways, official invoices and the BYOK fee; the sprint 6 end-to-end flows are in `scripts/e2e/sprint-6.mjs`
 - [Operational runbook](runbook.md) — symptoms, diagnosis, action, and verification for service incidents
 - [Contribution guide](../CONTRIBUTING.md)

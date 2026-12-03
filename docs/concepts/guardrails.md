@@ -4,27 +4,33 @@
 
 A guardrail is a rule the gateway evaluates on the request (before routing) or on the response (before it is returned). Policies travel in the config snapshot, so evaluation needs no network call.
 
+Sprint 7 added external guardrail services, a custom webhook, the tool-call and tool-result stages, platform baseline policies, monitor-only mode, hit statistics, and judge and topic policies: see [Advanced guardrails](guardrails-advanced.md).
+
 ## Policy
 
-| Field     | Values                                                                                                   |
-| --------- | -------------------------------------------------------------------------------------------------------- |
-| `stage`   | `request`, `response`, `both`                                                                            |
-| `type`    | `regex`, `keyword`, `pii`, `secret`, `prompt_injection`, `max_input_tokens`, `json_schema`, `moderation` |
-| `action`  | `block` (reject with `content_filter`), `redact` (replace the match with `[REDACTED]`), `flag` (record)  |
-| `config`  | depends on the type, see below                                                                           |
-| `message` | text returned to the client on a block (optional)                                                        |
-| scope     | organization-wide, or limited with `projectId` / `virtualKeyId`                                          |
+| Field     | Values                                                                                                                               |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `stage`   | `request`, `response`, `both`; the tool stages `tool_call`, `tool_result`, `tools` and `all` ([more](guardrails-advanced.md#stages)) |
+| `type`    | `regex`, `keyword`, `pii`, `secret`, `prompt_injection`, `max_input_tokens`, `json_schema`, `moderation`                             |
+| `action`  | `block` (reject with `content_filter`), `redact` (replace the match with `[REDACTED]`), `flag` (record)                              |
+| `config`  | depends on the type, see below                                                                                                       |
+| `message` | text returned to the client on a block (optional)                                                                                    |
+| `mode`    | `enforce` (default) or `monitor`: record hits and change nothing ([more](guardrails-advanced.md#platform-baseline-and-monitor-mode)) |
+| scope     | organization-wide, or limited with `projectId` / `virtualKeyId`                                                                      |
 
-| Type               | `config`                                                       | Notes                                                                                                                              |
-| ------------------ | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `regex`            | `pattern`, optional `flags`                                    | compiled once and cached; an invalid pattern is ignored instead of failing requests                                                |
-| `keyword`          | `terms` (array or comma list), `caseSensitive`                 | literal match                                                                                                                      |
-| `pii`              | `type`: `email`, `credit_card`, `iban`, `national_id`, `phone` | card numbers must pass the **Luhn** check and national IDs the Iranian **mod-11** check digit, so ordinary numbers are not flagged |
-| `secret`           | none                                                           | provider tokens, API keys and private-key material; see [Secrets](#secrets)                                                        |
-| `prompt_injection` | optional `classifier`                                          | English and Persian instruction-override patterns, plus an optional classifier model; see [Prompt injection](#prompt-injection)    |
-| `max_input_tokens` | `maxTokens`                                                    | request stage; compares the estimated input size                                                                                   |
-| `json_schema`      | `schema`                                                       | response stage only; the answer must parse as JSON and satisfy the schema, see [JSON Schema](#json-schema)                         |
-| `moderation`       | `model`, `mode`, `thresholds`, `timeoutMs`, `failMode`         | a moderation model judges the text through the gateway; see [Moderation](#moderation)                                              |
+| Type               | `config`                                                       | Notes                                                                                                                                                 |
+| ------------------ | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `regex`            | `pattern`, optional `flags`                                    | compiled once and cached; an invalid pattern is ignored instead of failing requests                                                                   |
+| `keyword`          | `terms` (array or comma list), `caseSensitive`                 | literal match                                                                                                                                         |
+| `pii`              | `type`: `email`, `credit_card`, `iban`, `national_id`, `phone` | card numbers must pass the **Luhn** check and national IDs the Iranian **mod-11** check digit, so ordinary numbers are not flagged                    |
+| `secret`           | none                                                           | provider tokens, API keys and private-key material; see [Secrets](#secrets)                                                                           |
+| `prompt_injection` | optional `classifier`                                          | English and Persian instruction-override patterns, plus an optional classifier model; see [Prompt injection](#prompt-injection)                       |
+| `max_input_tokens` | `maxTokens`                                                    | request stage; compares the estimated input size                                                                                                      |
+| `json_schema`      | `schema`                                                       | response stage only; the answer must parse as JSON and satisfy the schema, see [JSON Schema](#json-schema)                                            |
+| `moderation`       | `model`, `mode`, `thresholds`, `timeoutMs`, `failMode`         | a moderation model judges the text through the gateway; see [Moderation](#moderation)                                                                 |
+| `external`         | `provider` and its settings                                    | Lakera, Model Armor, Bedrock Guardrails, Azure Content Safety or Presidio; see [External services](guardrails-advanced.md#external-services-external) |
+| `webhook`          | `url`                                                          | the customer's own endpoint decides; see [Custom webhook](guardrails-advanced.md#custom-webhook-webhook)                                              |
+| `judge`, `topic`   | `model`, `instruction` or `allowed`/`forbidden`                | a small model judges the text; see [Judge and topic](guardrails-advanced.md#judge-and-topic-judge-topic)                                              |
 
 Policies run in order; the first blocking policy stops evaluation. Hits (policy, type, action, match count) are written to the gateway log (`guardrail hits`) for requests, answers, streams and cached answers; matched text is not.
 
