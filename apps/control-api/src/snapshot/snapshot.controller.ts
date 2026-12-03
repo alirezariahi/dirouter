@@ -28,11 +28,21 @@ export class SnapshotController {
     // Without the correct token, the route does not exist.
     if (given.length !== expected.length || !timingSafeEqual(given, expected))
       throw new DiRouterError('not_found');
+    // Most polls are unchanged: answer those from version and checksum, without the image.
+    const head = await this.snapshots.latestHead();
+    if (!head) throw new DiRouterError('service_unavailable', { message: 'No snapshot yet' });
+    if (ifNoneMatch === snapshotEtag(head)) {
+      void reply.header('etag', snapshotEtag(head)).header('cache-control', 'no-cache');
+      return reply.status(304).send();
+    }
+    // A newer version may have landed in between; the ETag always matches the image sent.
     const latest = await this.snapshots.latest();
     if (!latest) throw new DiRouterError('service_unavailable', { message: 'No snapshot yet' });
-    const etag = `"v${String(latest.version)}-${latest.checksum.slice(0, 16)}"`;
-    void reply.header('etag', etag).header('cache-control', 'no-cache');
-    if (ifNoneMatch === etag) return reply.status(304).send();
+    void reply.header('etag', snapshotEtag(latest)).header('cache-control', 'no-cache');
     return reply.status(200).send(latest.snapshot);
   }
+}
+
+function snapshotEtag(head: { version: number; checksum: string }): string {
+  return `"v${String(head.version)}-${head.checksum.slice(0, 16)}"`;
 }

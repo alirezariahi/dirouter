@@ -60,6 +60,8 @@ export { CONFIG_CHANNEL, REBUILD_CHANNEL };
 const PERIODIC_MS = 30_000;
 const LOCK = 482_903;
 const KEEP_VERSIONS = 50;
+/** Reads after a race with another replica's publish; the last round publishes regardless. */
+const MAX_REBUILD_ROUNDS = 3;
 
 const TYPE: Record<string, string> = {
   OPENAI: 'openai',
@@ -847,14 +849,51 @@ export class SnapshotService implements OnModuleInit, OnModuleDestroy {
   }
 
   async #rebuild(reason: string): Promise<number> {
-    const content = stable(await this.build()) as Content;
-    const checksum = createHash('sha256').update(JSON.stringify(content)).digest('hex');
     const db = this.prisma.client;
-    const result = await db.$transaction(async (tx) => {
+    for (let round = 1; ; round++) {
+      // The content is read outside the lock (it can take a while). If another replica publishes
+      // in the meantime, what we read may predate its change, so we read again instead of
+      // publishing an older image over a newer one.
+      const seen = (await this.latestHead())?.version ?? 0;
+      const content = stable(await this.build()) as Content;
+      const checksum = createHash('sha256').update(JSON.stringify(content)).digest('hex');
+      const result = await this.#publishBuilt(db, reason, content, checksum, {
+        seen,
+        retry: round < MAX_REBUILD_ROUNDS,
+      });
+      if (result === 'stale') {
+        this.logger.info({ reason, round }, 'config snapshot raced another replica; rebuilding');
+        continue;
+      }
+      if (result.created) {
+        this.logger.info({ version: result.version, reason }, 'config snapshot published');
+        await this.valkey.client
+          .publish(CONFIG_CHANNEL, String(result.version))
+          .catch((error: unknown) => {
+            // The gateway always fetches the version via periodic polling (every 2 seconds).
+            this.logger.warn({ err: error }, 'config:updated publish failed');
+          });
+      }
+      return result.version;
+    }
+  }
+
+  #publishBuilt(
+    db: PrismaService['client'],
+    reason: string,
+    content: Content,
+    checksum: string,
+    race: { seen: number; retry: boolean },
+  ): Promise<{ version: number; created: boolean } | 'stale'> {
+    return db.$transaction(async (tx) => {
       // Multiple control-api replicas: only one builds a version at any moment.
       await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(${LOCK})`;
-      const latest = await tx.configVersion.findFirst({ orderBy: { version: 'desc' } });
+      const latest = await tx.configVersion.findFirst({
+        orderBy: { version: 'desc' },
+        select: { version: true, checksum: true },
+      });
       if (latest?.checksum === checksum) return { version: latest.version, created: false };
+      if (race.retry && latest && latest.version > race.seen) return 'stale' as const;
       // A rolled-back or imported image stays published while the database is exactly as it was
       // when the image was pinned. Without this the periodic rebuild would undo a rollback within
       // 30 seconds. Any later change in the database lifts the pin and publishes from the database.
@@ -882,20 +921,18 @@ export class SnapshotService implements OnModuleInit, OnModuleDestroy {
       });
       return { version: row.version, created: true };
     });
-    if (result.created) {
-      this.logger.info({ version: result.version, reason }, 'config snapshot published');
-      await this.valkey.client
-        .publish(CONFIG_CHANNEL, String(result.version))
-        .catch((error: unknown) => {
-          // The gateway always fetches the version via periodic polling (every 2 seconds).
-          this.logger.warn({ err: error }, 'config:updated publish failed');
-        });
-    }
-    return result.version;
   }
 
   async latest() {
     return this.prisma.client.configVersion.findFirst({ orderBy: { version: 'desc' } });
+  }
+
+  /** Version and checksum of the latest snapshot, without loading the image itself. */
+  async latestHead() {
+    return this.prisma.client.configVersion.findFirst({
+      orderBy: { version: 'desc' },
+      select: { version: true, checksum: true },
+    });
   }
 
   /**

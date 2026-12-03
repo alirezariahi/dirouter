@@ -3,7 +3,7 @@ import { ConfigSnapshot } from '@dirouter/contracts';
 import { generateKey } from '@dirouter/shared';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Redis } from 'ioredis';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createApp } from '../bootstrap.js';
 import { envSchema } from '../env.js';
@@ -158,6 +158,51 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('config snapshot', () => {
     expect(again.statusCode).toBe(304);
     expect(again.body).toBe('');
   });
+
+  it("a build that raced another replica's publish is read again, not published stale", async () => {
+    const service = app.get(SnapshotService);
+    const db = app.get(PrismaService).client;
+    const project = await db.project.findFirstOrThrow();
+    const key = await db.apiKey.create({
+      data: {
+        id: `vk_race_${String(Date.now())}`,
+        organizationId: project.organizationId,
+        projectId: project.id,
+        name: 'race',
+        hash: 'e'.repeat(64),
+        prefix: 'dr_race',
+        rpm: 60,
+      },
+    });
+    await service.rebuild('race setup');
+    const original = service.build.bind(service);
+    let calls = 0;
+    const other = 'x'.repeat(64);
+    const spy = vi.spyOn(service, 'build').mockImplementation(async () => {
+      calls++;
+      const content = await original();
+      if (calls === 1) {
+        // While this replica was reading, a change landed and another replica published it.
+        await db.apiKey.update({ where: { id: key.id }, data: { rpm: 120 } });
+        await db.configVersion.create({ data: { checksum: other, reason: 'other', snapshot: {} } });
+      }
+      return content;
+    });
+    try {
+      await service.rebuild('raced');
+      expect(calls).toBe(2);
+      const snap = ConfigSnapshot.parse((await service.latest())?.snapshot);
+      expect(snap.virtualKeys.find((k) => k.id === key.id)?.rateLimit).toMatchObject({
+        requestsPerMinute: 120,
+      });
+    } finally {
+      spy.mockRestore();
+      // The stand-in for the other replica's version has no image; it must not stay the latest.
+      await db.configVersion.deleteMany({ where: { checksum: other } });
+      await db.apiKey.delete({ where: { id: key.id } });
+      await service.rebuild('race cleanup');
+    }
+  }, 30_000);
 
   it('a revoked key disappears from the next snapshot', async () => {
     const key = (await call('GET', 'keys')).json<{ id: string }[]>()[0]?.id ?? '';
