@@ -136,6 +136,7 @@ model User {
   auditLogs     AuditLog[]
   emailVerifications EmailVerification[]
   identities    UserIdentity[]
+  mcpConnections McpUserConnection[]
 
   @@map("users")
 }
@@ -2203,9 +2204,40 @@ model McpServer {
   deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(3)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  connections  McpUserConnection[]
 
   @@index([organizationId])
   @@map("mcp_servers")
+}
+
+/// One user's own connection to an MCP server set to per-user OAuth (card 38.1): the token vault.
+/// Tokens are encrypted with MASTER_KEY, AAD `mcp-user-<kind>:<server id>:<user id>`; revoking the
+/// connection deletes the row.
+model McpUserConnection {
+  id              String    @id
+  organizationId  String    @map("organization_id")
+  serverId        String    @map("server_id")
+  userId          String    @map("user_id")
+  /// The authorization server that issued the tokens; they are never used with another one.
+  issuer          String?
+  scope           String?
+  accessTokenEnc  String?   @map("access_token_enc")
+  refreshTokenEnc String?   @map("refresh_token_enc")
+  expiresAt       DateTime? @map("expires_at") @db.Timestamptz(3)
+  /// connected | expired (the refresh token was refused: the user has to connect again)
+  status          String    @default("connected")
+  lastRefreshedAt DateTime? @map("last_refreshed_at") @db.Timestamptz(3)
+  lastUsedAt      DateTime? @map("last_used_at") @db.Timestamptz(3)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  server McpServer @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  user   User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([serverId, userId])
+  @@index([organizationId])
+  @@index([userId])
+  @@map("mcp_user_connections")
 }
 
 /// One MCP tool call through the gateway (written by the worker from the `mcp-calls` queue).
