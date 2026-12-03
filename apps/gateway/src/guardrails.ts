@@ -3,16 +3,18 @@
  * panel's live test runs the same code; this module adds the streaming side.
  */
 import {
-  evaluateGuardrails,
-  type ExternalVerdict,
-  externalPolicies,
-  holdsAnswer,
-  pendingPrivateKeyStart,
   stageCovers,
   type CanonicalResponse,
   type GuardrailHit,
   type GuardrailPolicy,
 } from '@dirouter/contracts';
+import {
+  evaluateGuardrails,
+  type ExternalVerdict,
+  externalPolicies,
+  holdsAnswer,
+  pendingPrivateKeyStart,
+} from '@dirouter/contracts/guardrail-engine';
 
 export {
   evaluateGuardrails,
@@ -22,7 +24,7 @@ export {
   policiesFor,
   type GuardrailInput,
   type GuardrailResult,
-} from '@dirouter/contracts';
+} from '@dirouter/contracts/guardrail-engine';
 
 /** A held PEM block longer than this is evaluated anyway (and, being unterminated, redacted whole). */
 const MAX_HELD_KEY = 16_384;

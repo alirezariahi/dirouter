@@ -1,5 +1,5 @@
 /** Wallets and operator billing routes against real Postgres and Valkey (card 19.1). */
-import { walletKey } from '@dirouter/contracts';
+import { walletKey } from '@dirouter/contracts/wallet';
 import { checkLedger } from '@dirouter/db';
 import { generateKey } from '@dirouter/shared';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';

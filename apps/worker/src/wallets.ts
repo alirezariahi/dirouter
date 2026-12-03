@@ -7,14 +7,13 @@
  * customer balance to Valkey (only when Postgres is newer) and drops abandoned reservations;
  * `auditLedger` checks the ledger invariants.
  */
+import { type UsageEvent, usdToUnits } from '@dirouter/contracts';
 import {
-  type UsageEvent,
-  usdToUnits,
   WALLET_APPLY_LUA,
   WALLET_SYNC_LUA,
   walletHoldsKey,
   walletKey,
-} from '@dirouter/contracts';
+} from '@dirouter/contracts/wallet';
 import {
   activeSubscription,
   allowanceLeft,

@@ -10,7 +10,6 @@ import {
   type CanonicalResponse,
   type CanonicalStreamEvent,
   type CanonicalUsage,
-  type ExternalVerdict,
   type GuardrailHit,
   type GuardrailPolicy,
   type InboundApi,
@@ -21,6 +20,7 @@ import {
   type UsageEvent,
   type VirtualKeyConfig,
 } from '@dirouter/contracts';
+import { type ExternalVerdict } from '@dirouter/contracts/guardrail-engine';
 import {
   estimateRequestTokens,
   pricingForServiceTier,

@@ -11,6 +11,14 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./guardrail-engine": {
+      "types": "./dist/guardrail-engine.d.ts",
+      "default": "./dist/guardrail-engine.js"
+    },
+    "./wallet": {
+      "types": "./dist/wallet.d.ts",
+      "default": "./dist/wallet.js"
+    },
     "./public-models": {
       "types": "./dist/public-models.d.ts",
       "default": "./dist/public-models.js"

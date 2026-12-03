@@ -39,7 +39,6 @@ import {
   type CanonicalResponse,
   type CanonicalUsage,
   type CredentialConfig,
-  type GuardrailResult,
   type ModelConfig,
   type ProviderConfig,
   type ProviderType,
@@ -47,6 +46,7 @@ import {
   USAGE_EVENT_SCHEMA_VERSION,
   type VirtualKeyConfig,
 } from '@dirouter/contracts';
+import { type GuardrailResult } from '@dirouter/contracts/guardrail-engine';
 import { computeCost, computeCostUsd, roughTokens } from '@dirouter/model-catalog';
 import {
   adapterForProvider,

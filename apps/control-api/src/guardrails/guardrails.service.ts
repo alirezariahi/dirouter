@@ -18,13 +18,13 @@
 import { randomBytes } from 'node:crypto';
 import { Script } from 'node:vm';
 
+import { serviceUrls } from '@dirouter/contracts';
 import {
   type GuardrailPreview,
   externalConfigProblem,
   jsonSchemaProblem,
   previewGuardrailText,
-  serviceUrls,
-} from '@dirouter/contracts';
+} from '@dirouter/contracts/guardrail-engine';
 import { Prisma } from '@dirouter/db';
 import { estimateRequestTokens, roughTokens } from '@dirouter/model-catalog';
 import {

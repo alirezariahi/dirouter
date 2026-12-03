@@ -4,13 +4,8 @@
  * `@dirouter/db`'s ledger, which keeps it double-entry and idempotent; after a posting the new
  * balance is copied to Valkey so the gateway can reserve against it at once.
  */
-import {
-  usdToUnits,
-  unitsToUsd,
-  WALLET_APPLY_LUA,
-  walletHoldsKey,
-  walletKey,
-} from '@dirouter/contracts';
+import { usdToUnits, unitsToUsd } from '@dirouter/contracts';
+import { WALLET_APPLY_LUA, walletHoldsKey, walletKey } from '@dirouter/contracts/wallet';
 import {
   allowanceLeft,
   checkLedger,

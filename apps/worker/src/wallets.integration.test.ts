@@ -2,14 +2,8 @@
  * Double-entry ledger and prepaid debits on real services (card 19.1).
  * Runs with INTEGRATION_DATABASE_URL and INTEGRATION_VALKEY_URL set.
  */
-import {
-  USAGE_EVENT_SCHEMA_VERSION,
-  type UsageEvent,
-  usdToUnits,
-  WALLET_RESERVE_LUA,
-  walletHoldsKey,
-  walletKey,
-} from '@dirouter/contracts';
+import { USAGE_EVENT_SCHEMA_VERSION, type UsageEvent, usdToUnits } from '@dirouter/contracts';
+import { WALLET_RESERVE_LUA, walletHoldsKey, walletKey } from '@dirouter/contracts/wallet';
 import {
   addMonth,
   allowanceLeft,

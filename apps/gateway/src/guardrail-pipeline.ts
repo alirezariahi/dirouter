@@ -17,21 +17,23 @@
  * metrics.
  */
 import {
-  argumentTargets,
   type CanonicalRequest,
   type CanonicalResponse,
   type CanonicalStreamEvent,
-  evaluateGuardrails,
-  externalPolicies,
   type GuardrailEvalStage,
   type GuardrailHit,
   type GuardrailPolicy,
-  type GuardrailResult,
-  guardrailSegments,
-  policiesFor,
   stageCovers,
   type VirtualKeyConfig,
 } from '@dirouter/contracts';
+import {
+  argumentTargets,
+  evaluateGuardrails,
+  externalPolicies,
+  type GuardrailResult,
+  guardrailSegments,
+  policiesFor,
+} from '@dirouter/contracts/guardrail-engine';
 import type { FastifyRequest } from 'fastify';
 
 import { externalVerdicts } from './classifiers.js';

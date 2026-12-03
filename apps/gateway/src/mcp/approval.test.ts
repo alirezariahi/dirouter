@@ -9,11 +9,10 @@ import {
   MCP_CALLS_QUEUE,
   mcpApprovalJobId,
   usdToUnits,
-  walletHoldsKey,
-  walletKey,
   type McpApprovalEvent,
   mcpApprovalKey,
 } from '@dirouter/contracts';
+import { walletHoldsKey, walletKey } from '@dirouter/contracts/wallet';
 import { createLogger, generateKey, parseKeyring, prefixedId } from '@dirouter/shared';
 import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';

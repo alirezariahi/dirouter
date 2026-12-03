@@ -18,13 +18,12 @@ import {
   DEFAULT_BODY_MAX_BYTES,
   type GuardrailPolicy,
   type InboundApi,
-  policiesFor,
-  redactForStorage,
   REQUEST_BODIES_QUEUE,
   type ReplayDraft,
   type RequestBodyRecord,
   type VirtualKeyConfig,
 } from '@dirouter/contracts';
+import { policiesFor, redactForStorage } from '@dirouter/contracts/guardrail-engine';
 import { connectValkey, type Logger } from '@dirouter/shared';
 import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';

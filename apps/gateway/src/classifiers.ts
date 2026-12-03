@@ -12,19 +12,21 @@
 import {
   type CanonicalRequest,
   type CanonicalResponse,
-  type ExternalVerdict,
-  externalPolicies,
   externalServiceConfig,
   type GuardrailEvalStage,
   type GuardrailPolicy,
-  injectionClassifier,
   judgeConfig,
-  moderationConfig,
-  type ModerationConfig,
   topicConfig,
   type TopicConfig,
   webhookConfig,
 } from '@dirouter/contracts';
+import {
+  type ExternalVerdict,
+  externalPolicies,
+  injectionClassifier,
+  moderationConfig,
+  type ModerationConfig,
+} from '@dirouter/contracts/guardrail-engine';
 import {
   adapterForProvider,
   type ModerationPart,

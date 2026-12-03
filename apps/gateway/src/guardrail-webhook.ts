@@ -20,7 +20,8 @@
  */
 import { createHmac, randomUUID } from 'node:crypto';
 
-import type { ExternalVerdict, GuardrailEvalStage, WebhookConfig } from '@dirouter/contracts';
+import type { GuardrailEvalStage, WebhookConfig } from '@dirouter/contracts';
+import type { ExternalVerdict } from '@dirouter/contracts/guardrail-engine';
 
 import { type FetchLike, GuardrailServiceError, readCapped } from './guardrail-external.js';
 

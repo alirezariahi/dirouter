@@ -19,14 +19,16 @@
  */
 import {
   type CanonicalRequest,
-  evaluateGuardrails,
   type GuardrailPolicy,
-  type GuardrailResult,
-  injectionClassifier,
-  needsCall,
   serviceFailMode,
   stageCovers,
 } from '@dirouter/contracts';
+import {
+  evaluateGuardrails,
+  type GuardrailResult,
+  injectionClassifier,
+  needsCall,
+} from '@dirouter/contracts/guardrail-engine';
 
 /** Stages a realtime client's text goes through. */
 const STAGES = ['request', 'tool_result'] as const;

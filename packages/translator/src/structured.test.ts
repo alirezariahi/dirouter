@@ -8,8 +8,8 @@ import {
   AnthropicStreamEvent,
   OpenAIChatCompletionChunk,
   OpenAIChatCompletionRequest,
-  validateJsonSchema,
 } from '@dirouter/contracts';
+import { validateJsonSchema } from '@dirouter/contracts/guardrail-engine';
 import { describe, expect, it } from 'vitest';
 
 import {

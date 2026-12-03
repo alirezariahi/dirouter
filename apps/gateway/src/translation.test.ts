@@ -6,7 +6,8 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { type ConfigSnapshotInput, validateJsonSchema } from '@dirouter/contracts';
+import { type ConfigSnapshotInput } from '@dirouter/contracts';
+import { validateJsonSchema } from '@dirouter/contracts/guardrail-engine';
 import { buildServer as buildMock } from '@dirouter/mock-provider/server';
 import { createLogger, encrypt, generateKey, hashApiKey, parseKeyring } from '@dirouter/shared';
 import { SseParser } from '@dirouter/translator';

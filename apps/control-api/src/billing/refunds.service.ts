@@ -44,7 +44,8 @@ import {
   type Tx,
   type WalletState,
 } from '@dirouter/db';
-import { unitsToUsd, walletKey } from '@dirouter/contracts';
+import { unitsToUsd } from '@dirouter/contracts';
+import { walletKey } from '@dirouter/contracts/wallet';
 import { DiRouterError, type Logger, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 

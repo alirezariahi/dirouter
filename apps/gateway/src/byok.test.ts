@@ -14,9 +14,8 @@ import {
   type ConfigSnapshotInput,
   type UsageEvent,
   usdToUnits,
-  walletHoldsKey,
-  walletKey,
 } from '@dirouter/contracts';
+import { walletHoldsKey, walletKey } from '@dirouter/contracts/wallet';
 import { buildServer as buildMock } from '@dirouter/mock-provider/server';
 import type { Candidate, ExecuteResult, HealthRegistry, Router } from '@dirouter/routing';
 import {

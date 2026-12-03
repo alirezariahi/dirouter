@@ -17,9 +17,8 @@ import {
   type GuardrailPolicy,
   type UsageEvent,
   usdToUnits,
-  walletHoldsKey,
-  walletKey,
 } from '@dirouter/contracts';
+import { walletHoldsKey, walletKey } from '@dirouter/contracts/wallet';
 import { buildServer as buildMock } from '@dirouter/mock-provider/server';
 import { createLogger, encrypt, generateKey, hashApiKey, parseKeyring } from '@dirouter/shared';
 import { Redis } from 'ioredis';

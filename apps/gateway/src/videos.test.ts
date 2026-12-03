@@ -14,13 +14,8 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import {
-  type ConfigSnapshotInput,
-  type UsageEvent,
-  usdToUnits,
-  walletHoldsKey,
-  walletKey,
-} from '@dirouter/contracts';
+import { type ConfigSnapshotInput, type UsageEvent, usdToUnits } from '@dirouter/contracts';
+import { walletHoldsKey, walletKey } from '@dirouter/contracts/wallet';
 import { buildServer as buildMock } from '@dirouter/mock-provider/server';
 import { createLogger, encrypt, generateKey, hashApiKey, parseKeyring } from '@dirouter/shared';
 import { Redis } from 'ioredis';

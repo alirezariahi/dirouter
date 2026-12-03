@@ -3,7 +3,8 @@
  * answers HTTP 429, and a priced call becomes a usage event of its own (`mcp.tool`) that the worker
  * writes to the usage ledger. Runs with INTEGRATION_VALKEY_URL.
  */
-import { usdToUnits, walletHoldsKey, walletKey } from '@dirouter/contracts';
+import { usdToUnits } from '@dirouter/contracts';
+import { walletHoldsKey, walletKey } from '@dirouter/contracts/wallet';
 import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 

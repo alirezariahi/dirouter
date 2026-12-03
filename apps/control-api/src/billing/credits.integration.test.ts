@@ -1,7 +1,7 @@
 /**
  * Credit grants and packages over HTTP against real Postgres and Valkey (card 35.2).
  */
-import { walletKey } from '@dirouter/contracts';
+import { walletKey } from '@dirouter/contracts/wallet';
 import { chargeUsage, SYSTEM_WALLETS } from '@dirouter/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 

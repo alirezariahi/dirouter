@@ -15,13 +15,8 @@
  * job yields an answer without a verdict at worst, which is a failure settled by the policy's fail
  * mode, or a second verdict, and then any verdict that flags the text wins.
  */
-import {
-  type ExternalVerdict,
-  type GuardrailEvalStage,
-  type JudgeConfig,
-  parseJsonAnswer,
-  type TopicConfig,
-} from '@dirouter/contracts';
+import { type GuardrailEvalStage, type JudgeConfig, type TopicConfig } from '@dirouter/contracts';
+import { type ExternalVerdict, parseJsonAnswer } from '@dirouter/contracts/guardrail-engine';
 
 const STAGE_LABEL: Record<GuardrailEvalStage, string> = {
   request: "the user's message to the assistant",

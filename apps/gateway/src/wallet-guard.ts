@@ -13,17 +13,15 @@
  * and books any shortfall to the write-off account, so the balance still never goes negative.
  * Every request let through without a hold is counted (`onUnreserved`) so it can be alerted on.
  */
+import { type CanonicalUsage, unitsToUsd, usdToUnits } from '@dirouter/contracts';
 import {
-  type CanonicalUsage,
-  unitsToUsd,
-  usdToUnits,
   WALLET_HOLD_TTL_MS,
   WALLET_RESERVE_LUA,
   WALLET_SETTLE_LUA,
   WALLET_SETTLED_TTL_MS,
   walletHoldsKey,
   walletKey,
-} from '@dirouter/contracts';
+} from '@dirouter/contracts/wallet';
 import { formatUsd, type Logger } from '@dirouter/shared';
 import type { Redis } from 'ioredis';
 

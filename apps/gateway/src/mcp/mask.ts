@@ -6,7 +6,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { SECRET_PATTERNS } from '@dirouter/contracts';
+import { SECRET_PATTERNS } from '@dirouter/contracts/guardrail-engine';
 
 const SECRET =
   /pass(word)?|secret|token|api[-_]?key|authorization|credential|private[-_]?key|cookie|session/i;

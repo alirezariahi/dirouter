@@ -21,10 +21,10 @@ import { createHash, sign as rsaSign } from 'node:crypto';
 
 import type {
   ExternalServiceConfig,
-  ExternalVerdict,
   GuardrailEvalStage,
   GuardrailPolicy,
 } from '@dirouter/contracts';
+import type { ExternalVerdict } from '@dirouter/contracts/guardrail-engine';
 import { awsUriEncode, parseAwsCredentials, signAwsRequest } from '@dirouter/providers';
 import type { Redis } from 'ioredis';
 
