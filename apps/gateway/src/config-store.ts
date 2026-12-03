@@ -26,6 +26,12 @@ export class LoadedConfig {
   readonly splits: SplitIndex;
   readonly keysByHash = new Map<string, VirtualKeyConfig>();
   readonly #secrets = new Map<string, string>();
+  /**
+   * Freshness (ADR 0006): whether a control-api feeds this gateway, and when this snapshot was
+   * last confirmed by it (a 200 or a 304). Read by `settings.maxConfigAgeSeconds`.
+   */
+  managed = false;
+  confirmedAt: number | undefined;
 
   constructor(
     readonly snapshot: ConfigSnapshot,
@@ -40,6 +46,15 @@ export class LoadedConfig {
 
   get version(): number {
     return this.snapshot.version;
+  }
+
+  /**
+   * Seconds since control-api last confirmed this snapshot; `undefined` for a standalone gateway
+   * (no control-api), `Infinity` when it was loaded from disk and never confirmed.
+   */
+  ageSeconds(now = Date.now()): number | undefined {
+    if (!this.managed) return undefined;
+    return this.confirmedAt === undefined ? Infinity : (now - this.confirmedAt) / 1_000;
   }
 
   /** Decrypted credential key (lazy, in memory). */
@@ -132,6 +147,7 @@ export class ConfigStore {
     // Credentials that are active in the new snapshot become usable again.
     const previous = this.#current;
     this.#current = new LoadedConfig(parsed.data, this.opts.health, this.opts.keyring);
+    this.#current.managed = this.opts.controlApiUrl !== undefined;
     if (previous) {
       const oldSecrets = new Map(
         previous.snapshot.providers.flatMap((p) => p.credentials.map((c) => [c.id, c.secret])),
@@ -155,9 +171,20 @@ export class ConfigStore {
         signal: AbortSignal.timeout(5_000),
       });
       this.#lastSyncOk = res.status === 200 || res.status === 304;
+      if (res.status === 304) {
+        if (this.#current) this.#current.confirmedAt = Date.now();
+        return;
+      }
       if (res.status !== 200) return;
       const body: unknown = await res.json();
-      if (this.apply(body, 'control-api')) {
+      const applied = this.apply(body, 'control-api');
+      // A 200 confirms whatever is current now: the new snapshot, or the same one again.
+      if (
+        this.#current &&
+        (applied || this.#current.version === (body as { version?: unknown }).version)
+      )
+        this.#current.confirmedAt = Date.now();
+      if (applied) {
         this.#etag = res.headers.get('etag') ?? undefined;
         await this.#persist(body);
       }

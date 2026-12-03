@@ -156,6 +156,22 @@ Corrections are logged with `budget counters reconciled with ledger` and the dri
 | `open` (default) | the request passes. Lost increases are compensated by reconcile from the ledger |
 | `closed`         | 429 `budget_exceeded` with "Budget check unavailable"                           |
 
+### Prepaid wallets: `walletFailMode`
+
+A prepaid key's request is only sent once its worst-case charge is held in Valkey. When no hold can
+be placed (Valkey down or not configured at all) `settings.walletFailMode` decides, independently
+of `failMode`:
+
+| walletFailMode     | behavior                                                                                                                                                                                 |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `closed` (default) | 402 `insufficient_credit` "Wallet check unavailable (fail-closed)": no provider cost is incurred that the wallet may not cover                                                           |
+| `open`             | the request goes out without a hold, up to `walletFailOpenMaxUsd` of worst-case charge (no cap when unset); the worker debits what the wallet holds and books any shortfall to write-off |
+
+Choose `open` only for an internal deployment that values availability over collecting every
+charge, and set `walletFailOpenMaxUsd`. Every request sent without a hold increments
+`dirouter_gateway_wallet_unreserved_total`, which the `DiRouterWalletUnreserved` alert watches; a
+gateway started without Valkey logs a warning at startup.
+
 ## Verification (2026-11-08)
 
 - **Tests:**

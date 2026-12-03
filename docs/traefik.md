@@ -2,6 +2,16 @@
 
 > Files: `deploy/traefik/traefik.yml` (static, production), `deploy/traefik/traefik.dev.yml` (static, development), `deploy/traefik/dynamic/middlewares.yml` (dynamic, Go template with env), and the Docker labels in `compose.yaml`.
 
+## Service discovery
+
+Traefik reads the Docker labels through `docker-socket-proxy` (`tcp://docker-socket-proxy:2375`,
+on the internal `docker-api` network), never through the Docker socket. The proxy only allows
+listing and inspecting containers, events, ping and version; any POST, exec, image, volume or
+network call gets `403`. A socket mounted into Traefik, even `:ro`, would hand the whole Docker API
+(and so the host) to whoever takes over the edge proxy. Checked on Traefik v3.6 with
+`tecnativa/docker-socket-proxy:v0.4.1`: routes are discovered as before, `POST /containers/create`
+and `GET /images/json` through the proxy answer `403`.
+
 ## Entrypoints
 
 | Name        | Port                 | Purpose                                                                                                               |

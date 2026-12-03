@@ -668,27 +668,36 @@ async function proxyRequest(
     }
   }
 
+  // Zero data retention (card 32.5): a ZDR requirement of the organization, project, key or the
+  // request itself binds DiRouter too, not only the provider: no body capture, no response cache
+  // entries and no `/v1/responses` conversation state. `store: false` (OpenAI's own flag) drops
+  // only the conversation state. See docs/security/data-retention.md.
+  const zeroRetention = requestRouting.dataPolicy?.requireZdr === true;
+  const keepConversation =
+    !zeroRetention && (req.body as { store?: unknown } | undefined)?.store !== false;
+
   // Request body capture (card 24.1): nothing runs unless the key's level asks for it. The answer
   // is taken from the reply as it is sent; the record is built and queued once the response has
   // closed and this handler has finished, whichever comes last.
-  const capture = deps.recordBody
-    ? startBodyCapture(
-        {
-          snapshot: config.snapshot,
-          key,
-          api,
-          requestId,
-          started,
-          body: req.body,
-          canonical,
-          contentLength: Number(req.headers['content-length']) || undefined,
-        },
-        deps.recordBody,
-        (error) => {
-          deps.logger.warn({ err: error, requestId }, 'request body capture failed');
-        },
-      )
-    : undefined;
+  const capture =
+    deps.recordBody && !zeroRetention
+      ? startBodyCapture(
+          {
+            snapshot: config.snapshot,
+            key,
+            api,
+            requestId,
+            started,
+            body: req.body,
+            canonical,
+            contentLength: Number(req.headers['content-length']) || undefined,
+          },
+          deps.recordBody,
+          (error) => {
+            deps.logger.warn({ err: error, requestId }, 'request body capture failed');
+          },
+        )
+      : undefined;
   if (capture) {
     state.capture = capture;
     const send = reply.send.bind(reply);
@@ -1295,7 +1304,8 @@ async function proxyRequest(
     observeEarly(reply.statusCode);
     return;
   }
-  const cacheBypass = cacheDirectives.mode === 'bypass';
+  // Zero data retention reads and writes no cache entry, whatever the client asked for.
+  const cacheBypass = zeroRetention || cacheDirectives.mode === 'bypass';
   // The purges this replica knows of before the provider is called: an answer whose call started
   // before a purge that covers it is not stored afterwards (card 43.1).
   const cachePurgeSeq = deps.cache?.purgeSeq();
@@ -1307,7 +1317,7 @@ async function proxyRequest(
   const cacheAllowed = !byok || byok.platform;
   let cached: CanonicalResponse | undefined;
   let cacheKind: 'exact' | 'semantic' | undefined;
-  if (readsCache(cacheDirectives) && cacheAllowed && firstCandidate) {
+  if (!zeroRetention && readsCache(cacheDirectives) && cacheAllowed && firstCandidate) {
     if (isCacheable(canonical, settings.cache)) {
       const cacheKey = cacheKeyFor(
         key,
@@ -1361,7 +1371,7 @@ async function proxyRequest(
   if (cached) {
     admission.cancel();
     // A cached answer can be continued with previous_response_id like a fresh one.
-    storeResponseState(deps, api, key, canonical, cached);
+    if (keepConversation) storeResponseState(deps, api, key, canonical, cached);
     deps.metrics?.cacheHit(cacheKind ?? 'exact');
     void reply
       .header('x-dirouter-cache', cacheKind ?? 'exact')
@@ -1505,6 +1515,7 @@ async function proxyRequest(
         ...(cacheBypass ? { cacheBypass: true } : {}),
         cacheDirectives,
         ...(cachePurgeSeq !== undefined ? { cachePurgeSeq } : {}),
+        keepConversation,
         ...(sessionKey ? { sessionKey } : {}),
         ...(savedCompressedChars > 0
           ? { savedInputTokens: Math.round(savedCompressedChars / 4) }
@@ -1611,7 +1622,8 @@ function wantsExplanation(headers: FastifyRequest['headers']): boolean {
 
 /**
  * `/v1/responses` previous_response_id state (card 11.2): best effort, 7 days, and bound to the
- * project so no other tenant can continue (or read back) the conversation.
+ * project so no other tenant can continue (or read back) the conversation. Callers skip it under
+ * zero data retention and for `store: false`.
  */
 function storeResponseState(
   deps: ProxyDeps,
@@ -1659,6 +1671,8 @@ async function runRoute(
     cacheDirectives?: CacheDirectives;
     /** The purge sequence noted before the provider call (card 43.1). */
     cachePurgeSeq?: number;
+    /** Whether `/v1/responses` may keep this turn for `previous_response_id` (no ZDR, no `store: false`). */
+    keepConversation: boolean;
     /** How an `auto*` alias was resolved (card 20.4). */
     routing?: UsageEvent['routing'];
     /** End user and cost attribution (cards 33.2 and 33.4). */
@@ -2141,7 +2155,7 @@ async function runRoute(
     );
 
   const rememberResponse = (response: CanonicalResponse) => {
-    storeResponseState(deps, api, key, canonical, response);
+    if (ctx.keepConversation) storeResponseState(deps, api, key, canonical, response);
   };
   const candidate = result.candidate;
   // The provider answered (and is billed) but a response guardrail withheld the answer.

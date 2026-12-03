@@ -25,11 +25,9 @@ spec:
           env:
             {{- include "dirouter.secretEnv" (dict "ctx" . "names" (list "DATABASE_URL")) | nindent 12 }}
             - { name: PORT, value: '3100' }
-            - { name: VALKEY_URL, value: {{ include "dirouter.valkeyUrl" . | quote }} }
+            {{- include "dirouter.valkeyUrlEnv" . | nindent 12 }}
             - { name: REQUEST_LOG_RETENTION_MONTHS, value: {{ $v.requestLogRetentionMonths | quote }} }
-            {{- range $name, $value := $v.extraEnv }}
-            - { name: {{ $name }}, value: {{ $value | quote }} }
-            {{- end }}
+            {{- include "dirouter.extraEnv" $v.extraEnv | nindent 12 }}
           readinessProbe:
             httpGet: { path: /readyz, port: http }
             periodSeconds: 5

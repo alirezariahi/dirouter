@@ -11,6 +11,8 @@ import {
 } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
+import { logPath } from './log-path.js';
+
 const HTTP_TO_CODE: Record<number, DiRouterError['code']> = {
   [HttpStatus.BAD_REQUEST]: 'invalid_request',
   [HttpStatus.UNAUTHORIZED]: 'unauthenticated',
@@ -61,7 +63,7 @@ export class ProblemFilter implements ExceptionFilter {
 
     if (error.status >= 500) {
       this.logger.error(
-        { err: exception, requestId: request.id, url: request.url },
+        { err: exception, requestId: request.id, route: logPath(request) },
         'request failed',
       );
     }

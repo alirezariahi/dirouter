@@ -50,10 +50,10 @@ Without `SMS_PROVIDER` nothing changes: the credit follows the verified email ad
 
 ## Google, GitHub and the generic OIDC provider
 
-| route                        | description                                                                                                              |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `POST /portal/oauth/start`   | `{provider}`: `google`, `github` or `oidc`. Returns `{authorizationUrl}` and sets the HttpOnly cookie `dr_portal_state`. |
-| `GET /portal/oauth/callback` | `?code=&state=[&mfaCode=]`: finishes the sign-in and opens the session.                                                  |
+| route                         | description                                                                                                                                                            |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /portal/oauth/start`    | `{provider}`: `google`, `github` or `oidc`. Returns `{authorizationUrl}` and sets the HttpOnly cookie `dr_portal_state`.                                               |
+| `POST /portal/oauth/callback` | Body `{code, state, mfaCode?}`: finishes the sign-in and opens the session. A body, not a query, so the code and the second factor never reach access logs or proxies. |
 
 The redirect address to register at the provider is `<PUBLIC_PORTAL_URL>/oauth/callback`. The older routes `/portal/oidc/start` and `/portal/oidc/callback` still work for the generic provider.
 

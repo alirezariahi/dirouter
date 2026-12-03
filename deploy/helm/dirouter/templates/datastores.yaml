@@ -67,6 +67,15 @@ spec:
         - name: valkey
           image: {{ .Values.valkey.image }}
           ports: [{ name: valkey, containerPort: 6379 }]
+          {{- if include "dirouter.valkeyFromSecret" . }}
+          # A password even inside the cluster; valkey-cli (the probe) reads REDISCLI_AUTH.
+          args: [valkey-server, --requirepass, $(VALKEY_PASSWORD)]
+          env:
+            - name: VALKEY_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ include "dirouter.secretName" . }}, key: VALKEY_PASSWORD } }
+            - name: REDISCLI_AUTH
+              valueFrom: { secretKeyRef: { name: {{ include "dirouter.secretName" . }}, key: VALKEY_PASSWORD } }
+          {{- end }}
           readinessProbe:
             exec: { command: [valkey-cli, ping] }
             periodSeconds: 5

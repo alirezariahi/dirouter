@@ -83,13 +83,15 @@ $C up -d postgres-standby
 
 ## Valkey with Sentinel
 
-The apps receive `VALKEY_URL=redis+sentinel://valkey-sentinel-1:26379,valkey-sentinel-2:26379,valkey-sentinel-3:26379/dirouter`. The client asks the sentinels for the current primary and reconnects after a failover; nothing has to be reconfigured. Format:
+The apps receive `VALKEY_URL=redis+sentinel://:${VALKEY_PASSWORD}@valkey-sentinel-1:26379,valkey-sentinel-2:26379,valkey-sentinel-3:26379/dirouter`. The client asks the sentinels for the current primary and reconnects after a failover; nothing has to be reconfigured. Format:
 
 ```
 redis+sentinel://[:password@]host1:26379,host2:26379,host3:26379/<primary name>[/db]
 ```
 
 Each data node keeps its configuration in `/data/valkey.conf` and each sentinel in `/data/sentinel.conf`, both on a named volume and written only on the first start (`deploy/ha/valkey/`). Sentinel records a failover in these files, so after a restart a sentinel still knows the current primary and a demoted node is still a replica. A data node also asks the sentinels before it starts: a former primary that was down during the failover comes back as a replica of the new primary and never accepts writes as a second primary. The nodes and the sentinels announce fixed addresses on the internal network, not service names (next section).
+
+**Password (2026-12).** The data nodes require `VALKEY_PASSWORD` (`--requirepass`, and `--masterauth` so replicas and a promoted node authenticate to the primary). It is passed on the command line, not written to the persisted `valkey.conf`, so an existing installation picks it up on its next start. Each sentinel gets `sentinel auth-pass` from the same variable on every start; the sentinels themselves stay without a password on the internal network and only hand out the primary's address. `valkey-cli` in a data node authenticates through `REDISCLI_AUTH`. Checked on 2026-12-03 with the overlay's entrypoints on one primary, one replica and one sentinel (quorum 1): a client without the password gets `NOAUTH`, the replica's link is `up` and copies writes, and stopping the primary promoted the replica (`+switch-master` about 6 seconds later). The full overlay with three sentinels has not been rerun with the password yet.
 
 ### Fixed addresses for Valkey and the sentinels
 

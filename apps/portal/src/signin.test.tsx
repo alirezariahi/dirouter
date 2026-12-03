@@ -220,8 +220,12 @@ describe('sign-in with a mobile number', () => {
       const url = new URL(typeof input === 'string' ? input : window.location.href);
       if (!url.pathname.endsWith('/portal/oauth/callback'))
         return (routed as typeof fetch)(input, init);
-      urls.push(url.search);
-      const given = url.searchParams.get('mfaCode');
+      // Nothing secret in the address: everything goes in the POST body.
+      expect(init?.method).toBe('POST');
+      expect(url.search).toBe('');
+      const sent = JSON.parse(init?.body as string) as Record<string, string>;
+      urls.push(new URLSearchParams(sent).toString());
+      const given = sent.mfaCode;
       const problem = (code: string, detail: string) =>
         new Response(JSON.stringify({ code, detail }), { status: 401 });
       if (!given) return Promise.resolve(problem('mfa_required', 'A second factor is required'));
@@ -250,9 +254,9 @@ describe('sign-in with a mobile number', () => {
       expect(window.location.pathname).toBe('/app');
     });
     expect(urls).toEqual([
-      '?code=the-code&state=the-state',
-      '?code=the-code&state=the-state&mfaCode=000000',
-      '?code=the-code&state=the-state&mfaCode=123456',
+      'code=the-code&state=the-state',
+      'code=the-code&state=the-state&mfaCode=000000',
+      'code=the-code&state=the-state&mfaCode=123456',
     ]);
   });
 

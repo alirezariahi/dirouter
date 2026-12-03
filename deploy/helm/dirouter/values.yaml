@@ -22,6 +22,10 @@ secrets:
   # Name of an existing Secret with MASTER_KEY, KEY_PEPPER, JWT_SECRET, INTERNAL_TOKEN and
   # DATABASE_URL; when set, nothing below is used and no Secret is created.
   existingSecret: ''
+  # With existingSecret: also read VALKEY_URL (and, for the bundled Valkey, VALKEY_PASSWORD) from
+  # it. Leave false only for a Secret made before these keys existed; VALKEY_URL is then rendered
+  # as a plain value into the Deployments.
+  valkeyUrlInExistingSecret: false
   masterKey: ''
   keyPepper: ''
   jwtSecret: ''
@@ -46,6 +50,8 @@ postgresql:
 valkey:
   enabled: false
   image: valkey/valkey:8-alpine
+  # Generated on first install and kept on upgrades when empty.
+  password: ''
 
 gateway:
   replicas: 2

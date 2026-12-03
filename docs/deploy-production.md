@@ -181,7 +181,13 @@ $P up -d --wait
 
 **`prisma migrate deploy` applies only existing migrations; do not run `migrate dev`, reset, or seed in production.** A migration must be tested in staging with a snapshot close to production. Before an incompatible or destructive migration, take a fresh backup and have a backward-compatible or two-step plan.
 
-On an empty installation, go to `https://app.example.com` and complete the wizard for the first organization and OWNER. Setup is open only while no user exists; do it immediately, create a strong password, and keep dashboard and Control API access restricted. Then enter the provider credential in the dashboard and create the model, alias, and virtual key. The development seed is never a production startup.
+On an empty installation, print the setup token on the server and then complete the wizard at `https://app.example.com` for the first organization and OWNER:
+
+```bash
+docker compose -f compose.yaml -f compose.prod.yaml exec control-api node dist/auth/setup-token-cli.js
+```
+
+In production the wizard refuses to create the owner without this token (`setup_token_invalid`), so only someone with access to the server or its secrets can claim the installation, even if the admin host is already public. The token is derived from `INTERNAL_TOKEN` unless `SETUP_TOKEN` is set, it is never written to the logs, and it is useless once the first user exists. Setup is open only while no user exists; create a strong password and keep dashboard and Control API access restricted until it is done. Then enter the provider credential in the dashboard and create the model, alias, and virtual key. The development seed is never a production startup.
 
 ## 7. Acceptance and monitoring
 

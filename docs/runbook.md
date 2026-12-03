@@ -78,7 +78,7 @@ For the gateway/control-api metrics, run the same pattern inside that service wi
 **Symptoms**
 
 - The usage and maintenance queues stop, `dirouter_queue_metrics_up == 0`, growth of `dirouter_gateway_usage_outbox_events`, or log delay.
-- In fail-open mode, limits are not exact and breakers do not synchronize between replicas. In fail-closed mode, requests with a limit/budget may get 429. The `/readyz` of Control API and the worker return errors.
+- In fail-open mode, limits are not exact and breakers do not synchronize between replicas. In fail-closed mode, requests with a limit/budget may get 429. Prepaid keys get 402 `insufficient_credit` ("Wallet check unavailable") unless `walletFailMode` is `open`; then watch `dirouter_gateway_wallet_unreserved_total`. The `/readyz` of Control API and the worker return errors.
 
 **Diagnosis**
 
@@ -436,3 +436,9 @@ $P ps
 - First run: 942 requests returned 200 and 379 streams completed in full; second run: 1022 requests returned 200 and 416 streams completed in full; zero 5xx and `forced: 0`. These results are not claimed as staging.
 
 Related docs: [deploy-production](deploy-production.md), [observability](observability.md), [usage pipeline](usage-pipeline.md), [routing](concepts/routing.md), [limits](concepts/limits.md).
+
+## A leaked virtual key
+
+1. Revoke (or disable) the key in the dashboard. Each gateway applies it with the next snapshot, normally within a second (pub/sub) or two (polling).
+2. On the **Health** page check that every gateway node shows the newest config version. A node flagged in red has not applied it: it is cut off from control-api, and keeps accepting the key until it syncs (`dirouter_gateway_config_age_seconds` says for how long).
+3. Restore that node's connection to control-api, or take it out of rotation. Where a bounded delay matters more than serving through a control-plane outage, set `settings.maxConfigAgeSeconds` (e.g. `300`): a node that has not synced for that long refuses every key with 503 instead of trusting its old copy (ADR 0006).

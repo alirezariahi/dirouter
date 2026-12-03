@@ -34,7 +34,7 @@ spec:
           env:
             {{- include "dirouter.secretEnv" (dict "ctx" . "names" (list "MASTER_KEY" "KEY_PEPPER" "JWT_SECRET" "INTERNAL_TOKEN" "DATABASE_URL")) | nindent 12 }}
             - { name: PORT, value: '3000' }
-            - { name: VALKEY_URL, value: {{ include "dirouter.valkeyUrl" . | quote }} }
+            {{- include "dirouter.valkeyUrlEnv" . | nindent 12 }}
             - { name: GATEWAY_INTERNAL_URL, value: 'http://{{ $full }}-gateway:8080' }
             - { name: DASHBOARD_ORIGIN, value: 'https://{{ include "dirouter.host" (dict "ctx" $ "name" "app") }}' }
             - { name: PUBLIC_DASHBOARD_URL, value: 'https://{{ include "dirouter.host" (dict "ctx" $ "name" "app") }}' }
@@ -42,9 +42,7 @@ spec:
             - { name: PUBLIC_GATEWAY_URL, value: 'https://{{ include "dirouter.host" (dict "ctx" $ "name" "api") }}' }
             - { name: PUBLIC_PORTAL_URL, value: 'https://{{ include "dirouter.host" (dict "ctx" $ "name" "portal") }}' }
             - { name: TRUST_PROXY, value: {{ $v.trustProxy | default "1" | quote }} }
-            {{- range $name, $value := $v.extraEnv }}
-            - { name: {{ $name }}, value: {{ $value | quote }} }
-            {{- end }}
+            {{- include "dirouter.extraEnv" $v.extraEnv | nindent 12 }}
           readinessProbe:
             httpGet: { path: /readyz, port: http }
             periodSeconds: 5

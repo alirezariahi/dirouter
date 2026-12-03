@@ -21,6 +21,7 @@ import {
 import { hashInvite, slugify } from '../common/ids.js';
 import { LoginLimiter, LoginLockedError } from './login-limiter.js';
 import { MfaService } from './mfa.service.js';
+import { setupToken, setupTokenMatches } from './setup-token.js';
 import { effectivePermissions } from '../rbac/permissions.js';
 
 export interface ClientInfo {
@@ -41,6 +42,8 @@ const SETUP_LOCK = 482_902;
 export class AuthService {
   readonly tokens: TokenService;
   readonly limiter: LoginLimiter;
+  /** The token the first-owner setup must carry; `undefined` when setup needs none. */
+  readonly setupToken: string | undefined;
 
   constructor(
     @Inject(ENV) env: Env,
@@ -51,6 +54,7 @@ export class AuthService {
   ) {
     this.tokens = new TokenService(env.JWT_SECRET);
     this.limiter = new LoginLimiter(valkey.client);
+    this.setupToken = setupToken(env);
   }
 
   async setupRequired(): Promise<boolean> {
@@ -59,12 +63,22 @@ export class AuthService {
 
   /**
    * Only when there are no users. An advisory lock prevents two concurrent setups; after
-   * the first user, `setup_completed` is always returned.
+   * the first user, `setup_completed` is always returned. Where a setup token applies
+   * (production, or `SETUP_TOKEN` set), a call without the right token is refused before
+   * anything else, so the endpoint does not even say whether setup is still open.
    */
   async setup(
-    input: { organizationName: string; name: string; email: string; password: string },
+    input: {
+      organizationName: string;
+      name: string;
+      email: string;
+      password: string;
+      setupToken?: string | undefined;
+    },
     client: ClientInfo,
   ): Promise<Session> {
+    if (this.setupToken !== undefined && !setupTokenMatches(this.setupToken, input.setupToken))
+      throw new DiRouterError('setup_token_invalid');
     const passwordHash = await hashPassword(input.password);
     const email = input.email.toLowerCase();
     const user = await this.prisma.client.$transaction(async (tx) => {

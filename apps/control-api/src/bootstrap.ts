@@ -8,6 +8,7 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import { DocumentBuilder, type OpenAPIObject, SwaggerModule } from '@nestjs/swagger';
 
 import { AppModule } from './app.module.js';
+import { installRequestLog, logPath } from './common/log-path.js';
 import { ProblemFilter } from './common/problem.filter.js';
 import { SnapshotService } from './snapshot/snapshot.service.js';
 import { ValkeyService } from './infra/valkey.service.js';
@@ -66,20 +67,9 @@ export async function createApp(
       request.url.startsWith(`/${API_PREFIX}/orgs/`) &&
       reply.statusCode < 400
     )
-      snapshots.schedule(`${request.method} ${request.routeOptions.url ?? request.url}`);
+      snapshots.schedule(`${request.method} ${logPath(request)}`);
   });
-  fastify.addHook('onResponse', async (request, reply) => {
-    logger.info(
-      {
-        requestId: request.id,
-        method: request.method,
-        url: request.url,
-        status: reply.statusCode,
-        ms: Math.round(reply.elapsedTime),
-      },
-      'request',
-    );
-  });
+  installRequestLog(fastify, logger);
 
   app.setGlobalPrefix(API_PREFIX, {
     exclude: [

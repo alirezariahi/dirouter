@@ -29,9 +29,20 @@ in production ([deploy-ha.md](deploy-ha.md)).
   install and kept on every upgrade; the Secret is also kept if the release is uninstalled. Back it
   up: stored provider credentials cannot be read without `MASTER_KEY`. To manage them yourself, set
   `secrets.existingSecret`.
+- **Valkey credentials:** `VALKEY_URL` lives in the Secret, never as a plain value in a Deployment,
+  because it carries the password. The bundled Valkey (`valkey.enabled`) gets a generated
+  `VALKEY_PASSWORD` (kept on upgrades, or `valkey.password`). With `secrets.existingSecret`, put
+  `VALKEY_URL` (and `VALKEY_PASSWORD` for the bundled Valkey) in your Secret and set
+  `secrets.valkeyUrlInExistingSecret: true`; until then the URL from `valkeyUrl` is rendered as a
+  plain value, as before.
+- **Extra environment:** a plain `extraEnv` entry is rendered as a value, so anything secret
+  (`STRIPE_SECRET_KEY`, `SMTP_URL` with a password, `PORTAL_OIDC_CLIENT_SECRET`) should be a
+  reference instead:
+  `extraEnv: { STRIPE_SECRET_KEY: { secretKeyRef: { name: billing, key: stripe } } }`.
 - **Traefik:** an IngressRoute for `api.`, `admin.`, `app.` and `portal.` hosts when the Traefik
   CRDs are installed (TLS from `ingressRoute.certResolver` or `ingressRoute.tlsSecret`). Without
-  them, expose the services with your own ingress.
+  them, expose the services with your own ingress. Every route excludes `/metrics`; keep that
+  clause in your own ingress ([monitoring.md](monitoring.md)).
 - **Security:** pods run as non-root with no capabilities, no privilege escalation and the default
   seccomp profile.
 

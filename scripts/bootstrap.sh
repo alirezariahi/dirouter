@@ -33,6 +33,7 @@ MASTER_KEY="1:$(rand_b64 32)"
 KEY_PEPPER=$(rand_hex 32)
 JWT_SECRET=$(rand_hex 32)
 INTERNAL_TOKEN=$(rand_hex 32)
+VALKEY_PASSWORD=$(rand_hex 24)
 REPLICATION_PASSWORD=$(rand_hex 24)
 
 umask 077
@@ -46,6 +47,8 @@ sed \
   -e "s|^KEY_PEPPER=.*|KEY_PEPPER=${KEY_PEPPER}|" \
   -e "s|^JWT_SECRET=.*|JWT_SECRET=${JWT_SECRET}|" \
   -e "s|^INTERNAL_TOKEN=.*|INTERNAL_TOKEN=${INTERNAL_TOKEN}|" \
+  -e "s|^VALKEY_PASSWORD=.*|VALKEY_PASSWORD=${VALKEY_PASSWORD}|" \
+  -e "s|^VALKEY_URL=.*|VALKEY_URL=redis://:${VALKEY_PASSWORD}@localhost:56379|" \
   -e "s|^DASHBOARD_ORIGIN=.*|DASHBOARD_ORIGIN=https://app.${DOMAIN}|" \
   -e "s|^SMTP_FROM=.*|SMTP_FROM=\"DiRouter <noreply@${DOMAIN}>\"|" \
   .env.example > .env

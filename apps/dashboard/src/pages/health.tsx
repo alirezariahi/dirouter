@@ -25,7 +25,14 @@ interface Breaker {
 }
 interface RuntimeHealth {
   gatewayReachable: boolean;
-  nodes: { instance: string; configVersion: number; ready: boolean; lastSeen: string }[];
+  nodes: {
+    instance: string;
+    configVersion: number;
+    /** Seconds since control-api last confirmed its snapshot; null when never. */
+    configAgeSeconds?: number | null;
+    ready: boolean;
+    lastSeen: string;
+  }[];
   providers: {
     id: string;
     name: string;
@@ -44,6 +51,9 @@ interface RuntimeHealth {
   }[];
   models: { id: string; slug: string; breaker: Breaker | null }[];
 }
+
+/** A node whose snapshot control-api has not confirmed for longer than this is flagged. */
+const STALE_SECONDS = 60;
 
 const secondsLeft = (iso: string | null, now: number) =>
   iso ? Math.max(0, Math.ceil((Date.parse(iso) - now) / 1000)) : 0;
@@ -114,6 +124,7 @@ export default function HealthPage() {
 
   const count = (value: number) => formatNumber(value, settings.lang);
   const readyNodes = h.nodes.filter((n) => n.ready).length;
+  const latestVersion = Math.max(0, ...h.nodes.map((n) => n.configVersion));
   const closedProviders = h.providers.filter((p) => (p.breaker?.state ?? 'closed') === 'closed');
   const openBreakers = h.providers.length - closedProviders.length + unhealthyModels.length;
   const credentials = h.providers.flatMap((p) => p.credentials);
@@ -184,6 +195,9 @@ export default function HealthPage() {
       </div>
 
       <Section title={t('health.nodes')}>
+        {h.nodes.length > 0 ? (
+          <p className="mb-2 text-xs text-muted">{t('health.revocationHint')}</p>
+        ) : null}
         {h.nodes.length === 0 ? (
           <p className="text-sm text-muted">{t('health.noNodes')}</p>
         ) : (
@@ -203,7 +217,20 @@ export default function HealthPage() {
                     <td className="py-2 font-mono text-[13px]" dir="ltr">
                       {n.instance}
                     </td>
-                    <td className="num py-2">{n.configVersion}</td>
+                    <td className="num py-2">
+                      {n.configVersion}
+                      {/* A node behind the others, or cut off from control-api, has not applied
+                          the latest changes (a key revocation, say). */}
+                      {n.configVersion < latestVersion ||
+                      n.configAgeSeconds === null ||
+                      (n.configAgeSeconds ?? 0) > STALE_SECONDS ? (
+                        <span className="ms-2 text-xs text-danger" data-testid="node-stale">
+                          {n.configAgeSeconds === null
+                            ? t('health.neverSynced')
+                            : t('health.behind', { seconds: Math.round(n.configAgeSeconds ?? 0) })}
+                        </span>
+                      ) : null}
+                    </td>
                     <td className="py-2">
                       <span className="flex items-center gap-1.5">
                         <span aria-hidden className={`lamp ${n.ready ? 'bg-good' : 'bg-danger'}`} />

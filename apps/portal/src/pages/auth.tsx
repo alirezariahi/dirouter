@@ -280,8 +280,11 @@ export function OAuthCallbackPage({ onSignedIn }: { onSignedIn: () => void }) {
   const [busy, setBusy] = useState(false);
   const finish = (mfaCode?: string) => {
     if (!code || !state) return;
-    const params = new URLSearchParams({ code, state, ...(mfaCode ? { mfaCode } : {}) });
-    api<SessionResponse>(`/portal/oauth/callback?${params.toString()}`)
+    // A POST body: the code and the second factor stay out of server logs and proxies.
+    api<SessionResponse>('/portal/oauth/callback', {
+      method: 'POST',
+      body: { code, state, ...(mfaCode ? { mfaCode } : {}) },
+    })
       .then(start)
       .then(() => {
         onSignedIn();

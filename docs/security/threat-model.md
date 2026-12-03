@@ -7,14 +7,14 @@ v1.0 (sprint 3).
 
 ## Assets
 
-| Asset                      | Where                                                                      | Why it matters                             |
-| -------------------------- | -------------------------------------------------------------------------- | ------------------------------------------ |
-| Provider credentials       | Postgres, encrypted with `MASTER_KEY` (AES-256-GCM, versioned keys)        | Spending at the provider, data access      |
-| Virtual keys               | Postgres and snapshot as peppered hashes (`KEY_PEPPER`); shown once        | Spend the organization's budget and wallet |
-| Prompts and responses      | In flight; request bodies are not stored unless logging is enabled         | Customer data                              |
-| Wallet balances and ledger | Postgres (append-only, zero-sum triggers) and Valkey holds                 | Money                                      |
-| Sessions                   | Short JWT access tokens, rotating refresh tokens (hashed)                  | Account takeover                           |
-| Configuration snapshot     | Valkey and the gateway's data dir; holds only encrypted secrets and hashes | Routing integrity                          |
+| Asset                      | Where                                                                                                                                       | Why it matters                             |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| Provider credentials       | Postgres, encrypted with `MASTER_KEY` (AES-256-GCM, versioned keys)                                                                         | Spending at the provider, data access      |
+| Virtual keys               | Postgres and snapshot as peppered hashes (`KEY_PEPPER`); shown once                                                                         | Spend the organization's budget and wallet |
+| Prompts and responses      | In flight; kept only by body capture, response caches and `/v1/responses` state, all off under ZDR ([data-retention.md](data-retention.md)) | Customer data                              |
+| Wallet balances and ledger | Postgres (append-only, zero-sum triggers) and Valkey holds                                                                                  | Money                                      |
+| Sessions                   | Short JWT access tokens, rotating refresh tokens (hashed)                                                                                   | Account takeover                           |
+| Configuration snapshot     | Valkey and the gateway's data dir; holds only encrypted secrets and hashes                                                                  | Routing integrity                          |
 
 ## Trust boundaries
 

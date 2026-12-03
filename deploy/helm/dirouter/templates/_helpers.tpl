@@ -31,6 +31,39 @@ app.kubernetes.io/instance: {{ .ctx.Release.Name }}
 {{- if .Values.valkey.enabled -}}redis://{{ include "dirouter.fullname" . }}-valkey:6379{{- else -}}{{ required "valkeyUrl is required (or enable valkey)" .Values.valkeyUrl }}{{- end -}}
 {{- end -}}
 
+{{- /*
+VALKEY_URL carries the Valkey password, so it comes from the Secret, never a plain value in the
+Deployment. Only an existing Secret made before VALKEY_URL was expected in it keeps the plain
+value (secrets.valkeyUrlInExistingSecret: false).
+*/}}
+{{- define "dirouter.valkeyFromSecret" -}}
+{{- if or (not .Values.secrets.existingSecret) .Values.secrets.valkeyUrlInExistingSecret -}}true{{- end -}}
+{{- end -}}
+
+{{- define "dirouter.valkeyUrlEnv" -}}
+{{- if include "dirouter.valkeyFromSecret" . }}
+- name: VALKEY_URL
+  valueFrom: { secretKeyRef: { name: {{ include "dirouter.secretName" . }}, key: VALKEY_URL } }
+{{- else }}
+- { name: VALKEY_URL, value: {{ include "dirouter.valkeyUrl" . | quote }} }
+{{- end }}
+{{- end -}}
+
+{{- /*
+extraEnv: a string is a plain value; a map is a `valueFrom` (e.g. secretKeyRef), so secrets
+never have to be written into the values or the rendered Deployment.
+*/}}
+{{- define "dirouter.extraEnv" -}}
+{{- range $name, $value := . }}
+{{- if kindIs "map" $value }}
+- name: {{ $name }}
+  valueFrom: {{- toYaml $value | nindent 4 }}
+{{- else }}
+- { name: {{ $name }}, value: {{ $value | quote }} }
+{{- end }}
+{{- end }}
+{{- end -}}
+
 {{- define "dirouter.containerSecurity" -}}
 allowPrivilegeEscalation: false
 capabilities: { drop: [ALL] }

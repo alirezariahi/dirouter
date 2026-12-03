@@ -6,6 +6,7 @@ import { BlockList, isIP } from 'node:net';
 import type { VirtualKeyConfig } from '@dirouter/contracts';
 import {
   AuthenticationError,
+  DiRouterError,
   ForbiddenError,
   hashApiKey,
   timingSafeEqualHex,
@@ -55,6 +56,14 @@ export function authenticate(
   ip: string,
   now = Date.now(),
 ): VirtualKeyConfig {
+  // A revocation reaches a gateway only with a new snapshot: past the operator's bound, a gateway
+  // that lost control-api stops trusting the keys it knows (settings.maxConfigAgeSeconds).
+  const maxAge = config.snapshot.settings.maxConfigAgeSeconds;
+  if (maxAge !== undefined && (config.ageSeconds(now) ?? 0) > maxAge)
+    throw new DiRouterError('service_unavailable', {
+      message:
+        'This gateway has not received configuration from the control plane recently enough to verify API keys; retry shortly',
+    });
   if (!rawKey)
     throw new AuthenticationError('unauthenticated', {
       message: 'Missing API key (Authorization: Bearer or x-api-key)',

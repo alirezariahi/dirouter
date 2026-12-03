@@ -181,6 +181,10 @@ export const en: Widen<Messages> = {
     nodes: 'Gateway nodes',
     instance: 'Node',
     configVersion: 'Config version',
+    behind: 'Behind for {{seconds}} s',
+    neverSynced: 'Never synced with control-api',
+    revocationHint:
+      'A revoked key stops working on a node once it shows the newest config version. A node flagged in red has not applied the latest changes yet.',
     ready: 'Ready',
     lastSeen: 'Last heartbeat',
     noNodes: 'No gateway node has reported yet.',
@@ -216,6 +220,9 @@ export const en: Widen<Messages> = {
   },
   setup: {
     title: 'Set up DiRouter',
+    setupToken: 'Setup token',
+    setupTokenHint:
+      'Only whoever runs this installation can create its owner. Print the token on the server with:',
     step: 'Step {{n}} of 3',
     orgStep: 'Organization and owner',
     organizationName: 'Organization name',
@@ -251,6 +258,8 @@ export const en: Widen<Messages> = {
     login_locked:
       'Too many failed attempts; this account is locked for now. Try again in about 15 minutes.',
     setup_completed: 'Setup has already been done. Sign in with the existing account.',
+    setup_token_invalid:
+      'The setup token is missing or wrong. Print it on the server and try again.',
     unauthenticated: 'Your session has ended. Sign in again.',
     refresh_token_reused: 'For your security the session was closed. Sign in again.',
     forbidden: 'You do not have permission for this.',

@@ -33,6 +33,21 @@ groups:
           summary: 'Gateway error rate is above 10%'
           description: 'The error ratio on {{ $labels.instance }} over the last five minutes is {{ $value | printf "%.2f" }}.'
 
+      - alert: DiRouterGatewayConfigStale
+        expr: dirouter_gateway_config_age_seconds > 60 or dirouter_gateway_config_age_seconds == -1
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: 'A gateway is serving from a configuration control-api has not confirmed'
+          description: '{{ $labels.instance }} has not synced with control-api for over a minute; key revocations and other changes are not applied there yet.'
+
+      - alert: DiRouterWalletUnreserved
+        expr: sum by (job, instance) (increase(dirouter_gateway_wallet_unreserved_total[5m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: 'Prepaid requests are going out without a wallet hold'
+          description: 'walletFailMode is open and Valkey cannot place holds on {{ $labels.instance }}; provider cost may exceed customer credit and land in the write-off account.'
+
       - alert: DiRouterGatewayHighLatency
         expr: |
           histogram_quantile(0.95,

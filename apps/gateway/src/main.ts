@@ -288,6 +288,11 @@ if (env.VALKEY_URL) {
           configVersion: gateway.store.current?.version ?? 0,
           ready: gateway.store.ready,
           controlApiSync: gateway.store.lastSyncOk,
+          // Seconds since control-api last confirmed the snapshot (null: never); see ADR 0006.
+          configAgeSeconds: (() => {
+            const age = gateway.store.current?.ageSeconds();
+            return age === undefined || !Number.isFinite(age) ? null : Math.round(age);
+          })(),
         }),
         'PX',
         15_000,

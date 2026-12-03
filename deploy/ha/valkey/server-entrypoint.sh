@@ -21,6 +21,7 @@ set -eu
 
 : "${NODE_NAME:?NODE_NAME is required}"
 : "${NODE_ADDRESS:?NODE_ADDRESS is required (fixed address of this node)}"
+: "${VALKEY_PASSWORD:?VALKEY_PASSWORD is required}"
 PRIMARY_NAME="${PRIMARY_NAME:-dirouter}"
 CONF=/data/valkey.conf
 
@@ -53,7 +54,8 @@ is_self() {
 
 primary=''
 for sentinel in ${SENTINELS:-}; do
-  answer="$(timeout 3 valkey-cli -h "$sentinel" -p 26379 \
+  # The sentinels have no password: do not send the node's one (REDISCLI_AUTH) to them.
+  answer="$(timeout 3 env -u REDISCLI_AUTH valkey-cli -h "$sentinel" -p 26379 \
     sentinel get-master-addr-by-name "$PRIMARY_NAME" 2>/dev/null || true)"
   host="$(printf '%s\n' "$answer" | sed -n 1p)"
   port="$(printf '%s\n' "$answer" | sed -n 2p)"
@@ -76,4 +78,8 @@ else
 fi
 
 # The image entrypoint fixes the ownership of /data and drops root.
-exec docker-entrypoint.sh valkey-server "$CONF" "$@"
+# The password is given on the command line, not written to the persisted configuration, so an
+# existing node picks it up (and a rotation takes effect) on its next start. `masterauth` lets
+# a replica, or this node after a failover, authenticate to the primary.
+exec docker-entrypoint.sh valkey-server "$CONF" \
+  --requirepass "$VALKEY_PASSWORD" --masterauth "$VALKEY_PASSWORD" "$@"

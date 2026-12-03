@@ -202,7 +202,7 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)(
       };
     };
     const oauthFinish = (code: string, state: string, cookie: string, ip = '10.36.5.1') =>
-      inject('GET', `portal/oauth/callback?code=${code}&state=${state}`, { cookie, ip });
+      inject('POST', 'portal/oauth/callback', { body: { code, state }, cookie, ip });
 
     const signTelegram = (fields: Record<string, string>, botToken = BOT_TOKEN) => {
       const check = Object.keys(fields)
@@ -718,13 +718,18 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)(
     });
 
     /** A Google sign-in of `identity`, start to callback. */
-    const googleSignIn = async (identity: Record<string, unknown>, ip: string, extra = '') => {
+    const googleSignIn = async (
+      identity: Record<string, unknown>,
+      ip: string,
+      extra: Record<string, string> = {},
+    ) => {
       const flow = await oauthStart('google');
       const code = `g-${String(Math.random())}`;
       codes.set(code, { nonce: flow.url.searchParams.get('nonce') ?? '' });
       nextIdentity = identity;
       const state = flow.url.searchParams.get('state') ?? '';
-      const res = await inject('GET', `portal/oauth/callback?code=${code}&state=${state}${extra}`, {
+      const res = await inject('POST', 'portal/oauth/callback', {
+        body: { code, state, ...extra },
         cookie: flow.cookie,
         ip,
       });
@@ -874,13 +879,11 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)(
       expect(await db().userIdentity.count({ where: { userId: mail.user.id } })).toBe(0);
 
       const again = (mfaCode: string | undefined, cookie = first.cookie) =>
-        inject(
-          'GET',
-          `portal/oauth/callback?code=${first.code}&state=${first.state}${
-            mfaCode ? `&mfaCode=${mfaCode}` : ''
-          }`,
-          { cookie, ip },
-        );
+        inject('POST', 'portal/oauth/callback', {
+          body: { code: first.code, state: first.state, ...(mfaCode ? { mfaCode } : {}) },
+          cookie,
+          ip,
+        });
       expect((await again(undefined)).json<Problem>().code).toBe('mfa_required');
       const code = totpCode(secret);
       const wrong = await again(code === '000000' ? '000001' : '000000');

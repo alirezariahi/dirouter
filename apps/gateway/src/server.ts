@@ -183,7 +183,12 @@ export function buildGateway(opts: GatewayOptions) {
     enabled: opts.blockPrivateUpstreams === true,
     platformOrganizationId: () => store.current?.snapshot.platformOrganizationId,
   });
+  if (!opts.limiterRedis)
+    opts.logger.warn(
+      'No Valkey: prepaid wallets cannot be held, so prepaid keys are refused unless settings.walletFailMode is open',
+    );
   const metrics = createGatewayMetrics({
+    configAgeSeconds: () => store.current?.ageSeconds(),
     ...(opts.outbox ? { outbox: { size: opts.outbox.backlogSize.bind(opts.outbox) } } : {}),
     breakerStates: () => {
       const report = health.report();
@@ -262,7 +267,13 @@ export function buildGateway(opts: GatewayOptions) {
     }),
     wallets: new WalletGuard({
       logger: opts.logger,
-      failMode: () => store.current?.snapshot.settings.failMode ?? 'open',
+      // Its own setting (default closed): a prepaid request never goes out without a hold
+      // unless the operator chose so.
+      failMode: () => store.current?.snapshot.settings.walletFailMode ?? 'closed',
+      failOpenMaxUsd: () => store.current?.snapshot.settings.walletFailOpenMaxUsd,
+      onUnreserved: () => {
+        metrics.walletUnreserved();
+      },
       ...(opts.limiterRedis ? { redis: opts.limiterRedis } : {}),
     }),
     limiter: new RateLimiter({
@@ -753,6 +764,9 @@ export function buildGateway(opts: GatewayOptions) {
       status: ok ? 'ok' : lifecycle.draining ? 'draining' : 'no_config',
       configVersion: store.current?.version ?? 0,
       controlApiSync: store.lastSyncOk,
+      ...(store.current?.managed
+        ? { configAgeSeconds: ageForJson(store.current.ageSeconds()) }
+        : {}),
     });
   });
   // Internal state (provider and credential IDs) only with INTERNAL_TOKEN; the route is also reachable via Traefik,
@@ -1128,4 +1142,9 @@ export function buildGateway(opts: GatewayOptions) {
       return { forced };
     },
   };
+}
+
+/** Whole seconds for JSON, `null` for a snapshot control-api never confirmed. */
+function ageForJson(age: number | undefined): number | null {
+  return age === undefined || !Number.isFinite(age) ? null : Math.round(age);
 }

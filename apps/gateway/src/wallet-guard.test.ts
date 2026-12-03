@@ -65,6 +65,34 @@ describe('Valkey outage', () => {
     const closed = new WalletGuard({ redis: dead(), logger, failMode: () => 'closed' });
     expect(await closed.reserve('w', 'r2', '1')).toMatchObject({ ok: false, unavailable: true });
   });
+
+  it('open mode lets through only charges under the cap, and counts every request without a hold', async () => {
+    let unreserved = 0;
+    const open = new WalletGuard({
+      redis: dead(),
+      logger,
+      failMode: () => 'open',
+      failOpenMaxUsd: () => '0.50',
+      onUnreserved: () => {
+        unreserved++;
+      },
+    });
+    expect(await open.reserve('w', 'r1', '0.5')).toEqual({ ok: true, reserved: false });
+    expect(await open.reserve('w', 'r2', '0.50000001')).toMatchObject({
+      ok: false,
+      unavailable: true,
+    });
+    expect(unreserved).toBe(1);
+    expect(open.stats).toMatchObject({ unreserved: 1, rejected: 1 });
+  });
+
+  it('without Valkey at all, a prepaid request is refused unless the operator chose open', async () => {
+    const closed = new WalletGuard({ logger, failMode: () => 'closed' });
+    expect(closed.enforcing).toBe(false);
+    expect(await closed.reserve('w', 'r1', '1')).toMatchObject({ ok: false, unavailable: true });
+    const open = new WalletGuard({ logger, failMode: () => 'open' });
+    expect(await open.reserve('w', 'r2', '1')).toEqual({ ok: true, reserved: false });
+  });
 });
 
 const VALKEY_URL = process.env.INTEGRATION_VALKEY_URL;

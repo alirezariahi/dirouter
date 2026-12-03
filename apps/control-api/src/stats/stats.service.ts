@@ -100,6 +100,7 @@ export class StatsService {
             JSON.parse(v) as {
               instance: string;
               configVersion: number;
+              configAgeSeconds?: number | null;
               ready: boolean;
               lastSeen: string;
               startedAt: string;

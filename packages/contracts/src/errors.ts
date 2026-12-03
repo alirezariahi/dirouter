@@ -165,6 +165,13 @@ export const ERROR_CODES = {
     anthropic: 'invalid_request_error',
     title: 'The captcha was not solved',
   },
+  /** The first-owner setup was sent without the deployment's setup token, or with a wrong one. */
+  setup_token_invalid: {
+    status: 403,
+    openai: 'permission_error',
+    anthropic: 'permission_error',
+    title: 'The setup token is missing or wrong',
+  },
   setup_completed: {
     status: 409,
     openai: 'invalid_request_error',

@@ -160,10 +160,10 @@ jobs:
             -v "$PWD/scripts/ci/fixtures/trivy-canary:/src:ro" "$TRIVY_IMAGE" \
             fs --scanners vuln --severity CRITICAL --exit-code 3 /src || status=$?
           test "$status" = 3
-      - name: Dependencies and secrets (fails on Critical)
+      - name: Dependencies and secrets (fails on High and Critical)
         run: |
           docker run --rm -v trivy-cache:/root/.cache -v "$PWD:/src:ro" "$TRIVY_IMAGE" \
-            fs --scanners vuln,secret --severity CRITICAL --ignore-unfixed --exit-code 1 \
+            fs --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
             --skip-dirs /src/scripts/ci/fixtures --skip-dirs /src/node_modules /src
 
   images:
@@ -232,17 +232,17 @@ jobs:
           IMAGE: ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
           ARCH: ${{ matrix.arch }}
         run: test "$(docker image inspect --format '{{.Architecture}}' "$IMAGE")" = "$ARCH"
-      - name: Scan the image (fails on Critical)
+      - name: Scan the image (fails on High and Critical)
         env:
           IMAGE: ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
         run: |
           report=$(mktemp)
           if ! docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v trivy-cache:/root/.cache \
-            "$TRIVY_IMAGE" image --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 \
+            "$TRIVY_IMAGE" image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
             "$IMAGE" > "$report" 2>&1; then
             cat "$report"
             # Job logs need a GitHub sign-in; the summary of a public run does not.
-            { echo "### Critical vulnerabilities in ${{ matrix.app }} (${{ matrix.arch }})"; echo '```'; tail -n 60 "$report"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            { echo "### High or Critical vulnerabilities in ${{ matrix.app }} (${{ matrix.arch }})"; echo '```'; tail -n 60 "$report"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
       - name: SBOM (SPDX)
@@ -410,6 +410,8 @@ jobs:
           helm template t deploy/helm/dirouter --set postgresql.enabled=true --set valkey.enabled=true \
             --api-versions traefik.io/v1alpha1/IngressRoute > rendered.yaml
           grep -q 'kind: IngressRoute' rendered.yaml
+          # Every public route keeps /metrics off the internet (docs/monitoring.md).
+          if grep 'match: Host(' rendered.yaml | grep -v '!PathPrefix(`/metrics`)'; then exit 1; fi
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:

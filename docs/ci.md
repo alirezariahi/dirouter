@@ -120,13 +120,17 @@ To prevent merging without review, enable the required check named `CI passed` f
 ## Supply chain (card 22.3)
 
 - **`supply-chain` job** (every run): Trivy, from its image pinned by digest, scans dependencies
-  and committed files for Critical vulnerabilities and secrets, and fails on any finding. It first
+  and committed files for High and Critical vulnerabilities (with a fix available) and secrets, and fails on any finding. It first
   scans `scripts/ci/fixtures/trivy-canary` (lodash 4.17.4, a known Critical) and requires Trivy's
   "vulnerabilities found" exit code, so a broken scanner cannot pass silently.
-- **`images` job**: each image is built and loaded, scanned (fails on fixable Critical
-  vulnerabilities), and gets an SPDX SBOM from Syft, kept as the `sbom-<app>` artifact for 90
+- **`images` job**: each image is built and loaded, scanned (fails on fixable High and
+  Critical vulnerabilities; the Node runtime stage runs `apk upgrade` so Alpine fixes are taken), and gets an SPDX SBOM from Syft, kept as the `sbom-<app>` artifact for 90
   days. On trusted pushes the image is published, signed keylessly with cosign (`id-token: write`),
   the SBOM is attached as a signed attestation, and the signature is verified in the same step.
+- A High finding with no compatible fix yet is not waved through silently: pin or override the
+  dependency (as `package.json` `pnpm.overrides` does for `glob` and `minimatch`), or, if that is
+  impossible, add a `.trivyignore` entry with the advisory, an owner and an expiry date in its
+  comment.
 - `ci` (required) also needs `supply-chain`.
 
 See [SECURITY.md](../SECURITY.md) for verifying a signature before deploying.

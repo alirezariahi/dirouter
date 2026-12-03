@@ -2,18 +2,7 @@
  * Sign-in routes of the portal added by card 36.4: Google and GitHub (next to the generic OIDC
  * provider), Telegram, mobile number with an SMS code, and a password sign-in behind the captcha.
  */
-import {
-  Body,
-  Controller,
-  Get,
-  HttpCode,
-  Inject,
-  Post,
-  Query,
-  Req,
-  Res,
-  UseGuards,
-} from '@nestjs/common';
+import { Body, Controller, HttpCode, Inject, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { DiRouterError } from '@dirouter/shared';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
@@ -24,7 +13,7 @@ import { type AccessClaims, REFRESH_TTL_SECONDS } from '../auth/crypto.js';
 import { REFRESH_COOKIE } from '../auth/auth.controller.js';
 import type { Session } from '../auth/auth.service.js';
 import { API_PREFIX } from '../bootstrap.js';
-import { ApiZodBody, ApiZodOk, ApiZodQuery, ZodPipe } from '../common/zod.js';
+import { ApiZodBody, ApiZodOk, ZodPipe } from '../common/zod.js';
 import { ENV, type Env } from '../env.js';
 import { STATE_TTL_SECONDS } from '../security/sso.service.js';
 import { PortalPhoneService } from './portal-phone.service.js';
@@ -35,7 +24,11 @@ import { PORTAL_STATE_COOKIE } from './portal.controller.js';
 const oauthCookiePath = () => `/${API_PREFIX}/portal/oauth`;
 
 export const OAuthStartBody = z.object({ provider: z.enum(OAUTH_PROVIDERS) });
-const CallbackQuery = z.object({
+/**
+ * Sent in a POST body, not the query: the code, the state and above all the second factor must
+ * not land in access logs, proxies or the browser history.
+ */
+const CallbackBody = z.object({
   code: z.string().min(1).max(4096),
   state: z.string().min(1).max(512),
   /** Second call only, after the first one answered `mfa_required`: the account's second factor. */
@@ -126,11 +119,12 @@ export class PortalSigninController {
     return { authorizationUrl: started.authorizationUrl };
   }
 
-  @Get('oauth/callback')
-  @ApiZodQuery(CallbackQuery)
+  @Post('oauth/callback')
+  @HttpCode(200)
+  @ApiZodBody(CallbackBody)
   @ApiZodOk(SessionResponse)
   async oauthCallback(
-    @Query(new ZodPipe(CallbackQuery)) q: z.infer<typeof CallbackQuery>,
+    @Body(new ZodPipe(CallbackBody)) q: z.infer<typeof CallbackBody>,
     @Req() req: FastifyRequest,
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {

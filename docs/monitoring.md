@@ -1,6 +1,6 @@
 # Monitoring with Prometheus and Grafana
 
-The optional `monitoring` profile scrapes four targets every 15 seconds: the gateway on `8080`, control-api on `3000`, the worker on `3100`, and Traefik on `8082`. The Traefik port is the internal `traefik` entryPoint in the static configuration; `8080` is the gateway port, not Traefik. None of the `/metrics` endpoints are published through public Traefik.
+The optional `monitoring` profile scrapes four targets every 15 seconds: the gateway on `8080`, control-api on `3000`, the worker on `3100`, and Traefik on `8082`. The Traefik port is the internal `traefik` entryPoint in the static configuration; `8080` is the gateway port, not Traefik. None of the `/metrics` endpoints are published through public Traefik: the public `api.` and `admin.` routers (Compose labels and the Helm `IngressRoute`) match `Host(...) && !PathPrefix(`/metrics`)`, so `https://api.example.com/metrics` gets Traefik's 404 while Prometheus scrapes the services directly on the internal network. Keep that clause when you write your own ingress.
 
 Prometheus has access to the `internal` network so it can read worker metrics. Grafana is only on `edge` and queries through the internal address `http://prometheus:9090`; Grafana has no direct access to the worker or Postgres. The dashboard, datasource and alert rules are provisioned from files and stay in Git so changes can be reviewed.
 

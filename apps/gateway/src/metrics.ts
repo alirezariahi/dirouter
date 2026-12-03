@@ -31,6 +31,8 @@ export interface GatewayMetricOptions {
     state: string;
   }[];
   outbox?: OutboxStats;
+  /** Seconds since control-api last confirmed the snapshot; undefined when standalone. */
+  configAgeSeconds?: () => number | undefined;
 }
 
 const breakerState = (state: string) => (state === 'closed' ? 0 : 1);
@@ -79,6 +81,11 @@ export function createGatewayMetrics(options: GatewayMetricOptions) {
     labelNames: ['guard', 'reason'],
     registers: [registry],
   });
+  const walletUnreserved = new Counter({
+    name: 'dirouter_gateway_wallet_unreserved_total',
+    help: 'Prepaid requests sent without a wallet hold (walletFailMode=open while Valkey was unavailable)',
+    registers: [registry],
+  });
   const guardrailUnknown = new Counter({
     name: 'dirouter_gateway_guardrail_unknown_total',
     help: 'Evaluations that skipped an enabled guardrail policy of a type this gateway does not enforce',
@@ -125,6 +132,16 @@ export function createGatewayMetrics(options: GatewayMetricOptions) {
     name: 'dirouter_gateway_active_streams',
     help: 'Currently open upstream/client LLM streams',
     registers: [registry],
+  });
+  new Gauge({
+    name: 'dirouter_gateway_config_age_seconds',
+    help: 'Seconds since control-api last confirmed this gateway snapshot (revocations arrive only with a snapshot); -1 when never confirmed',
+    registers: [registry],
+    collect() {
+      const age = options.configAgeSeconds?.();
+      if (age === undefined) return;
+      this.set(Number.isFinite(age) ? Math.round(age) : -1);
+    },
   });
   new Gauge({
     name: 'dirouter_gateway_usage_outbox_events',
@@ -227,6 +244,10 @@ export function createGatewayMetrics(options: GatewayMetricOptions) {
     /** One applied repair (card 31.1); `action` is a fixed set of names. */
     repair(action: string) {
       repairs.inc({ action });
+    },
+    /** A prepaid request went out without a wallet hold (walletFailMode=open). */
+    walletUnreserved() {
+      walletUnreserved.inc();
     },
     cacheHit(kind: 'exact' | 'semantic') {
       cacheHits.inc({ kind });

@@ -7,9 +7,11 @@
  * the reservation is replaced by the real charge; the worker removes it once the debit is posted to
  * the Postgres ledger. See `@dirouter/contracts` wallet.ts for the key layout and scripts.
  *
- * Valkey outage: failMode=open lets the request through (the worker debits what the wallet holds
- * and books any shortfall to the write-off account, so the balance still never goes negative), and
- * failMode=closed rejects it.
+ * No hold possible (Valkey down, or none configured): `settings.walletFailMode` decides, apart from
+ * the limiter's `failMode`. `closed` (the default) rejects the request; `open` lets it through,
+ * up to `walletFailOpenMaxUsd` of worst-case charge, and the worker debits what the wallet holds
+ * and books any shortfall to the write-off account, so the balance still never goes negative.
+ * Every request let through without a hold is counted (`onUnreserved`) so it can be alerted on.
  */
 import {
   type CanonicalUsage,
@@ -70,13 +72,18 @@ export function worstCaseChargeUsd(
 export class WalletGuard {
   readonly #redis: RedisWithWallet | undefined;
   readonly #timeoutMs: number;
-  readonly stats = { reserved: 0, rejected: 0, settled: 0, errors: 0 };
+  readonly stats = { reserved: 0, rejected: 0, settled: 0, errors: 0, unreserved: 0 };
 
   constructor(
     private readonly options: {
       redis?: Redis;
       logger: Logger;
+      /** `settings.walletFailMode`. */
       failMode: () => 'open' | 'closed';
+      /** `settings.walletFailOpenMaxUsd`: in `open` mode, the largest charge let through. */
+      failOpenMaxUsd?: () => string | undefined;
+      /** Called for every request let through without a hold. */
+      onUnreserved?: () => void;
       commandTimeoutMs?: number;
       clock?: () => number;
     },
@@ -92,6 +99,25 @@ export class WalletGuard {
 
   #now(): number {
     return this.options.clock?.() ?? Date.now();
+  }
+
+  /** Whether a hold can be placed at all (false: no Valkey configured). */
+  get enforcing(): boolean {
+    return this.#redis !== undefined;
+  }
+
+  /** No hold could be placed: let the request through only in `open` mode and under the cap. */
+  #withoutHold(amountUsd: string): WalletReservation {
+    if (this.options.failMode() === 'open') {
+      const cap = this.options.failOpenMaxUsd?.();
+      if (cap === undefined || usdToUnits(amountUsd) <= usdToUnits(cap)) {
+        this.stats.unreserved++;
+        this.options.onUnreserved?.();
+        return { ok: true, reserved: false };
+      }
+    }
+    this.stats.rejected++;
+    return { ok: false, availableUsd: '0', neededUsd: amountUsd, unavailable: true };
   }
 
   async reserve(
@@ -113,8 +139,9 @@ export class WalletGuard {
     chargedByMs?: number,
   ): Promise<WalletReservation> {
     const redis = this.#redis;
-    // Single node without Valkey: nothing to reserve against; the worker still debits the ledger.
-    if (!redis) return { ok: true, reserved: false };
+    // Single node without Valkey: nothing to reserve against. Only `walletFailMode: open` serves
+    // prepaid keys then; the worker still debits the ledger.
+    if (!redis) return this.#withoutHold(amountUsd);
     const units = usdToUnits(amountUsd);
     try {
       const [status, available] = await withTimeout(
@@ -142,9 +169,7 @@ export class WalletGuard {
     } catch (error) {
       this.stats.errors++;
       this.options.logger.warn({ err: error, walletId }, 'wallet reservation failed (Valkey)');
-      if (this.options.failMode() === 'open') return { ok: true, reserved: false };
-      this.stats.rejected++;
-      return { ok: false, availableUsd: '0', neededUsd: amountUsd, unavailable: true };
+      return this.#withoutHold(amountUsd);
     }
   }
 

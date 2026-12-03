@@ -12,11 +12,13 @@
 #   INITIAL_PRIMARY  fixed address of the primary monitored on the very first start
 #   PRIMARY_NAME     name of the monitored group (default: dirouter)
 #   SENTINEL_QUORUM  sentinels that must agree that the primary is down (default: 2)
+#   VALKEY_PASSWORD  password of the Valkey nodes (sentinel auth-pass)
 set -eu
 
 : "${NODE_NAME:?NODE_NAME is required}"
 : "${NODE_ADDRESS:?NODE_ADDRESS is required (fixed address of this sentinel)}"
 : "${INITIAL_PRIMARY:?INITIAL_PRIMARY is required (fixed address of the first primary)}"
+: "${VALKEY_PASSWORD:?VALKEY_PASSWORD is required (password of the Valkey nodes)}"
 PRIMARY_NAME="${PRIMARY_NAME:-dirouter}"
 CONF=/data/sentinel.conf
 
@@ -36,6 +38,11 @@ if [ ! -s "$CONF" ]; then
   mv "$CONF.tmp" "$CONF"
   echo "sentinel: wrote the initial configuration for $NODE_NAME"
 fi
+
+# The nodes require a password: the sentinel needs it to monitor them and run a failover. Set on
+# every start (replacing an earlier line) so an existing installation and a rotation both work.
+sed -i '/^sentinel auth-pass /d' "$CONF"
+echo "sentinel auth-pass $PRIMARY_NAME $VALKEY_PASSWORD" >> "$CONF"
 
 # `valkey-server --sentinel` is the same program as `valkey-sentinel`; this form lets the image
 # entrypoint fix the ownership of /data and drop root.

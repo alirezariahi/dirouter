@@ -107,7 +107,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-debug}
       PORT: '3000'
       DATABASE_URL: postgresql://${POSTGRES_USER:-dirouter}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-dirouter}
-      VALKEY_URL: redis://valkey:6379
+      VALKEY_URL: redis://:${VALKEY_PASSWORD}@valkey:6379
       MASTER_KEY: ${MASTER_KEY}
       KEY_PEPPER: ${KEY_PEPPER}
       JWT_SECRET: ${JWT_SECRET}
@@ -144,7 +144,7 @@ services:
     command: ['pnpm', '--filter', '@dirouter/control-api', 'dev']
     labels:
       # In dev the router takes HTTPS only; a separate router handles plain HTTP.
-      traefik.http.routers.control-api-http.rule: Host(`admin.${DOMAIN:-localhost}`)
+      traefik.http.routers.control-api-http.rule: Host(`admin.${DOMAIN:-localhost}`) && !PathPrefix(`/metrics`)
       traefik.http.routers.control-api-http.entrypoints: web
       traefik.http.routers.control-api-http.service: control-api
       traefik.http.routers.control-api-http.middlewares: security-headers@file,control-api-cors@file
@@ -159,7 +159,7 @@ services:
       NODE_ENV: development
       LOG_LEVEL: ${LOG_LEVEL:-debug}
       PORT: '8080'
-      VALKEY_URL: redis://valkey:6379
+      VALKEY_URL: redis://:${VALKEY_PASSWORD}@valkey:6379
       MASTER_KEY: ${MASTER_KEY}
       KEY_PEPPER: ${KEY_PEPPER}
       INTERNAL_TOKEN: ${INTERNAL_TOKEN}
@@ -180,7 +180,7 @@ services:
       WEB_SEARCH_TAVILY_URL: ${WEB_SEARCH_TAVILY_URL:-http://mock-provider:8090/web/tavily}
     command: ['pnpm', '--filter', '@dirouter/gateway', 'dev']
     labels:
-      traefik.http.routers.gateway-http.rule: Host(`api.${DOMAIN:-localhost}`)
+      traefik.http.routers.gateway-http.rule: Host(`api.${DOMAIN:-localhost}`) && !PathPrefix(`/metrics`)
       traefik.http.routers.gateway-http.entrypoints: web
       traefik.http.routers.gateway-http.service: gateway
       traefik.http.routers.gateway-http.middlewares: security-headers@file,gateway-retry@file
@@ -201,7 +201,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-debug}
       PORT: '3100'
       DATABASE_URL: postgresql://${POSTGRES_USER:-dirouter}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-dirouter}
-      VALKEY_URL: redis://valkey:6379
+      VALKEY_URL: redis://:${VALKEY_PASSWORD}@valkey:6379
       # Alert email goes to Mailpit (card 24.2); read it at http://mail.localhost.
       SMTP_URL: smtp://mailpit:1025
       SMTP_FROM: DiRouter <alerts@dirouter.local>

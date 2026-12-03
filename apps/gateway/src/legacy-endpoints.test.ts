@@ -212,7 +212,8 @@ describe('image edits, variations, translations and legacy completions', () => {
           secret: encrypt(keyring, 'lk-key', 'guardrail:g-lakera'),
         },
       ],
-      settings: {},
+      // No Valkey here: prepaid keys are served only because the operator chose `open`.
+      settings: { walletFailMode: 'open' },
     };
     const dataDir = await mkdtemp(join(tmpdir(), 'dirouter-legacy-'));
     await writeFile(join(dataDir, 'snapshot.json'), JSON.stringify(snapshot));

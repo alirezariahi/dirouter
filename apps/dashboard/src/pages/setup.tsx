@@ -3,7 +3,7 @@
  * virtual. Goal: under 3 minutes from install to first key.
  */
 import { useNavigate } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '../components/ui/button';
@@ -13,7 +13,7 @@ import { API_URL } from '../config';
 import { api } from '../lib/api';
 import { text, type SubmitEvent } from '../lib/form';
 import { errorMessage, fieldError } from '../lib/errors';
-import { currentOrg, setup } from '../lib/session';
+import { currentOrg, setup, setupTokenRequired } from '../lib/session';
 
 const PROVIDER_TYPES = [
   'openai',
@@ -32,6 +32,12 @@ export default function SetupPage() {
   const [type, setType] = useState<(typeof PROVIDER_TYPES)[number]>('openai');
   const [key, setKey] = useState<string>();
   const [copied, setCopied] = useState(false);
+  const [needsToken, setNeedsToken] = useState(false);
+  useEffect(() => {
+    void setupTokenRequired()
+      .then(setNeedsToken)
+      .catch(() => undefined);
+  }, []);
   const gatewayUrl = API_URL.replace(/^(https?:\/\/)admin\./, '$1api.').replace(/\/api\/v1$/, '');
 
   const run = (fn: (form: FormData) => Promise<void>) => async (e: SubmitEvent) => {
@@ -54,6 +60,7 @@ export default function SetupPage() {
       name: text(f, 'name'),
       email: text(f, 'email'),
       password: text(f, 'password'),
+      ...(needsToken ? { setupToken: text(f, 'setupToken').trim() } : {}),
     });
     setStep(2);
   });
@@ -92,6 +99,25 @@ export default function SetupPage() {
           <form onSubmit={(e) => void step1(e)} className="flex flex-col gap-3">
             <h2 className="font-medium">{t('setup.orgStep')}</h2>
             <FormError message={message} />
+            {needsToken ? (
+              <>
+                <Field
+                  label={t('setup.setupToken')}
+                  name="setupToken"
+                  type="password"
+                  required
+                  dir="ltr"
+                  autoComplete="off"
+                  error={fieldError(error, 'setupToken')}
+                />
+                <p className="text-xs text-muted">
+                  {t('setup.setupTokenHint')}{' '}
+                  <code dir="ltr">
+                    docker compose exec control-api node dist/auth/setup-token-cli.js
+                  </code>
+                </p>
+              </>
+            ) : null}
             <Field
               label={t('setup.organizationName')}
               name="organizationName"

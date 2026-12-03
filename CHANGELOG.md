@@ -25,6 +25,33 @@ Sprint 5, on `main` since 1.1.0 and not yet in a tagged release.
   and scheduled channel tests in the control API.
 - **Fixed:** the model catalog keeps only the service tier prices OpenAI publishes.
 
+### Security hardening (review of 2026-12-03)
+
+**Upgrade actions:** add `VALKEY_PASSWORD` to `.env` (Compose now refuses to start without it;
+`scripts/bootstrap.sh` generates it), and on an empty production install print the setup token
+before the wizard. Prepaid keys now fail closed when Valkey cannot place a hold; set
+`settings.walletFailMode: open` to keep the old behaviour.
+
+- **First owner:** in production `POST /auth/setup` needs a setup token, derived from
+  `INTERNAL_TOKEN` (or `SETUP_TOKEN`) and printed with `node dist/auth/setup-token-cli.js` inside
+  the control-api container; a public admin host can no longer be claimed by whoever arrives first.
+- **Logs:** request lines record the route pattern instead of the full URL, so OAuth codes, states
+  and payment references never reach the logs; the portal sends the OAuth callback and its second
+  factor as a POST body (`POST /portal/oauth/callback`). Review who can read logs kept so far.
+- **Data retention:** zero data retention (`requireZdr`, or `provider.zdr` in the request) now also
+  stops body capture, both response caches and `/v1/responses` conversation state; `store: false`
+  skips the conversation state ([data-retention.md](docs/security/data-retention.md)).
+- **Metrics:** the public `api.` and `admin.` routes (Compose and Helm) no longer serve `/metrics`.
+- **Wallets:** `settings.walletFailMode` (default `closed`) and `walletFailOpenMaxUsd`, apart from
+  `failMode`; requests sent without a hold are counted and alerted on.
+- **Revocation:** opt-in `settings.maxConfigAgeSeconds` bounds how long a gateway cut off from
+  control-api keeps trusting keys; config age in `/readyz`, metrics, an alert and the Health page.
+- **Deployment:** Traefik discovers services through a read-only Docker API proxy instead of the
+  socket; Valkey requires a password (also in the HA overlay); the Helm chart keeps `VALKEY_URL` in
+  the Secret and accepts `secretKeyRef` in `extraEnv`.
+- **Dependencies:** `glob` and `minimatch` raised past their advisories; the dependency scan in CI
+  now fails on High as well as Critical.
+
 ## 1.1.0 (2026-11-25)
 
 Sprint 4: everything v1.0.0 announced or showed in the interface but did not fully do is finished

@@ -36,6 +36,8 @@ export const SetupBody = z.object({
   name: z.string().trim().min(1).max(100),
   email: Email,
   password: Password,
+  /** Required in production: see auth/setup-token.ts. */
+  setupToken: z.string().max(200).optional(),
 });
 export const LoginBody = z.object({
   email: Email,
@@ -137,9 +139,15 @@ export class AuthController {
   }
 
   @Get('setup')
-  @ApiZodOk(z.object({ required: z.boolean() }), 'Whether the setup wizard is still required')
+  @ApiZodOk(
+    z.object({ required: z.boolean(), tokenRequired: z.boolean() }),
+    'Whether the setup wizard is still required, and whether it needs the setup token',
+  )
   async setupStatus() {
-    return { required: await this.auth.setupRequired() };
+    return {
+      required: await this.auth.setupRequired(),
+      tokenRequired: this.auth.setupToken !== undefined,
+    };
   }
 
   @Post('setup')

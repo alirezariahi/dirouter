@@ -10,6 +10,9 @@ import { buildServer as buildMock } from '@dirouter/mock-provider/server';
 import { createLogger, encrypt, generateKey, hashApiKey, parseKeyring } from '@dirouter/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import type { RequestBodyRecord } from '@dirouter/contracts';
+import type { Redis } from 'ioredis';
+
 import { buildGateway } from './server.js';
 
 const logger = createLogger({ service: 'test', level: 'silent' });
@@ -177,7 +180,8 @@ function snapshotFor(mockRoot: string, keyring: ReturnType<typeof parseKeyring>)
         lockProvider: true,
       },
     ],
-    settings: { defaultRetry: { maxAttempts: 1 } },
+    // Bodies are only captured by a gateway started with `recordBody` (the retention test).
+    settings: { defaultRetry: { maxAttempts: 1 }, logBodies: true },
   };
 }
 
@@ -249,6 +253,48 @@ describe('request routing', () => {
   afterAll(() => close());
   beforeEach(async () => {
     await fetch(`${mockRoot}/__mock/reset`, { method: 'POST' });
+  });
+
+  describe('retention on DiRouter itself (card 32.5)', () => {
+    it('zero data retention stores neither the body nor the conversation; store:false skips only the conversation', async () => {
+      const state = new Map<string, string>();
+      const stateRedis = {
+        get: async (key: string) => state.get(key) ?? null,
+        set: async (key: string, value: string) => {
+          state.set(key, value);
+          return 'OK';
+        },
+      } as unknown as Redis;
+      const bodies: RequestBodyRecord[] = [];
+      const url = await startGateway({ stateRedis, recordBody: (r) => bodies.push(r) });
+      const respond = async (body: Record<string, unknown>) => {
+        const res = await fetch(`${url}/v1/responses`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${OPEN}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ model: 'chat', input: 'hello', ...body }),
+        });
+        expect(res.status, await res.clone().text()).toBe(200);
+        return ((await res.json()) as { id: string }).id;
+      };
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
+
+      const kept = await respond({});
+      await settle();
+      expect(state.has(`resp:${kept}`)).toBe(true);
+      expect(bodies).toHaveLength(1);
+
+      const notStored = await respond({ store: false });
+      await settle();
+      expect(state.has(`resp:${notStored}`)).toBe(false);
+      expect(bodies).toHaveLength(2);
+
+      // ZDR asked for by the request (a policy of the organization, project or key works the same).
+      const zdr = await respond({ provider: { zdr: true } });
+      await settle();
+      expect(state.has(`resp:${zdr}`)).toBe(false);
+      expect(bodies).toHaveLength(2);
+      expect(state.size).toBe(1);
+    });
   });
 
   describe('provider preferences (card 32.1)', () => {

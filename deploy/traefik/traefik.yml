@@ -39,6 +39,8 @@ api:
 
 providers:
   docker:
+    # The read-only Docker API proxy (compose.yaml), not the socket.
+    endpoint: tcp://docker-socket-proxy:2375
     exposedByDefault: false
     network: dirouter_edge
   file:

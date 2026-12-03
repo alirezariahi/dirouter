@@ -28,6 +28,14 @@ const envObject = baseEnvSchema.extend({
   JWT_SECRET: z.string().min(32),
   INTERNAL_TOKEN: z.string().min(32),
   /**
+   * Token the first-owner setup must carry (see auth/setup-token.ts). Optional: in production it
+   * is derived from INTERNAL_TOKEN when unset; elsewhere setup needs no token unless this is set.
+   */
+  SETUP_TOKEN: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.string().min(16).optional(),
+  ),
+  /**
    * Proxies whose X-Forwarded-For is believed (see trust-proxy.ts): a hop count (default 1, the
    * bundled Traefik), a comma list of proxy addresses/CIDRs, or true/false.
    */

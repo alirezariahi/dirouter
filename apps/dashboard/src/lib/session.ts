@@ -108,6 +108,11 @@ export async function setupRequired(): Promise<boolean> {
   return (await api<{ required: boolean }>('/auth/setup')).required;
 }
 
+/** Whether setup needs the deployment's setup token (always in production). */
+export async function setupTokenRequired(): Promise<boolean> {
+  return (await api<{ tokenRequired?: boolean }>('/auth/setup')).tokenRequired === true;
+}
+
 export async function login(
   email: string,
   password: string,
@@ -220,6 +225,7 @@ export async function setup(input: {
   name: string;
   email: string;
   password: string;
+  setupToken?: string;
 }) {
   const r = await api<{ accessToken: string }>('/auth/setup', { method: 'POST', body: input });
   return signedIn(r.accessToken);

@@ -194,6 +194,8 @@ const Health = z.object({
     z.object({
       instance: z.string(),
       configVersion: z.int(),
+      /** Seconds since control-api last confirmed the node's snapshot; null when never (ADR 0006). */
+      configAgeSeconds: z.number().nullable().optional(),
       ready: z.boolean(),
       lastSeen: z.string(),
       startedAt: z.string(),

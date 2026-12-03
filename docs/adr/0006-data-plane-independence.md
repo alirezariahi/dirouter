@@ -42,7 +42,7 @@ Option 3: **the gateway works only with a snapshot.**
 
 - config changes are applied with a short delay (usually under one second), not instantly.
 - the complete snapshot grows as the number of keys grows; at large scale, an incremental (delta) snapshot is needed.
-- revoking a virtual key remains valid until a new valid snapshot arrives; for immediate revocation, a separate pub/sub message (`key:revoked`) is needed.
+- revoking a virtual key remains valid until a new valid snapshot arrives; for immediate revocation, a separate pub/sub message (`key:revoked`) is needed. The delay is bounded and visible (2026-12): `settings.maxConfigAgeSeconds` (opt-in) makes a gateway whose snapshot control-api has not confirmed for that long refuse every API key with 503 until it syncs again; `dirouter_gateway_config_age_seconds`, the `DiRouterGatewayConfigStale` alert and the Health page show which replicas are behind. The option trades availability during a control-plane outage for a guaranteed revocation delay, so it is off by default.
 - provider secrets (encrypted) are on the gateway's disk; `MASTER_KEY` exists only in the gateway's environment.
 
 ### Follow-up

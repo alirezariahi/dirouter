@@ -76,7 +76,10 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('dashboard auth over HTTP', () => 
   });
 
   it('the wizard creates the organization and owner once, then disables itself', async () => {
-    expect((await inject({ method: 'GET', url: 'setup' })).json()).toEqual({ required: true });
+    expect((await inject({ method: 'GET', url: 'setup' })).json()).toEqual({
+      required: true,
+      tokenRequired: false,
+    });
     const [first, second] = await Promise.all([
       inject({ method: 'POST', url: 'setup', body: owner }),
       // Same user with different letter case: whichever wins, the final user is one and later tests do not depend on
@@ -87,7 +90,10 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('dashboard auth over HTTP', () => 
     expect(statuses).toEqual([201, 409]);
     const loser = first.statusCode === 409 ? first : second;
     expect(loser.json()).toMatchObject({ code: 'setup_completed' });
-    expect((await inject({ method: 'GET', url: 'setup' })).json()).toEqual({ required: false });
+    expect((await inject({ method: 'GET', url: 'setup' })).json()).toEqual({
+      required: false,
+      tokenRequired: false,
+    });
     const again = await inject({ method: 'POST', url: 'setup', body: owner });
     expect(again.statusCode).toBe(409);
     const db = app.get(PrismaService).client;
@@ -253,5 +259,67 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('dashboard auth over HTTP', () => 
       sameSite: 'Strict',
     });
     expect(res.cookies.find((c) => c.name === REFRESH_COOKIE)?.secure).toBeFalsy();
+  });
+});
+
+describe.skipIf(!DATABASE_URL || !VALKEY_URL)('setup with a setup token', () => {
+  let app: NestFastifyApplication;
+  const TOKEN = 's'.repeat(24);
+  const setup = (setupToken?: string) =>
+    app
+      .getHttpAdapter()
+      .getInstance()
+      .inject({
+        method: 'POST',
+        url: '/api/v1/auth/setup',
+        remoteAddress: '10.9.0.1',
+        headers: { 'x-forwarded-proto': 'https' },
+        payload: {
+          organizationName: 'Token Org',
+          name: 'Owner',
+          email: 'token-owner@example.com',
+          password: 'a-long-enough-password',
+          ...(setupToken === undefined ? {} : { setupToken }),
+        },
+      });
+
+  beforeAll(async () => {
+    const env = envSchema.parse({
+      NODE_ENV: 'test',
+      LOG_LEVEL: 'silent',
+      DATABASE_URL,
+      VALKEY_URL,
+      MASTER_KEY: generateKey(),
+      KEY_PEPPER: 'p'.repeat(32),
+      JWT_SECRET: 'j'.repeat(32),
+      INTERNAL_TOKEN: 'i'.repeat(32),
+      SETUP_TOKEN: TOKEN,
+    });
+    app = await createApp(env);
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+    await app
+      .get(PrismaService)
+      .client.$executeRawUnsafe(
+        'TRUNCATE refresh_tokens, memberships, audit_logs, users, organizations CASCADE',
+      );
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('refuses setup without the token or with a wrong one, and accepts the right one', async () => {
+    const status = await app.getHttpAdapter().getInstance().inject({
+      method: 'GET',
+      url: '/api/v1/auth/setup',
+    });
+    expect(status.json()).toEqual({ required: true, tokenRequired: true });
+    const missing = await setup();
+    expect(missing.statusCode).toBe(403);
+    expect(missing.json()).toMatchObject({ code: 'setup_token_invalid' });
+    expect((await setup('x'.repeat(24))).statusCode).toBe(403);
+    expect(await app.get(PrismaService).client.user.count()).toBe(0);
+    expect((await setup(TOKEN)).statusCode).toBe(201);
   });
 });

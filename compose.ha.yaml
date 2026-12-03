@@ -15,7 +15,9 @@
 # A single Docker host protects against process and container failures, not against the loss of
 # the host. For host-level HA run the same services on several hosts (Swarm or Kubernetes) or use
 # managed PostgreSQL and Valkey; the application settings below stay the same.
-x-valkey-url: &valkey-url redis+sentinel://valkey-sentinel-1:26379,valkey-sentinel-2:26379,valkey-sentinel-3:26379/dirouter
+# The password authenticates to the Valkey nodes; the sentinels themselves stay open on the
+# internal network and only hand out the primary's address.
+x-valkey-url: &valkey-url redis+sentinel://:${VALKEY_PASSWORD}@valkey-sentinel-1:26379,valkey-sentinel-2:26379,valkey-sentinel-3:26379/dirouter
 
 x-valkey-sentinels: &valkey-sentinels valkey-sentinel-1 valkey-sentinel-2 valkey-sentinel-3
 
@@ -95,6 +97,7 @@ services:
     command: *valkey-node-command
     environment:
       NODE_NAME: valkey
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:?VALKEY_PASSWORD is required}
       NODE_ADDRESS: *valkey-primary-address
       SENTINELS: *valkey-sentinels
     networks:
@@ -107,6 +110,8 @@ services:
     <<: *valkey-replica
     environment:
       NODE_NAME: valkey-replica-1
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:?VALKEY_PASSWORD is required}
+      REDISCLI_AUTH: ${VALKEY_PASSWORD}
       NODE_ADDRESS: ${HA_IP_PREFIX:-10.89.250}.12
       INITIAL_PRIMARY: *valkey-primary-address
       SENTINELS: *valkey-sentinels
@@ -120,6 +125,8 @@ services:
     <<: *valkey-replica
     environment:
       NODE_NAME: valkey-replica-2
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:?VALKEY_PASSWORD is required}
+      REDISCLI_AUTH: ${VALKEY_PASSWORD}
       NODE_ADDRESS: ${HA_IP_PREFIX:-10.89.250}.13
       INITIAL_PRIMARY: *valkey-primary-address
       SENTINELS: *valkey-sentinels
@@ -134,6 +141,7 @@ services:
     <<: *valkey-sentinel
     environment:
       NODE_NAME: valkey-sentinel-1
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:?VALKEY_PASSWORD is required}
       NODE_ADDRESS: ${HA_IP_PREFIX:-10.89.250}.21
       INITIAL_PRIMARY: *valkey-primary-address
     networks:
@@ -146,6 +154,7 @@ services:
     <<: *valkey-sentinel
     environment:
       NODE_NAME: valkey-sentinel-2
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:?VALKEY_PASSWORD is required}
       NODE_ADDRESS: ${HA_IP_PREFIX:-10.89.250}.22
       INITIAL_PRIMARY: *valkey-primary-address
     networks:
@@ -158,6 +167,7 @@ services:
     <<: *valkey-sentinel
     environment:
       NODE_NAME: valkey-sentinel-3
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:?VALKEY_PASSWORD is required}
       NODE_ADDRESS: ${HA_IP_PREFIX:-10.89.250}.23
       INITIAL_PRIMARY: *valkey-primary-address
     networks:

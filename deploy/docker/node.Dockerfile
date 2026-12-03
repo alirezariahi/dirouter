@@ -54,7 +54,10 @@ FROM node:${NODE_VERSION}-alpine AS node
 FROM alpine:3.22 AS runtime
 ARG APP
 ARG PORT=8080
-RUN apk add --no-cache libstdc++ tini \
+# Alpine fixes (OpenSSL, busybox) land in the repository before a new base tag: take them, as the
+# other images do, so the High gate on the image scan does not trip on the base.
+RUN apk upgrade --no-cache \
+    && apk add --no-cache libstdc++ tini \
     && addgroup -g 1000 node && adduser -u 1000 -G node -s /bin/sh -D node
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 ENV NODE_ENV=production \

@@ -15,6 +15,9 @@ networks:
   # Database and Valkey; no external access
   internal:
     internal: true
+  # Traefik and the Docker API proxy only
+  docker-api:
+    internal: true
 
 volumes:
   pgdata:
@@ -36,15 +39,33 @@ services:
       TRAEFIK_ALLOW_IPS: ${TRAEFIK_ALLOW_IPS:-127.0.0.1/32}
       DOMAIN: ${DOMAIN:-localhost}
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./deploy/traefik/dynamic:/etc/traefik/dynamic:ro
       - traefik-acme:/acme
-    networks: [edge]
+    # Service discovery goes through docker-socket-proxy; the edge proxy never holds the socket.
+    networks: [edge, docker-api]
+    depends_on:
+      - docker-socket-proxy
     healthcheck:
       test: ['CMD', 'traefik', 'healthcheck', '--ping']
       interval: 10s
       timeout: 3s
       retries: 3
+
+  # Read-only Docker API for Traefik's service discovery: listing and inspecting containers and
+  # following events, nothing else (no exec, create, pull, volumes or POST at all). A mounted
+  # socket, even `:ro`, would give whoever takes over Traefik the whole Docker API.
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:${DOCKER_SOCKET_PROXY_VERSION:-v0.4.1}
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      EVENTS: 1
+      PING: 1
+      VERSION: 1
+      POST: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [docker-api]
 
   postgres:
     # The semantic cache needs the pgvector extension: build deploy/docker/postgres.Dockerfile and
@@ -67,7 +88,18 @@ services:
   valkey:
     image: valkey/valkey:8-alpine
     restart: unless-stopped
-    command: ['valkey-server', '--appendonly', 'yes', '--maxmemory-policy', 'noeviction']
+    # A password even on the internal network: Valkey holds conversation state, holds and queues.
+    command:
+      - valkey-server
+      - --appendonly
+      - 'yes'
+      - --maxmemory-policy
+      - noeviction
+      - --requirepass
+      - ${VALKEY_PASSWORD:?VALKEY_PASSWORD is required}
+    environment:
+      # valkey-cli inside the container (healthcheck, `compose exec valkey valkey-cli`) authenticates.
+      REDISCLI_AUTH: ${VALKEY_PASSWORD}
     volumes:
       - valkeydata:/data
     networks: [internal]
@@ -102,11 +134,13 @@ services:
       <<: *node-env
       PORT: '3000'
       DATABASE_URL: postgresql://${POSTGRES_USER:-dirouter}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-dirouter}
-      VALKEY_URL: redis://valkey:6379
+      VALKEY_URL: redis://:${VALKEY_PASSWORD}@valkey:6379
       MASTER_KEY: ${MASTER_KEY:?MASTER_KEY is required}
       KEY_PEPPER: ${KEY_PEPPER:?KEY_PEPPER is required}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:?INTERNAL_TOKEN is required}
+      # First-owner setup token (docs/deploy-production.md); derived from INTERNAL_TOKEN when empty.
+      SETUP_TOKEN: ${SETUP_TOKEN:-}
       DASHBOARD_ORIGIN: ${DASHBOARD_ORIGIN:-https://app.${DOMAIN:-localhost}}
       PUBLIC_DASHBOARD_URL: ${DASHBOARD_ORIGIN:-https://app.${DOMAIN:-localhost}}
       GATEWAY_INTERNAL_URL: http://gateway:8080
@@ -177,7 +211,7 @@ services:
     labels:
       traefik.enable: 'true'
       traefik.docker.network: dirouter_edge
-      traefik.http.routers.control-api.rule: Host(`admin.${DOMAIN:-localhost}`)
+      traefik.http.routers.control-api.rule: Host(`admin.${DOMAIN:-localhost}`) && !PathPrefix(`/metrics`)
       traefik.http.routers.control-api.entrypoints: websecure
       traefik.http.routers.control-api.tls: 'true'
       traefik.http.routers.control-api.middlewares: security-headers@file,control-api-cors@file,control-api-ratelimit@file,compress@file
@@ -195,7 +229,7 @@ services:
     environment:
       <<: *node-env
       PORT: '8080'
-      VALKEY_URL: redis://valkey:6379
+      VALKEY_URL: redis://:${VALKEY_PASSWORD}@valkey:6379
       MASTER_KEY: ${MASTER_KEY:?MASTER_KEY is required}
       KEY_PEPPER: ${KEY_PEPPER:?KEY_PEPPER is required}
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:?INTERNAL_TOKEN is required}
@@ -246,7 +280,7 @@ services:
     labels:
       traefik.enable: 'true'
       traefik.docker.network: dirouter_edge
-      traefik.http.routers.gateway.rule: Host(`api.${DOMAIN:-localhost}`)
+      traefik.http.routers.gateway.rule: Host(`api.${DOMAIN:-localhost}`) && !PathPrefix(`/metrics`)
       traefik.http.routers.gateway.entrypoints: websecure
       traefik.http.routers.gateway.tls: 'true'
       # compress except text/event-stream, so SSE is not buffered.
@@ -276,7 +310,7 @@ services:
       <<: *node-env
       PORT: '3100'
       DATABASE_URL: postgresql://${POSTGRES_USER:-dirouter}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-dirouter}
-      VALKEY_URL: redis://valkey:6379
+      VALKEY_URL: redis://:${VALKEY_PASSWORD}@valkey:6379
       REQUEST_LOG_RETENTION_MONTHS: ${REQUEST_LOG_RETENTION_MONTHS:-3}
       # Alert email channels (card 24.2) use the same SMTP settings as the control-api.
       SMTP_URL: ${SMTP_URL:-}

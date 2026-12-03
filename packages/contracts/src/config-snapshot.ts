@@ -790,6 +790,30 @@ export const GatewaySettings = z.object({
   a2a: z.object({ defaultModel: z.string().min(1).optional() }).optional(),
   /** Limiter/budget behavior when Valkey is unavailable. */
   failMode: z.enum(['open', 'closed']).default('open'),
+  /**
+   * Prepaid wallets when the hold cannot be placed (Valkey down, or no Valkey at all). `closed`,
+   * the default, refuses the request, so no provider cost is incurred that the wallet may not
+   * cover. `open` is an explicit choice to keep serving: the request goes out without a hold and
+   * the worker books any shortfall to the write-off account. Separate from `failMode`, which only
+   * covers rate limits and budgets (docs/concepts/limits.md).
+   */
+  walletFailMode: z.enum(['open', 'closed']).default('closed'),
+  /**
+   * With `walletFailMode: open`: the largest worst-case charge (USD) a request may have to go out
+   * without a hold; costlier requests are still refused. Unset means no cap.
+   */
+  walletFailOpenMaxUsd: UsdAmount.optional(),
+  /**
+   * Bounds how long a revoked or disabled key can keep working on a gateway cut off from
+   * control-api (ADR 0006). When set, a gateway whose snapshot control-api has not confirmed for
+   * this many seconds refuses every API key with 503 until it syncs again. Unset (the default)
+   * keeps serving from the last snapshot, as the data-plane independence design intends.
+   */
+  maxConfigAgeSeconds: z
+    .int()
+    .min(10)
+    .max(7 * 24 * 3600)
+    .optional(),
   defaultTimeouts: TimeoutConfig.default({}),
   /** Global outbound proxy; a provider or credential can override it. */
   proxy: ProxyConfig.optional(),

@@ -13,7 +13,8 @@ spec:
     {{- $name := index $route 0 }}{{- $svc := index $route 1 }}
     {{- if or (has $svc (list "gateway" "control-api")) (index $.Values $svc).enabled }}
     - kind: Rule
-      match: Host(`{{ include "dirouter.host" (dict "ctx" $ "name" $name) }}`)
+      {{- /* Prometheus scrapes /metrics inside the cluster; the public hosts never serve it. */}}
+      match: Host(`{{ include "dirouter.host" (dict "ctx" $ "name" $name) }}`) && !PathPrefix(`/metrics`)
       {{- with $r.middlewares }}
       middlewares: {{- toYaml . | nindent 8 }}
       {{- end }}

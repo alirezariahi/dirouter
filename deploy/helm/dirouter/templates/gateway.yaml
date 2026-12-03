@@ -32,7 +32,7 @@ spec:
           env:
             {{- include "dirouter.secretEnv" (dict "ctx" . "names" (list "MASTER_KEY" "KEY_PEPPER" "INTERNAL_TOKEN")) | nindent 12 }}
             - { name: PORT, value: '8080' }
-            - { name: VALKEY_URL, value: {{ include "dirouter.valkeyUrl" . | quote }} }
+            {{- include "dirouter.valkeyUrlEnv" . | nindent 12 }}
             - { name: CONTROL_API_URL, value: 'http://{{ $full }}-control-api:3000' }
             - { name: DATA_DIR, value: /data }
             # Browser origins allowed to call /mcp (DNS rebinding protection): dashboard, portal, list.
