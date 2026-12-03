@@ -8,6 +8,7 @@ import {
   envKeyring,
   envPort,
   loadEnvOrExit,
+  ssrfGuardEnforced,
 } from '@dirouter/shared';
 import { Redis } from 'ioredis';
 import { z } from 'zod';
@@ -187,7 +188,8 @@ const gateway = buildGateway({
     fileRetentionSeconds: env.FILES_RETENTION_DAYS * 86_400,
     pollIntervalMs: env.JOBS_POLL_INTERVAL_MS,
   },
-  blockPrivateUpstreams: env.NODE_ENV === 'production',
+  // Enforced unless NODE_ENV is exactly development or test; an unset value enforces.
+  blockPrivateUpstreams: ssrfGuardEnforced(env.NODE_ENV),
   realtime: {
     maxSessionSeconds: env.REALTIME_MAX_SESSION_SECONDS,
     maxSessions: env.REALTIME_MAX_SESSIONS,

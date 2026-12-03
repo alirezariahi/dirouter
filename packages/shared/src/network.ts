@@ -27,6 +27,27 @@ for (const [network, prefix] of [
 ] as const)
   BLOCKED.addSubnet(network, prefix, 'ipv6');
 
+const RELAXED_ENVIRONMENTS = new Set(['development', 'test']);
+
+/**
+ * Whether the SSRF checks on addresses a tenant supplies are enforced: always, unless `NODE_ENV`
+ * is set to exactly `development` or `test`. A local stack and the test suites run against mocks
+ * on private addresses; everything else must hold the guard, including a deployment that forgot
+ * to set `NODE_ENV` or set it to a name of its own (`staging`).
+ *
+ * `parsed` is the value the app's env schema produced and `environment` the process environment
+ * with the variable itself: the schema turns an unset variable into `development`, which must not
+ * switch the guard off.
+ */
+export function ssrfGuardEnforced(
+  parsed: string | undefined,
+  environment: { NODE_ENV?: string | undefined } = process.env,
+): boolean {
+  const relaxed = (value: string | undefined) =>
+    value !== undefined && RELAXED_ENVIRONMENTS.has(value);
+  return !(relaxed(parsed) && relaxed(environment.NODE_ENV));
+}
+
 export function isBlockedAddress(address: string): boolean {
   const family = isIP(address);
   if (family === 0) return true;

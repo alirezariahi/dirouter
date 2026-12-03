@@ -34,13 +34,13 @@ In the portal, **Your own keys** (`/app/byok`) lists the providers on offer and 
 
 A customer's endpoint is an address the gateway will call, so it is checked twice:
 
-1. **When saved** (control-api): it must be an `http(s)` URL without user name, password or fragment. In production it must be `https` and every address its host resolves to must be public: loopback, private ranges, link-local addresses (cloud metadata) and unresolvable names are refused with `422`.
+1. **When saved** (control-api): it must be an `http(s)` URL without user name, password or fragment. Outside development and test stacks it must be `https` and every address its host resolves to must be public: loopback, private ranges, link-local addresses (cloud metadata) and unresolvable names are refused with `422`.
 2. **When called** (gateway): a BYOK target with its own `baseUrl` belongs to the customer organization for the gateway's SSRF guard (card 22.3), which resolves the name again at connect time and refuses non-public addresses, so a name that changes after it was saved (DNS rebinding) does not get through.
    - **Redirects are not followed.** Only the first address is checked, so a `3xx` from a customer's endpoint is returned as that endpoint's (failed) answer instead of being followed to wherever it points. This holds for every guarded endpoint: BYOK endpoints and the providers of customer organizations.
    - **No platform proxy.** A BYOK target with its own `baseUrl` is called directly, never through an outbound proxy of the platform: not the provider's, not a credential's and not the global one (`settings.proxy`). A proxy resolves the name itself, out of the guard's sight and from inside the platform's network.
    - A provider of a customer organization that does leave through a proxy (its own, or the global one) has its target resolved and checked by the gateway before the proxy gets it; a name the gateway cannot resolve is refused.
 
-As for customer providers in general, both checks are active when `NODE_ENV=production`; development setups, which run against local mocks, skip the address check. No new environment variable is involved.
+As for customer providers in general, both checks are **enforced unless `NODE_ENV` is exactly `development` or `test`**. An unset `NODE_ENV`, or any other value, enforces them: a deployment that forgot the variable is protected, and only a stack that says it is a development or test stack (the dev Compose override sets `NODE_ENV=development`, the test suites run with `test`) may point customer endpoints at its local mocks on private addresses. No new environment variable is involved.
 
 ## Routing
 

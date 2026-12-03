@@ -300,6 +300,34 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('customer BYOK over HTTP', () => {
     );
   });
 
+  it('the endpoint check is enforced unless NODE_ENV is exactly development or test', async () => {
+    const patch = (baseUrl: string) => as(A, 'PATCH', `byok/keys/${keyId}`, { baseUrl });
+    const env = app.get<Env>(ENV);
+    const parsed = env.NODE_ENV;
+    const raw = process.env.NODE_ENV;
+    try {
+      // An unset NODE_ENV: the env schema turns it into `development`, and it still enforces.
+      env.NODE_ENV = 'development';
+      delete process.env.NODE_ENV;
+      for (const baseUrl of ['https://10.0.0.5/v1', 'https://127.0.0.1/v1', 'http://8.8.8.8/v1'])
+        expect((await patch(baseUrl)).statusCode, `unset: ${baseUrl}`).toBe(422);
+      // A name of the deployment's own enforces as well.
+      process.env.NODE_ENV = 'staging';
+      expect((await patch('https://10.0.0.5/v1')).statusCode).toBe(422);
+      expect((await patch('http://8.8.8.8/v1')).statusCode).toBe(422);
+      // Only a stack that says it is a development or test stack may use its local mocks.
+      for (const relaxed of ['development', 'test']) {
+        process.env.NODE_ENV = relaxed;
+        expect((await patch('http://127.0.0.1:8090/v1')).statusCode, relaxed).toBe(200);
+      }
+    } finally {
+      env.NODE_ENV = parsed;
+      if (raw === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = raw;
+    }
+    expect((await patch('https://8.8.8.8/v1')).statusCode).toBe(200);
+  });
+
   it('fallback, a new secret, disabling and deleting reach the next snapshot', async () => {
     const published = async () => (await snapshot()).byok?.keys?.find((k) => k.id === keyId);
     const before = await published();

@@ -7,7 +7,13 @@
 import type { ProviderDataPolicy } from '@dirouter/contracts';
 import { type ProviderConfig, UpstreamBalanceSample } from '@dirouter/contracts';
 import { balanceKind, enabledPlugins, readPlugins } from '@dirouter/providers';
-import { DiRouterError, encrypt, keyVersionOf, prefixedId } from '@dirouter/shared';
+import {
+  DiRouterError,
+  encrypt,
+  keyVersionOf,
+  prefixedId,
+  ssrfGuardEnforced,
+} from '@dirouter/shared';
 import { Prisma } from '@dirouter/db';
 import { Inject, Injectable } from '@nestjs/common';
 
@@ -194,13 +200,14 @@ export class ProvidersService {
   }
 
   /**
-   * SSRF guard (card 22.3): in production a customer organization's provider and proxy URLs must
+   * SSRF guard (card 22.3): outside development and test (`ssrfGuardEnforced`: an unset NODE_ENV
+   * enforces) a customer organization's provider and proxy URLs must
    * resolve to public addresses, so a tenant cannot make the gateway call cloud metadata or the
    * platform's internal services. The platform organization (the operator) may use private
    * addresses for self-hosted models. The gateway checks again when it connects (DNS rebinding).
    */
   async #assertPublicUrls(ctx: OrgContext, urls: (string | null | undefined)[]) {
-    if (this.env.NODE_ENV !== 'production') return;
+    if (!ssrfGuardEnforced(this.env.NODE_ENV)) return;
     const targets = urls.filter((u): u is string => typeof u === 'string' && u !== '');
     if (targets.length === 0) return;
     const org = await this.db.organization.findUnique({

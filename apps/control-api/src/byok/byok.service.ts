@@ -8,14 +8,20 @@
  * - A key belongs to the organization in the route, which OrgGuard has checked the caller is a
  *   member of; every query here is filtered by that organization.
  * - `baseUrl` (the customer's own endpoint, e.g. its Azure resource) must be http(s) without
- *   credentials, and in production https and resolving to public addresses only, so a customer
- *   cannot point the gateway at the platform's internal services. The gateway checks again when
- *   it connects (DNS rebinding).
+ *   credentials, and (unless NODE_ENV is exactly development or test) https and resolving to
+ *   public addresses only, so a customer cannot point the gateway at the platform's internal
+ *   services. The gateway checks again when it connects (DNS rebinding).
  * - The operator switches BYOK on and sets the fee (a percentage of the normal sale price) in the
  *   single row of `byok_settings`, apart from the other billing settings.
  */
 import { FeePercent } from '@dirouter/contracts';
-import { DiRouterError, encrypt, keyVersionOf, prefixedId } from '@dirouter/shared';
+import {
+  DiRouterError,
+  encrypt,
+  keyVersionOf,
+  prefixedId,
+  ssrfGuardEnforced,
+} from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
 
@@ -290,7 +296,8 @@ export class ByokService {
   /** SSRF guard on the customer's endpoint (see the file comment). */
   async #assertBaseUrl(baseUrl: string | null | undefined) {
     if (baseUrl === null || baseUrl === undefined) return;
-    const production = this.env.NODE_ENV === 'production';
+    // Enforced unless NODE_ENV is exactly development or test; an unset value enforces.
+    const production = ssrfGuardEnforced(this.env.NODE_ENV);
     const problem = byokBaseUrlProblem(baseUrl, production);
     if (problem) throw invalid(problem);
     if (production) await assertPublicUrls([baseUrl]);

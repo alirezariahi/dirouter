@@ -34,6 +34,7 @@ import {
   parseKeyring,
   prefixedId,
   sha256Hex,
+  ssrfGuardEnforced,
   toDiRouterError,
   ulid,
   ulidTime,
@@ -325,5 +326,37 @@ describe('money', () => {
   it('computes threshold percentages', () => {
     expect(percentOf(parseUsd('40'), parseUsd('50'))).toBe(80);
     expect(percentOf(parseUsd('1'), 0n)).toBe(100);
+  });
+});
+
+describe('ssrfGuardEnforced', () => {
+  it('is off only when NODE_ENV is exactly development or test', () => {
+    expect(ssrfGuardEnforced('development', { NODE_ENV: 'development' })).toBe(false);
+    expect(ssrfGuardEnforced('test', { NODE_ENV: 'test' })).toBe(false);
+  });
+
+  it('is on in production, for an unset NODE_ENV and for any other value', () => {
+    expect(ssrfGuardEnforced('production', { NODE_ENV: 'production' })).toBe(true);
+    // An unset variable: the env schema of the apps turns it into `development`.
+    expect(ssrfGuardEnforced('development', {})).toBe(true);
+    expect(ssrfGuardEnforced('development', { NODE_ENV: '' })).toBe(true);
+    expect(ssrfGuardEnforced('development', { NODE_ENV: 'staging' })).toBe(true);
+    expect(ssrfGuardEnforced('development', { NODE_ENV: 'Development' })).toBe(true);
+    expect(ssrfGuardEnforced(undefined, {})).toBe(true);
+    // A test that switches an app's parsed environment to production.
+    expect(ssrfGuardEnforced('production', { NODE_ENV: 'test' })).toBe(true);
+  });
+
+  it('reads the variable itself when it is not handed over', () => {
+    const before = process.env.NODE_ENV;
+    try {
+      delete process.env.NODE_ENV;
+      expect(ssrfGuardEnforced('development')).toBe(true);
+      process.env.NODE_ENV = 'test';
+      expect(ssrfGuardEnforced('test')).toBe(false);
+    } finally {
+      if (before === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = before;
+    }
   });
 });
