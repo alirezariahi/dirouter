@@ -323,6 +323,19 @@ describe('router: targets regardless of platform health (ignoreHealth)', () => {
     expect(first({ ignoreHealth: true })).toBe('m2');
     expect(first()).toBe('m2');
   });
+
+  it('a peek (the context-overflow check) does not advance a round-robin combo either', () => {
+    const { router } = setup();
+    const first = (o: { peek?: boolean } = {}) => {
+      const r = router.resolve(key(), 'rr', { random: () => 0, ...o });
+      return isRouteError(r) ? r.error : r.candidates[0]?.model.id;
+    };
+    expect(first({ peek: true })).toBe('m1');
+    expect(first({ peek: true })).toBe('m1');
+    expect(first()).toBe('m1');
+    expect(first({ peek: true })).toBe('m2');
+    expect(first()).toBe('m2');
+  });
 });
 
 describe('router: filters', () => {

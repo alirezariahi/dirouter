@@ -47,8 +47,10 @@ export function overflowPolicyFor(
 }
 
 /**
- * The largest context window among the enabled models the request may go to, or undefined when
- * one of them has no known limit (the router never skips such a model for its context).
+ * The largest context window among the models that can serve the request, or undefined when one
+ * of them has no known limit (the router never skips such a model for its context). The caller
+ * passes only models the route plan keeps (enabled providers, closed breakers, usable credentials,
+ * the data policy and provider preferences); a disabled model is skipped here as well.
  */
 export function largestContextWindow(models: readonly ModelConfig[]): number | undefined {
   let largest = 0;
@@ -244,7 +246,10 @@ export async function shortenForContext(
   request: CanonicalRequest,
   policy: OverflowPolicy,
   options: {
-    /** Every model the request's names resolve to (the requested one and its fallbacks). */
+    /**
+     * The models that can serve the request: the requested name and its fallbacks as the route
+     * plan resolves them, before the context filter.
+     */
     models: readonly ModelConfig[];
     estimate: (request: CanonicalRequest) => number;
     summarize: (summaryModel: string, transcript: string) => Promise<string | undefined>;

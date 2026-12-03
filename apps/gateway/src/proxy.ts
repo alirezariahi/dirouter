@@ -14,6 +14,7 @@ import {
   type GuardrailHit,
   type GuardrailPolicy,
   type InboundApi,
+  type ModelConfig,
   type RouteDecision,
   OpenAIChatCompletionRequest,
   USAGE_EVENT_SCHEMA_VERSION,
@@ -48,6 +49,7 @@ import {
   explainPlan,
   isPlanError,
   parseModelSuffixes,
+  type PlanInput,
   planRoute,
   type ResolvedRoute,
   type RoutePlan,
@@ -917,9 +919,14 @@ async function proxyRequest(
       endUser: requestAttribution(req.headers, canonical.user, key).endUser,
     };
     const shortened = await shortenForContext(canonical, overflowPolicy, {
-      models: [routing?.target ?? routeName, ...(requestRouting.fallbackModels ?? [])].flatMap(
-        (name) => config.router.modelsFor(key, name) ?? [],
-      ),
+      models: servableModels(config, key, {
+        model: routing?.target ?? routeName,
+        organizationTarget: Boolean(routing) || ruleRouted,
+        fallbackModels: requestRouting.fallbackModels,
+        preferences: requestRouting.preferences,
+        dataPolicy: requestRouting.dataPolicy,
+        freeOnly: suffix.freeOnly,
+      }),
       estimate: (request) => estimateRequestTokens(request, roughTokens),
       summarize: (summaryModel, transcript) =>
         deps.summarizeWithModel?.(summaryModel, transcript, req, carry) ??
@@ -1566,6 +1573,33 @@ function routeDecisionOf(e: RouteExplanation): RouteDecision {
 
 /** Response header with the routing explanation (card 32.7). */
 const EXPLAIN_HEADER = 'x-dirouter-routing';
+
+/**
+ * The models that could actually serve the request, whatever its size (card 43.3): the same plan
+ * the request will route on (enabled models and providers, closed breakers, usable credentials,
+ * data policy and provider preferences), without the context filter and without moving a
+ * round-robin combo on. With customer keys (BYOK) their targets count as well, whatever the
+ * platform's own health. Duplicates are fine: only the largest window matters.
+ */
+function servableModels(
+  config: LoadedConfig,
+  key: VirtualKeyConfig,
+  input: Omit<PlanInput, 'key' | 'resolve'>,
+): ModelConfig[] {
+  const models: ModelConfig[] = [];
+  const planned = planRoute(config.router, { ...input, key, resolve: { peek: true } });
+  if (!isPlanError(planned)) models.push(...planned.candidates.map((c) => c.model));
+  if (hasCustomerKeys(config.snapshot, key)) {
+    const own = planRoute(config.router, {
+      ...input,
+      key,
+      resolve: { peek: true, ignoreHealth: true },
+    });
+    const byok = isPlanError(own) ? undefined : byokPlan(config.snapshot, key, own.candidates);
+    if (byok) models.push(...byok.candidates.map((c) => c.model));
+  }
+  return models;
+}
 
 /** The client asks for the explanation with `x-dirouter-explain: 1` (or `true`). */
 function wantsExplanation(headers: FastifyRequest['headers']): boolean {

@@ -368,6 +368,10 @@ describe('context overflow through the gateway', () => {
         provider('broken', 'openai-compatible', 'mock:status=500'),
         // Refuses every prompt as too long, like a provider whose tokenizer counts more.
         provider('tight', 'openai-compatible', 'mock:context_length'),
+        // Large windows that cannot serve: a disabled provider, and a model whose breaker the
+        // test opens.
+        { ...provider('down', 'openai-compatible', 'sk-down'), enabled: false },
+        provider('wide', 'openai-compatible', 'sk-wide'),
       ],
       models: [
         // A small window: the conversation below is several times larger.
@@ -376,8 +380,19 @@ describe('context overflow through the gateway', () => {
         model('broken-summarizer', 'broken', 'mock-small', 100_000),
         model('zdr-summarizer', 'sumzdr', 'mock-small', 100_000),
         model('tight-model', 'tight', 'mock-small', 6_000),
+        model('big-down', 'down', 'mock-small', 200_000),
+        model('big-open', 'wide', 'mock-small', 200_000),
       ],
-      combos: [],
+      combos: ['big-down', 'big-open'].map((big) => ({
+        id: `cmb-${big}`,
+        organizationId: 'org',
+        slug: `with-${big}`,
+        strategy: 'priority' as const,
+        targets: [
+          { modelId: big, order: 0 },
+          { modelId: 'small-claude', order: 1 },
+        ],
+      })),
       aliases: [],
       virtualKeys: [
         key('vk-error', ERROR_KEY),
@@ -597,5 +612,41 @@ describe('context overflow through the gateway', () => {
     expect(res.headers.get('x-dirouter-context-truncated')).toMatch(/^truncate; removed=\d+$/);
     // Shortened once and sent once: no second round of truncation, no retry of the refusal.
     expect(await upstream()).toHaveLength(1);
+  });
+
+  it('the window that counts is the largest of the models that can serve: not a disabled provider', async () => {
+    // big-down has room for the whole conversation, but its provider is disabled.
+    const res = await chat(TRUNCATE_KEY, {}, { model: 'with-big-down' });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-dirouter-context-truncated')).toMatch(/^truncate; removed=\d+$/);
+    expect(res.headers.get('x-dirouter-model')).toBe('small-claude');
+  });
+
+  it('nor a model whose breaker is open', async () => {
+    gw.store.healthRegistry.modelBreaker('big-open').force('open', Date.now() + 60_000);
+    try {
+      const res = await chat(TRUNCATE_KEY, {}, { model: 'with-big-open' });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('x-dirouter-context-truncated')).toMatch(/^truncate; removed=\d+$/);
+      expect(res.headers.get('x-dirouter-model')).toBe('small-claude');
+    } finally {
+      gw.store.healthRegistry.modelBreaker('big-open').force('closed');
+    }
+    // With the breaker closed again the large window serves the whole conversation.
+    const whole = await chat(TRUNCATE_KEY, {}, { model: 'with-big-open' });
+    expect(whole.status).toBe(200);
+    expect(whole.headers.get('x-dirouter-context-truncated')).toBeNull();
+    expect(whole.headers.get('x-dirouter-model')).toBe('big-open');
+  });
+
+  it('nor a provider the request excludes', async () => {
+    const res = await chat(
+      TRUNCATE_KEY,
+      {},
+      { model: 'with-big-open', provider: { ignore: ['wide'] } },
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-dirouter-context-truncated')).toMatch(/^truncate; removed=\d+$/);
+    expect(res.headers.get('x-dirouter-model')).toBe('small-claude');
   });
 });
