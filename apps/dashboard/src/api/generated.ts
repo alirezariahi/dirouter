@@ -7127,6 +7127,10 @@ export const GuardrailsControllerCreateBodyStage = {
   request: 'request',
   response: 'response',
   both: 'both',
+  tool_call: 'tool_call',
+  tool_result: 'tool_result',
+  tools: 'tools',
+  all: 'all',
 } as const;
 
 export type GuardrailsControllerCreateBodyType = typeof GuardrailsControllerCreateBodyType[keyof typeof GuardrailsControllerCreateBodyType];
@@ -7141,6 +7145,10 @@ export const GuardrailsControllerCreateBodyType = {
   max_input_tokens: 'max_input_tokens',
   prompt_injection: 'prompt_injection',
   moderation: 'moderation',
+  external: 'external',
+  webhook: 'webhook',
+  judge: 'judge',
+  topic: 'topic',
 } as const;
 
 export type GuardrailsControllerCreateBodyAction = typeof GuardrailsControllerCreateBodyAction[keyof typeof GuardrailsControllerCreateBodyAction];
@@ -7150,6 +7158,14 @@ export const GuardrailsControllerCreateBodyAction = {
   block: 'block',
   redact: 'redact',
   flag: 'flag',
+} as const;
+
+export type GuardrailsControllerCreateBodyMode = typeof GuardrailsControllerCreateBodyMode[keyof typeof GuardrailsControllerCreateBodyMode];
+
+
+export const GuardrailsControllerCreateBodyMode = {
+  enforce: 'enforce',
+  monitor: 'monitor',
 } as const;
 
 export type GuardrailsControllerCreateBodyConfig = {[key: string]: unknown};
@@ -7164,11 +7180,15 @@ export type GuardrailsControllerCreateBody = {
   stage?: GuardrailsControllerCreateBodyStage;
   type: GuardrailsControllerCreateBodyType;
   action?: GuardrailsControllerCreateBodyAction;
+  mode?: GuardrailsControllerCreateBodyMode;
   config?: GuardrailsControllerCreateBodyConfig;
   /** @maxLength 500 */
   message?: string;
   virtualKeyId?: string;
   projectId?: string;
+  baseline?: boolean;
+  /** @maxLength 16384 */
+  secret?: string;
 };
 
 export type GuardrailsControllerCreate200 = {[key: string]: unknown};
@@ -7180,6 +7200,10 @@ export const GuardrailsControllerUpdateBodyStage = {
   request: 'request',
   response: 'response',
   both: 'both',
+  tool_call: 'tool_call',
+  tool_result: 'tool_result',
+  tools: 'tools',
+  all: 'all',
 } as const;
 
 export type GuardrailsControllerUpdateBodyType = typeof GuardrailsControllerUpdateBodyType[keyof typeof GuardrailsControllerUpdateBodyType];
@@ -7194,6 +7218,10 @@ export const GuardrailsControllerUpdateBodyType = {
   max_input_tokens: 'max_input_tokens',
   prompt_injection: 'prompt_injection',
   moderation: 'moderation',
+  external: 'external',
+  webhook: 'webhook',
+  judge: 'judge',
+  topic: 'topic',
 } as const;
 
 export type GuardrailsControllerUpdateBodyAction = typeof GuardrailsControllerUpdateBodyAction[keyof typeof GuardrailsControllerUpdateBodyAction];
@@ -7203,6 +7231,14 @@ export const GuardrailsControllerUpdateBodyAction = {
   block: 'block',
   redact: 'redact',
   flag: 'flag',
+} as const;
+
+export type GuardrailsControllerUpdateBodyMode = typeof GuardrailsControllerUpdateBodyMode[keyof typeof GuardrailsControllerUpdateBodyMode];
+
+
+export const GuardrailsControllerUpdateBodyMode = {
+  enforce: 'enforce',
+  monitor: 'monitor',
 } as const;
 
 export type GuardrailsControllerUpdateBodyConfig = {[key: string]: unknown};
@@ -7217,14 +7253,60 @@ export type GuardrailsControllerUpdateBody = {
   stage?: GuardrailsControllerUpdateBodyStage;
   type?: GuardrailsControllerUpdateBodyType;
   action?: GuardrailsControllerUpdateBodyAction;
+  mode?: GuardrailsControllerUpdateBodyMode;
   config?: GuardrailsControllerUpdateBodyConfig;
   /** @maxLength 500 */
   message?: string;
   virtualKeyId?: string;
   projectId?: string;
+  baseline?: boolean;
+  /** @maxLength 16384 */
+  secret?: string;
 };
 
 export type GuardrailsControllerUpdate200 = {[key: string]: unknown};
+
+export type GuardrailsControllerStatsParams = {
+  /**
+   * @minimum 1
+   * @maximum 90
+   */
+  days?: number;
+  scope?: GuardrailsControllerStatsScope;
+};
+
+export type GuardrailsControllerStatsScope = typeof GuardrailsControllerStatsScope[keyof typeof GuardrailsControllerStatsScope];
+
+
+export const GuardrailsControllerStatsScope = {
+  organization: 'organization',
+  baseline: 'baseline',
+} as const;
+
+export type GuardrailsControllerStats200 = {[key: string]: unknown};
+
+export type GuardrailsControllerTightenBodyAction = typeof GuardrailsControllerTightenBodyAction[keyof typeof GuardrailsControllerTightenBodyAction];
+
+
+export const GuardrailsControllerTightenBodyAction = {
+  block: 'block',
+  redact: 'redact',
+  flag: 'flag',
+} as const;
+
+export type GuardrailsControllerTightenBodyMode = typeof GuardrailsControllerTightenBodyMode[keyof typeof GuardrailsControllerTightenBodyMode];
+
+
+export const GuardrailsControllerTightenBodyMode = {
+  enforce: 'enforce',
+} as const;
+
+export type GuardrailsControllerTightenBody = {
+  action?: GuardrailsControllerTightenBodyAction;
+  mode?: GuardrailsControllerTightenBodyMode;
+};
+
+export type GuardrailsControllerTighten200 = {[key: string]: unknown};
 
 export type GuardrailsControllerTestBodyType = typeof GuardrailsControllerTestBodyType[keyof typeof GuardrailsControllerTestBodyType];
 
@@ -7238,6 +7320,10 @@ export const GuardrailsControllerTestBodyType = {
   max_input_tokens: 'max_input_tokens',
   prompt_injection: 'prompt_injection',
   moderation: 'moderation',
+  external: 'external',
+  webhook: 'webhook',
+  judge: 'judge',
+  topic: 'topic',
 } as const;
 
 export type GuardrailsControllerTestBodyConfig = {[key: string]: unknown};
@@ -8726,6 +8812,7 @@ export type McpControllerCreateBodyOauth = {
   tokenEndpointAuthMethod?: McpControllerCreateBodyOauthTokenEndpointAuthMethod;
   /** @maxLength 8192 */
   refreshToken?: string;
+  perUser?: boolean;
 } | null;
 
 export type McpControllerCreateBody = {
@@ -8807,6 +8894,7 @@ export type McpControllerUpdateBodyOauth = {
   tokenEndpointAuthMethod?: McpControllerUpdateBodyOauthTokenEndpointAuthMethod;
   /** @maxLength 8192 */
   refreshToken?: string;
+  perUser?: boolean;
 } | null;
 
 export type McpControllerUpdateBody = {
@@ -8896,6 +8984,521 @@ export const McpControllerCallsStatus = {
 
 export type McpControllerCalls200Item = {[key: string]: unknown};
 
+export type McpConnectionsControllerMine200Item = {[key: string]: unknown};
+
+export type McpConnectionsControllerAuthorizeBody = {
+  /** @maxLength 1000 */
+  redirectUri: string;
+};
+
+export type McpConnectionsControllerAuthorize200 = {[key: string]: unknown};
+
+export type McpConnectionsControllerCallbackBody = {
+  /**
+     * @minLength 1
+     * @maxLength 4096
+     */
+  code: string;
+  /**
+     * @minLength 1
+     * @maxLength 4096
+     */
+  state: string;
+  /** @maxLength 1000 */
+  iss?: string;
+};
+
+export type McpConnectionsControllerCallback200 = {[key: string]: unknown};
+
+export type McpConnectionsControllerConnections200Item = {[key: string]: unknown};
+
+export type McpVirtualServersControllerList200Item = {[key: string]: unknown};
+
+export type McpVirtualServersControllerCreateBodyToolsItem = {
+  /** @minLength 1 */
+  serverId: string;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  tool: string;
+  /** @pattern ^[A-Za-z0-9_.-]{1,128}$ */
+  alias?: string;
+  /** @maxLength 4000 */
+  description?: string;
+};
+
+export type McpVirtualServersControllerCreateBody = {
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  name: string;
+  /** @pattern ^[a-z0-9][a-z0-9-]{0,40}$ */
+  slug: string;
+  /**
+     * @maxLength 1000
+     * @nullable
+     */
+  description?: string | null;
+  enabled?: boolean;
+  /** @maxItems 500 */
+  tools: McpVirtualServersControllerCreateBodyToolsItem[];
+  /**
+     * @maxItems 200
+     * @items.minLength 1
+     * @items.maxLength 100
+     */
+  teamIds?: string[];
+  /**
+     * @maxItems 200
+     * @items.minLength 1
+     * @items.maxLength 100
+     */
+  projectIds?: string[];
+  /**
+     * @maxItems 200
+     * @items.minLength 1
+     * @items.maxLength 100
+     */
+  keyIds?: string[];
+};
+
+export type McpVirtualServersControllerCreate200 = {[key: string]: unknown};
+
+export type McpVirtualServersControllerGet200 = {[key: string]: unknown};
+
+export type McpVirtualServersControllerUpdateBodyToolsItem = {
+  /** @minLength 1 */
+  serverId: string;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  tool: string;
+  /** @pattern ^[A-Za-z0-9_.-]{1,128}$ */
+  alias?: string;
+  /** @maxLength 4000 */
+  description?: string;
+};
+
+export type McpVirtualServersControllerUpdateBody = {
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  name?: string;
+  /** @pattern ^[a-z0-9][a-z0-9-]{0,40}$ */
+  slug?: string;
+  /**
+     * @maxLength 1000
+     * @nullable
+     */
+  description?: string | null;
+  enabled?: boolean;
+  /** @maxItems 500 */
+  tools?: McpVirtualServersControllerUpdateBodyToolsItem[];
+  /**
+     * @maxItems 200
+     * @items.minLength 1
+     * @items.maxLength 100
+     */
+  teamIds?: string[];
+  /**
+     * @maxItems 200
+     * @items.minLength 1
+     * @items.maxLength 100
+     */
+  projectIds?: string[];
+  /**
+     * @maxItems 200
+     * @items.minLength 1
+     * @items.maxLength 100
+     */
+  keyIds?: string[];
+};
+
+export type McpVirtualServersControllerUpdate200 = {[key: string]: unknown};
+
+export type McpToolPoliciesControllerList200Item = {[key: string]: unknown};
+
+export type McpToolPoliciesControllerCreateBodyMode = typeof McpToolPoliciesControllerCreateBodyMode[keyof typeof McpToolPoliciesControllerCreateBodyMode];
+
+
+export const McpToolPoliciesControllerCreateBodyMode = {
+  enforce: 'enforce',
+  log_only: 'log_only',
+} as const;
+
+export type McpToolPoliciesControllerCreateBodyEffect = typeof McpToolPoliciesControllerCreateBodyEffect[keyof typeof McpToolPoliciesControllerCreateBodyEffect];
+
+
+export const McpToolPoliciesControllerCreateBodyEffect = {
+  allow: 'allow',
+  deny: 'deny',
+  approval: 'approval',
+} as const;
+
+export type McpToolPoliciesControllerCreateBody = {
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  name: string;
+  enabled?: boolean;
+  /**
+     * @minimum 0
+     * @maximum 1000000
+     */
+  priority?: number;
+  mode?: McpToolPoliciesControllerCreateBodyMode;
+  effect: McpToolPoliciesControllerCreateBodyEffect;
+  /**
+     * @minLength 1
+     * @maxLength 2000
+     */
+  condition: string;
+  /**
+     * @maxLength 500
+     * @nullable
+     */
+  message?: string | null;
+  /**
+     * @minimum 10
+     * @maximum 86400
+     * @nullable
+     */
+  approvalTimeoutSeconds?: number | null;
+  /**
+     * @maxItems 20
+     * @items.minLength 1
+     * @items.maxLength 100
+     */
+  approvalChannelIds?: string[];
+};
+
+export type McpToolPoliciesControllerCreate200 = {[key: string]: unknown};
+
+export type McpToolPoliciesControllerEvaluateBodyIdentity = {
+  /** @maxLength 500 */
+  key?: string;
+  /** @maxLength 500 */
+  user?: string;
+  /** @maxLength 500 */
+  role?: string;
+  /** @maxLength 500 */
+  team?: string;
+  /** @maxLength 500 */
+  project?: string;
+  /** @maxLength 500 */
+  organization?: string;
+  /** @maxLength 500 */
+  end_user?: string;
+};
+
+export type McpToolPoliciesControllerEvaluateBodyToolArgs = {[key: string]: unknown};
+
+export type McpToolPoliciesControllerEvaluateBodyTool = {
+  /** @maxLength 300 */
+  name: string;
+  /** @maxLength 500 */
+  server?: string;
+  /** @maxLength 500 */
+  upstream?: string;
+  /** @maxLength 500 */
+  full_name?: string;
+  /** @maxLength 500 */
+  virtual_server?: string;
+  args?: McpToolPoliciesControllerEvaluateBodyToolArgs;
+};
+
+export type McpToolPoliciesControllerEvaluateBodyMethod = typeof McpToolPoliciesControllerEvaluateBodyMethod[keyof typeof McpToolPoliciesControllerEvaluateBodyMethod];
+
+
+export const McpToolPoliciesControllerEvaluateBodyMethod = {
+  'tools/list': 'tools/list',
+  'tools/call': 'tools/call',
+} as const;
+
+export type McpToolPoliciesControllerEvaluateBodyPoliciesItemMode = typeof McpToolPoliciesControllerEvaluateBodyPoliciesItemMode[keyof typeof McpToolPoliciesControllerEvaluateBodyPoliciesItemMode];
+
+
+export const McpToolPoliciesControllerEvaluateBodyPoliciesItemMode = {
+  enforce: 'enforce',
+  log_only: 'log_only',
+} as const;
+
+export type McpToolPoliciesControllerEvaluateBodyPoliciesItemEffect = typeof McpToolPoliciesControllerEvaluateBodyPoliciesItemEffect[keyof typeof McpToolPoliciesControllerEvaluateBodyPoliciesItemEffect];
+
+
+export const McpToolPoliciesControllerEvaluateBodyPoliciesItemEffect = {
+  allow: 'allow',
+  deny: 'deny',
+  approval: 'approval',
+} as const;
+
+export type McpToolPoliciesControllerEvaluateBodyPoliciesItem = {
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  name: string;
+  enabled?: boolean;
+  /**
+     * @minimum 0
+     * @maximum 1000000
+     */
+  priority?: number;
+  mode?: McpToolPoliciesControllerEvaluateBodyPoliciesItemMode;
+  effect: McpToolPoliciesControllerEvaluateBodyPoliciesItemEffect;
+  /**
+     * @minLength 1
+     * @maxLength 2000
+     */
+  condition: string;
+  /**
+     * @maxLength 500
+     * @nullable
+     */
+  message?: string | null;
+  /**
+     * @minimum 10
+     * @maximum 86400
+     * @nullable
+     */
+  approvalTimeoutSeconds?: number | null;
+  /**
+     * @maxItems 20
+     * @items.minLength 1
+     * @items.maxLength 100
+     */
+  approvalChannelIds?: string[];
+  id?: string;
+};
+
+export type McpToolPoliciesControllerEvaluateBody = {
+  identity?: McpToolPoliciesControllerEvaluateBodyIdentity;
+  tool: McpToolPoliciesControllerEvaluateBodyTool;
+  method?: McpToolPoliciesControllerEvaluateBodyMethod;
+  /** @maxItems 200 */
+  policies?: McpToolPoliciesControllerEvaluateBodyPoliciesItem[];
+};
+
+/**
+ * @nullable
+ */
+export type McpToolPoliciesControllerEvaluate200DecidedBy = {
+  id: string;
+  name: string;
+} | null;
+
+export type McpToolPoliciesControllerEvaluate200LogOnlyItem = {
+  id: string;
+  name: string;
+  effect: string;
+};
+
+export type McpToolPoliciesControllerEvaluate200 = {
+  effect: string;
+  /** @nullable */
+  decidedBy: McpToolPoliciesControllerEvaluate200DecidedBy;
+  logOnly: McpToolPoliciesControllerEvaluate200LogOnlyItem[];
+};
+
+export type McpToolPoliciesControllerUpdateBodyMode = typeof McpToolPoliciesControllerUpdateBodyMode[keyof typeof McpToolPoliciesControllerUpdateBodyMode];
+
+
+export const McpToolPoliciesControllerUpdateBodyMode = {
+  enforce: 'enforce',
+  log_only: 'log_only',
+} as const;
+
+export type McpToolPoliciesControllerUpdateBodyEffect = typeof McpToolPoliciesControllerUpdateBodyEffect[keyof typeof McpToolPoliciesControllerUpdateBodyEffect];
+
+
+export const McpToolPoliciesControllerUpdateBodyEffect = {
+  allow: 'allow',
+  deny: 'deny',
+  approval: 'approval',
+} as const;
+
+export type McpToolPoliciesControllerUpdateBody = {
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  name?: string;
+  enabled?: boolean;
+  /**
+     * @minimum 0
+     * @maximum 1000000
+     */
+  priority?: number;
+  mode?: McpToolPoliciesControllerUpdateBodyMode;
+  effect?: McpToolPoliciesControllerUpdateBodyEffect;
+  /**
+     * @minLength 1
+     * @maxLength 2000
+     */
+  condition?: string;
+  /**
+     * @maxLength 500
+     * @nullable
+     */
+  message?: string | null;
+  /**
+     * @minimum 10
+     * @maximum 86400
+     * @nullable
+     */
+  approvalTimeoutSeconds?: number | null;
+  /**
+     * @maxItems 20
+     * @items.minLength 1
+     * @items.maxLength 100
+     */
+  approvalChannelIds?: string[];
+};
+
+export type McpToolPoliciesControllerUpdate200 = {[key: string]: unknown};
+
+export type McpApprovalsControllerListParams = {
+  status?: McpApprovalsControllerListStatus;
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+};
+
+export type McpApprovalsControllerListStatus = typeof McpApprovalsControllerListStatus[keyof typeof McpApprovalsControllerListStatus];
+
+
+export const McpApprovalsControllerListStatus = {
+  pending: 'pending',
+  approved: 'approved',
+  rejected: 'rejected',
+  expired: 'expired',
+} as const;
+
+export type McpApprovalsControllerList200Item = {[key: string]: unknown};
+
+export type McpApprovalsControllerPendingCount200 = {
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  pending: number;
+};
+
+export type McpApprovalsControllerApproveBody = {
+  /** @maxLength 500 */
+  comment?: string;
+};
+
+export type McpApprovalsControllerApprove200 = {[key: string]: unknown};
+
+export type McpApprovalsControllerRejectBody = {
+  /** @maxLength 500 */
+  comment?: string;
+};
+
+export type McpApprovalsControllerReject200 = {[key: string]: unknown};
+
+export type McpToolLimitsControllerList200Item = {[key: string]: unknown};
+
+export type McpToolLimitsControllerCreateBody = {
+  /** @pattern ^(\*|[a-z0-9][a-z0-9-]{0,40}__(\*|[A-Za-z0-9_.-]{1,128}))$ */
+  tool: string;
+  /**
+     * @minLength 1
+     * @maxLength 100
+     * @nullable
+     */
+  keyId?: string | null;
+  perKey?: boolean;
+  /**
+     * @minimum 1
+     * @maximum 1000000
+     * @nullable
+     */
+  requestsPerMinute?: number | null;
+  /**
+     * @minimum 1
+     * @maximum 10000
+     * @nullable
+     */
+  maxConcurrency?: number | null;
+  /**
+     * @nullable
+     * @pattern ^\d{1,10}(\.\d{1,8})?$
+     */
+  priceUsd?: string | null;
+};
+
+export type McpToolLimitsControllerCreate200 = {[key: string]: unknown};
+
+export type McpToolLimitsControllerUpdateBody = {
+  /** @pattern ^(\*|[a-z0-9][a-z0-9-]{0,40}__(\*|[A-Za-z0-9_.-]{1,128}))$ */
+  tool?: string;
+  /**
+     * @minLength 1
+     * @maxLength 100
+     * @nullable
+     */
+  keyId?: string | null;
+  perKey?: boolean;
+  /**
+     * @minimum 1
+     * @maximum 1000000
+     * @nullable
+     */
+  requestsPerMinute?: number | null;
+  /**
+     * @minimum 1
+     * @maximum 10000
+     * @nullable
+     */
+  maxConcurrency?: number | null;
+  /**
+     * @nullable
+     * @pattern ^\d{1,10}(\.\d{1,8})?$
+     */
+  priceUsd?: string | null;
+};
+
+export type McpToolLimitsControllerUpdate200 = {[key: string]: unknown};
+
+export type McpToolLimitsControllerCostsParams = {
+  /**
+   * @minimum 1
+   * @maximum 366
+   */
+  days?: number;
+};
+
+export type McpToolLimitsControllerCosts200ToolsItem = {
+  tool: string;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  calls: number;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  errors: number;
+  costUsd: string;
+};
+
+export type McpToolLimitsControllerCosts200 = {
+  from: string;
+  to: string;
+  totalUsd: string;
+  tools: McpToolLimitsControllerCosts200ToolsItem[];
+};
+
 export type AgentProfilesControllerList200Item = {[key: string]: unknown};
 
 export type AgentProfilesControllerCreateBodyTool = typeof AgentProfilesControllerCreateBodyTool[keyof typeof AgentProfilesControllerCreateBodyTool];
@@ -8910,8 +9513,35 @@ export const AgentProfilesControllerCreateBodyTool = {
   env: 'env',
 } as const;
 
+export type AgentProfilesControllerCreateBodyOptionsContextEditing = {
+  /**
+     * @minimum 1000
+     * @maximum 2000000
+     */
+  triggerInputTokens?: number;
+  /**
+     * @minimum 0
+     * @maximum 100
+     */
+  keepToolUses?: number;
+  /**
+     * @maximum 2000000
+     * @exclusiveMinimum 0
+     */
+  clearAtLeastTokens?: number;
+  /**
+     * @maxItems 50
+     * @items.minLength 1
+     * @items.maxLength 128
+     */
+  excludeTools?: string[];
+  clearToolInputs?: boolean;
+  enabled: boolean;
+};
+
 export type AgentProfilesControllerCreateBodyOptions = {
   disableNonessentialTraffic?: boolean;
+  contextEditing?: AgentProfilesControllerCreateBodyOptionsContextEditing;
 };
 
 export type AgentProfilesControllerCreateBody = {
@@ -8948,8 +9578,35 @@ export const AgentProfilesControllerUpdateBodyTool = {
   env: 'env',
 } as const;
 
+export type AgentProfilesControllerUpdateBodyOptionsContextEditing = {
+  /**
+     * @minimum 1000
+     * @maximum 2000000
+     */
+  triggerInputTokens?: number;
+  /**
+     * @minimum 0
+     * @maximum 100
+     */
+  keepToolUses?: number;
+  /**
+     * @maximum 2000000
+     * @exclusiveMinimum 0
+     */
+  clearAtLeastTokens?: number;
+  /**
+     * @maxItems 50
+     * @items.minLength 1
+     * @items.maxLength 128
+     */
+  excludeTools?: string[];
+  clearToolInputs?: boolean;
+  enabled: boolean;
+};
+
 export type AgentProfilesControllerUpdateBodyOptions = {
   disableNonessentialTraffic?: boolean;
+  contextEditing?: AgentProfilesControllerUpdateBodyOptionsContextEditing;
 };
 
 export type AgentProfilesControllerUpdateBody = {
@@ -13098,6 +13755,146 @@ export type ByokAdminControllerPut200 = {
      * @maximum 9007199254740991
      */
   customers: number;
+};
+
+export type CacheControlControllerSettings200 = {
+  /**
+     * ceiling on how long an exact-cache answer is kept, in seconds; null: no cap
+     * @minimum 1
+     * @maximum 2592000
+     * @nullable
+     */
+  maxTtlSeconds: number | null;
+};
+
+export type CacheControlControllerUpdateBody = {
+  /**
+     * ceiling on how long an exact-cache answer is kept, in seconds; null: no cap
+     * @minimum 1
+     * @maximum 2592000
+     * @nullable
+     */
+  maxTtlSeconds: number | null;
+};
+
+export type CacheControlControllerUpdate200 = {
+  /**
+     * ceiling on how long an exact-cache answer is kept, in seconds; null: no cap
+     * @minimum 1
+     * @maximum 2592000
+     * @nullable
+     */
+  maxTtlSeconds: number | null;
+};
+
+export type CacheControlControllerPurgeBody = {
+  /**
+     * @minLength 1
+     * @maxLength 64
+     */
+  projectId?: string;
+  /**
+     * model id or slug
+     * @minLength 1
+     * @maxLength 256
+     */
+  model?: string;
+  /** @pattern ^[A-Za-z0-9._-]{1,64}$ */
+  namespace?: string;
+  /** purge every entry of the organization */
+  all?: true;
+};
+
+export type CacheControlControllerPurge200Purged = {
+  projectId?: string;
+  modelId?: string;
+  namespace?: string;
+};
+
+export type CacheControlControllerPurge200 = {
+  purged: CacheControlControllerPurge200Purged;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  deletedEntries: number;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  seq: number;
+};
+
+/**
+ * when no model has the context for a request: fail (default), drop the oldest turns, or summarize them
+ */
+export type ContextSettingsControllerGet200Overflow = typeof ContextSettingsControllerGet200Overflow[keyof typeof ContextSettingsControllerGet200Overflow];
+
+
+export const ContextSettingsControllerGet200Overflow = {
+  error: 'error',
+  truncate: 'truncate',
+  summarize: 'summarize',
+} as const;
+
+export type ContextSettingsControllerGet200 = {
+  /** when no model has the context for a request: fail (default), drop the oldest turns, or summarize them */
+  overflow: ContextSettingsControllerGet200Overflow;
+  /**
+     * model, alias or combo that writes the summary (summarize only)
+     * @minLength 1
+     * @maxLength 256
+     * @nullable
+     */
+  summaryModel: string | null;
+};
+
+/**
+ * when no model has the context for a request: fail (default), drop the oldest turns, or summarize them
+ */
+export type ContextSettingsControllerUpdateBodyOverflow = typeof ContextSettingsControllerUpdateBodyOverflow[keyof typeof ContextSettingsControllerUpdateBodyOverflow];
+
+
+export const ContextSettingsControllerUpdateBodyOverflow = {
+  error: 'error',
+  truncate: 'truncate',
+  summarize: 'summarize',
+} as const;
+
+export type ContextSettingsControllerUpdateBody = {
+  /** when no model has the context for a request: fail (default), drop the oldest turns, or summarize them */
+  overflow: ContextSettingsControllerUpdateBodyOverflow;
+  /**
+     * model, alias or combo that writes the summary (summarize only)
+     * @minLength 1
+     * @maxLength 256
+     * @nullable
+     */
+  summaryModel: string | null;
+};
+
+/**
+ * when no model has the context for a request: fail (default), drop the oldest turns, or summarize them
+ */
+export type ContextSettingsControllerUpdate200Overflow = typeof ContextSettingsControllerUpdate200Overflow[keyof typeof ContextSettingsControllerUpdate200Overflow];
+
+
+export const ContextSettingsControllerUpdate200Overflow = {
+  error: 'error',
+  truncate: 'truncate',
+  summarize: 'summarize',
+} as const;
+
+export type ContextSettingsControllerUpdate200 = {
+  /** when no model has the context for a request: fail (default), drop the oldest turns, or summarize them */
+  overflow: ContextSettingsControllerUpdate200Overflow;
+  /**
+     * model, alias or combo that writes the summary (summarize only)
+     * @minLength 1
+     * @maxLength 256
+     * @nullable
+     */
+  summaryModel: string | null;
 };
 
 type AwaitedInput<T> = PromiseLike<T> | T;
@@ -27134,6 +27931,346 @@ export function useGuardrailsControllerRemove<TData = Awaited<ReturnType<typeof 
 
 
 
+export type guardrailsControllerStatsResponse200 = {
+  data: GuardrailsControllerStats200
+  status: 200
+}
+
+export type guardrailsControllerStatsResponseSuccess = (guardrailsControllerStatsResponse200) & {
+  headers: Headers;
+};
+;
+
+export type guardrailsControllerStatsResponse = (guardrailsControllerStatsResponseSuccess)
+
+export const getGuardrailsControllerStatsUrl = (orgId: string,
+    params?: GuardrailsControllerStatsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/orgs/${orgId}/guardrails/stats?${stringifiedParams}` : `/api/v1/orgs/${orgId}/guardrails/stats`
+}
+
+export const guardrailsControllerStats = async (orgId: string,
+    params?: GuardrailsControllerStatsParams, options?: Parameters<typeof orvalFetch>[1]): Promise<guardrailsControllerStatsResponse> => {
+
+  return orvalFetch<guardrailsControllerStatsResponse>(getGuardrailsControllerStatsUrl(orgId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGuardrailsControllerStatsMutationKey = () => ['guardrailsControllerStats'] as const;
+
+export const getGuardrailsControllerStatsMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof guardrailsControllerStats>>, TError,GuardrailsControllerStatsMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof guardrailsControllerStats>>, TError,GuardrailsControllerStatsMutationVariables, TContext> => {
+
+const mutationKey = getGuardrailsControllerStatsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof guardrailsControllerStats>>, GuardrailsControllerStatsMutationVariables> = (props) => {
+          const {orgId,params} = props ?? {};
+
+          return  guardrailsControllerStats(orgId,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type GuardrailsControllerStatsMutationResult = NonNullable<Awaited<ReturnType<typeof guardrailsControllerStats>>>
+
+    export type GuardrailsControllerStatsMutationError = unknown
+    export type GuardrailsControllerStatsMutationVariables = {orgId: string;params?: GuardrailsControllerStatsParams}
+
+    export const useGuardrailsControllerStats = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof guardrailsControllerStats>>, TError,GuardrailsControllerStatsMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof guardrailsControllerStats>>,
+        TError,
+        GuardrailsControllerStatsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getGuardrailsControllerStatsMutationOptions(options), queryClient);
+    }
+
+export type guardrailsControllerTightenResponse200 = {
+  data: GuardrailsControllerTighten200
+  status: 200
+}
+
+export type guardrailsControllerTightenResponseSuccess = (guardrailsControllerTightenResponse200) & {
+  headers: Headers;
+};
+;
+
+export type guardrailsControllerTightenResponse = (guardrailsControllerTightenResponseSuccess)
+
+export const getGuardrailsControllerTightenUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/guardrails/${id}/tighten`
+}
+
+export const guardrailsControllerTighten = async (orgId: string,
+    id: string,
+    guardrailsControllerTightenBody: GuardrailsControllerTightenBody, options?: Parameters<typeof orvalFetch>[1]): Promise<guardrailsControllerTightenResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<guardrailsControllerTightenResponse>(getGuardrailsControllerTightenUrl(orgId,id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(guardrailsControllerTightenBody)
+  }
+);}
+
+
+
+
+
+export const getGuardrailsControllerTightenQueryKey = (orgId: string,
+    id: string,
+    guardrailsControllerTightenBody?: GuardrailsControllerTightenBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/guardrails/${id}/tighten`, guardrailsControllerTightenBody
+    ] as const;
+    }
+
+
+export const getGuardrailsControllerTightenQueryOptions = <TData = Awaited<ReturnType<typeof guardrailsControllerTighten>>, TError = unknown>(orgId: string,
+    id: string,
+    guardrailsControllerTightenBody: GuardrailsControllerTightenBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof guardrailsControllerTighten>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGuardrailsControllerTightenQueryKey(orgId,id,guardrailsControllerTightenBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof guardrailsControllerTighten>>> = ({ signal }) => guardrailsControllerTighten(orgId,id,guardrailsControllerTightenBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof guardrailsControllerTighten>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GuardrailsControllerTightenQueryResult = NonNullable<Awaited<ReturnType<typeof guardrailsControllerTighten>>>
+export type GuardrailsControllerTightenQueryError = unknown
+
+
+export function useGuardrailsControllerTighten<TData = Awaited<ReturnType<typeof guardrailsControllerTighten>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    guardrailsControllerTightenBody: GuardrailsControllerTightenBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof guardrailsControllerTighten>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof guardrailsControllerTighten>>,
+          TError,
+          Awaited<ReturnType<typeof guardrailsControllerTighten>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGuardrailsControllerTighten<TData = Awaited<ReturnType<typeof guardrailsControllerTighten>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    guardrailsControllerTightenBody: GuardrailsControllerTightenBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof guardrailsControllerTighten>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof guardrailsControllerTighten>>,
+          TError,
+          Awaited<ReturnType<typeof guardrailsControllerTighten>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGuardrailsControllerTighten<TData = Awaited<ReturnType<typeof guardrailsControllerTighten>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    guardrailsControllerTightenBody: GuardrailsControllerTightenBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof guardrailsControllerTighten>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useGuardrailsControllerTighten<TData = Awaited<ReturnType<typeof guardrailsControllerTighten>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    guardrailsControllerTightenBody: GuardrailsControllerTightenBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof guardrailsControllerTighten>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGuardrailsControllerTightenQueryOptions(orgId,id,guardrailsControllerTightenBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type guardrailsControllerUntightenResponse204 = {
+  data: void
+  status: 204
+}
+
+export type guardrailsControllerUntightenResponseSuccess = (guardrailsControllerUntightenResponse204) & {
+  headers: Headers;
+};
+;
+
+export type guardrailsControllerUntightenResponse = (guardrailsControllerUntightenResponseSuccess)
+
+export const getGuardrailsControllerUntightenUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/guardrails/${id}/tighten`
+}
+
+export const guardrailsControllerUntighten = async (orgId: string,
+    id: string, options?: Parameters<typeof orvalFetch>[1]): Promise<guardrailsControllerUntightenResponse> => {
+
+  return orvalFetch<guardrailsControllerUntightenResponse>(getGuardrailsControllerUntightenUrl(orgId,id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getGuardrailsControllerUntightenQueryKey = (orgId: string,
+    id: string,) => {
+    return [
+    'DELETE', `/api/v1/orgs/${orgId}/guardrails/${id}/tighten`
+    ] as const;
+    }
+
+
+export const getGuardrailsControllerUntightenQueryOptions = <TData = Awaited<ReturnType<typeof guardrailsControllerUntighten>>, TError = unknown>(orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof guardrailsControllerUntighten>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGuardrailsControllerUntightenQueryKey(orgId,id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof guardrailsControllerUntighten>>> = ({ signal }) => guardrailsControllerUntighten(orgId,id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof guardrailsControllerUntighten>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GuardrailsControllerUntightenQueryResult = NonNullable<Awaited<ReturnType<typeof guardrailsControllerUntighten>>>
+export type GuardrailsControllerUntightenQueryError = unknown
+
+
+export function useGuardrailsControllerUntighten<TData = Awaited<ReturnType<typeof guardrailsControllerUntighten>>, TError = unknown>(
+ orgId: string,
+    id: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof guardrailsControllerUntighten>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof guardrailsControllerUntighten>>,
+          TError,
+          Awaited<ReturnType<typeof guardrailsControllerUntighten>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGuardrailsControllerUntighten<TData = Awaited<ReturnType<typeof guardrailsControllerUntighten>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof guardrailsControllerUntighten>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof guardrailsControllerUntighten>>,
+          TError,
+          Awaited<ReturnType<typeof guardrailsControllerUntighten>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGuardrailsControllerUntighten<TData = Awaited<ReturnType<typeof guardrailsControllerUntighten>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof guardrailsControllerUntighten>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useGuardrailsControllerUntighten<TData = Awaited<ReturnType<typeof guardrailsControllerUntighten>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof guardrailsControllerUntighten>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGuardrailsControllerUntightenQueryOptions(orgId,id,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export type guardrailsControllerTestResponse200 = {
   data: GuardrailsControllerTest200
   status: 200
@@ -40108,6 +41245,2795 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       return useMutation(getMcpControllerCallsMutationOptions(options), queryClient);
     }
 
+export type mcpConnectionsControllerMineResponse200 = {
+  data: McpConnectionsControllerMine200Item[]
+  status: 200
+}
+
+export type mcpConnectionsControllerMineResponseSuccess = (mcpConnectionsControllerMineResponse200) & {
+  headers: Headers;
+};
+;
+
+export type mcpConnectionsControllerMineResponse = (mcpConnectionsControllerMineResponseSuccess)
+
+export const getMcpConnectionsControllerMineUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/mcp/connections`
+}
+
+export const mcpConnectionsControllerMine = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpConnectionsControllerMineResponse> => {
+
+  return orvalFetch<mcpConnectionsControllerMineResponse>(getMcpConnectionsControllerMineUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getMcpConnectionsControllerMineMutationKey = () => ['mcpConnectionsControllerMine'] as const;
+
+export const getMcpConnectionsControllerMineMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof mcpConnectionsControllerMine>>, TError,McpConnectionsControllerMineMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof mcpConnectionsControllerMine>>, TError,McpConnectionsControllerMineMutationVariables, TContext> => {
+
+const mutationKey = getMcpConnectionsControllerMineMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof mcpConnectionsControllerMine>>, McpConnectionsControllerMineMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  mcpConnectionsControllerMine(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type McpConnectionsControllerMineMutationResult = NonNullable<Awaited<ReturnType<typeof mcpConnectionsControllerMine>>>
+
+    export type McpConnectionsControllerMineMutationError = unknown
+    export type McpConnectionsControllerMineMutationVariables = {orgId: string}
+
+    export const useMcpConnectionsControllerMine = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof mcpConnectionsControllerMine>>, TError,McpConnectionsControllerMineMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof mcpConnectionsControllerMine>>,
+        TError,
+        McpConnectionsControllerMineMutationVariables,
+        TContext
+      > => {
+      return useMutation(getMcpConnectionsControllerMineMutationOptions(options), queryClient);
+    }
+
+export type mcpConnectionsControllerAuthorizeResponse200 = {
+  data: McpConnectionsControllerAuthorize200
+  status: 200
+}
+
+export type mcpConnectionsControllerAuthorizeResponseSuccess = (mcpConnectionsControllerAuthorizeResponse200) & {
+  headers: Headers;
+};
+;
+
+export type mcpConnectionsControllerAuthorizeResponse = (mcpConnectionsControllerAuthorizeResponseSuccess)
+
+export const getMcpConnectionsControllerAuthorizeUrl = (orgId: string,
+    serverId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/mcp/connections/${serverId}/authorize`
+}
+
+export const mcpConnectionsControllerAuthorize = async (orgId: string,
+    serverId: string,
+    mcpConnectionsControllerAuthorizeBody: McpConnectionsControllerAuthorizeBody, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpConnectionsControllerAuthorizeResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<mcpConnectionsControllerAuthorizeResponse>(getMcpConnectionsControllerAuthorizeUrl(orgId,serverId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(mcpConnectionsControllerAuthorizeBody)
+  }
+);}
+
+
+
+
+
+export const getMcpConnectionsControllerAuthorizeQueryKey = (orgId: string,
+    serverId: string,
+    mcpConnectionsControllerAuthorizeBody?: McpConnectionsControllerAuthorizeBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/mcp/connections/${serverId}/authorize`, mcpConnectionsControllerAuthorizeBody
+    ] as const;
+    }
+
+
+export const getMcpConnectionsControllerAuthorizeQueryOptions = <TData = Awaited<ReturnType<typeof mcpConnectionsControllerAuthorize>>, TError = unknown>(orgId: string,
+    serverId: string,
+    mcpConnectionsControllerAuthorizeBody: McpConnectionsControllerAuthorizeBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerAuthorize>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getMcpConnectionsControllerAuthorizeQueryKey(orgId,serverId,mcpConnectionsControllerAuthorizeBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof mcpConnectionsControllerAuthorize>>> = ({ signal }) => mcpConnectionsControllerAuthorize(orgId,serverId,mcpConnectionsControllerAuthorizeBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && serverId !== null && serverId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerAuthorize>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type McpConnectionsControllerAuthorizeQueryResult = NonNullable<Awaited<ReturnType<typeof mcpConnectionsControllerAuthorize>>>
+export type McpConnectionsControllerAuthorizeQueryError = unknown
+
+
+export function useMcpConnectionsControllerAuthorize<TData = Awaited<ReturnType<typeof mcpConnectionsControllerAuthorize>>, TError = unknown>(
+ orgId: string,
+    serverId: string,
+    mcpConnectionsControllerAuthorizeBody: McpConnectionsControllerAuthorizeBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerAuthorize>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpConnectionsControllerAuthorize>>,
+          TError,
+          Awaited<ReturnType<typeof mcpConnectionsControllerAuthorize>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpConnectionsControllerAuthorize<TData = Awaited<ReturnType<typeof mcpConnectionsControllerAuthorize>>, TError = unknown>(
+ orgId: string,
+    serverId: string,
+    mcpConnectionsControllerAuthorizeBody: McpConnectionsControllerAuthorizeBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerAuthorize>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpConnectionsControllerAuthorize>>,
+          TError,
+          Awaited<ReturnType<typeof mcpConnectionsControllerAuthorize>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpConnectionsControllerAuthorize<TData = Awaited<ReturnType<typeof mcpConnectionsControllerAuthorize>>, TError = unknown>(
+ orgId: string,
+    serverId: string,
+    mcpConnectionsControllerAuthorizeBody: McpConnectionsControllerAuthorizeBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerAuthorize>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useMcpConnectionsControllerAuthorize<TData = Awaited<ReturnType<typeof mcpConnectionsControllerAuthorize>>, TError = unknown>(
+ orgId: string,
+    serverId: string,
+    mcpConnectionsControllerAuthorizeBody: McpConnectionsControllerAuthorizeBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerAuthorize>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getMcpConnectionsControllerAuthorizeQueryOptions(orgId,serverId,mcpConnectionsControllerAuthorizeBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type mcpConnectionsControllerCallbackResponse200 = {
+  data: McpConnectionsControllerCallback200
+  status: 200
+}
+
+export type mcpConnectionsControllerCallbackResponseSuccess = (mcpConnectionsControllerCallbackResponse200) & {
+  headers: Headers;
+};
+;
+
+export type mcpConnectionsControllerCallbackResponse = (mcpConnectionsControllerCallbackResponseSuccess)
+
+export const getMcpConnectionsControllerCallbackUrl = (orgId: string,
+    serverId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/mcp/connections/${serverId}/callback`
+}
+
+export const mcpConnectionsControllerCallback = async (orgId: string,
+    serverId: string,
+    mcpConnectionsControllerCallbackBody: McpConnectionsControllerCallbackBody, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpConnectionsControllerCallbackResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<mcpConnectionsControllerCallbackResponse>(getMcpConnectionsControllerCallbackUrl(orgId,serverId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(mcpConnectionsControllerCallbackBody)
+  }
+);}
+
+
+
+
+
+export const getMcpConnectionsControllerCallbackQueryKey = (orgId: string,
+    serverId: string,
+    mcpConnectionsControllerCallbackBody?: McpConnectionsControllerCallbackBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/mcp/connections/${serverId}/callback`, mcpConnectionsControllerCallbackBody
+    ] as const;
+    }
+
+
+export const getMcpConnectionsControllerCallbackQueryOptions = <TData = Awaited<ReturnType<typeof mcpConnectionsControllerCallback>>, TError = unknown>(orgId: string,
+    serverId: string,
+    mcpConnectionsControllerCallbackBody: McpConnectionsControllerCallbackBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerCallback>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getMcpConnectionsControllerCallbackQueryKey(orgId,serverId,mcpConnectionsControllerCallbackBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof mcpConnectionsControllerCallback>>> = ({ signal }) => mcpConnectionsControllerCallback(orgId,serverId,mcpConnectionsControllerCallbackBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && serverId !== null && serverId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerCallback>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type McpConnectionsControllerCallbackQueryResult = NonNullable<Awaited<ReturnType<typeof mcpConnectionsControllerCallback>>>
+export type McpConnectionsControllerCallbackQueryError = unknown
+
+
+export function useMcpConnectionsControllerCallback<TData = Awaited<ReturnType<typeof mcpConnectionsControllerCallback>>, TError = unknown>(
+ orgId: string,
+    serverId: string,
+    mcpConnectionsControllerCallbackBody: McpConnectionsControllerCallbackBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerCallback>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpConnectionsControllerCallback>>,
+          TError,
+          Awaited<ReturnType<typeof mcpConnectionsControllerCallback>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpConnectionsControllerCallback<TData = Awaited<ReturnType<typeof mcpConnectionsControllerCallback>>, TError = unknown>(
+ orgId: string,
+    serverId: string,
+    mcpConnectionsControllerCallbackBody: McpConnectionsControllerCallbackBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerCallback>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpConnectionsControllerCallback>>,
+          TError,
+          Awaited<ReturnType<typeof mcpConnectionsControllerCallback>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpConnectionsControllerCallback<TData = Awaited<ReturnType<typeof mcpConnectionsControllerCallback>>, TError = unknown>(
+ orgId: string,
+    serverId: string,
+    mcpConnectionsControllerCallbackBody: McpConnectionsControllerCallbackBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerCallback>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useMcpConnectionsControllerCallback<TData = Awaited<ReturnType<typeof mcpConnectionsControllerCallback>>, TError = unknown>(
+ orgId: string,
+    serverId: string,
+    mcpConnectionsControllerCallbackBody: McpConnectionsControllerCallbackBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerCallback>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getMcpConnectionsControllerCallbackQueryOptions(orgId,serverId,mcpConnectionsControllerCallbackBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type mcpConnectionsControllerRevokeResponse204 = {
+  data: void
+  status: 204
+}
+
+export type mcpConnectionsControllerRevokeResponseSuccess = (mcpConnectionsControllerRevokeResponse204) & {
+  headers: Headers;
+};
+;
+
+export type mcpConnectionsControllerRevokeResponse = (mcpConnectionsControllerRevokeResponseSuccess)
+
+export const getMcpConnectionsControllerRevokeUrl = (orgId: string,
+    serverId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/mcp/connections/${serverId}`
+}
+
+export const mcpConnectionsControllerRevoke = async (orgId: string,
+    serverId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpConnectionsControllerRevokeResponse> => {
+
+  return orvalFetch<mcpConnectionsControllerRevokeResponse>(getMcpConnectionsControllerRevokeUrl(orgId,serverId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getMcpConnectionsControllerRevokeQueryKey = (orgId: string,
+    serverId: string,) => {
+    return [
+    'DELETE', `/api/v1/orgs/${orgId}/mcp/connections/${serverId}`
+    ] as const;
+    }
+
+
+export const getMcpConnectionsControllerRevokeQueryOptions = <TData = Awaited<ReturnType<typeof mcpConnectionsControllerRevoke>>, TError = unknown>(orgId: string,
+    serverId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerRevoke>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getMcpConnectionsControllerRevokeQueryKey(orgId,serverId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof mcpConnectionsControllerRevoke>>> = ({ signal }) => mcpConnectionsControllerRevoke(orgId,serverId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && serverId !== null && serverId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerRevoke>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type McpConnectionsControllerRevokeQueryResult = NonNullable<Awaited<ReturnType<typeof mcpConnectionsControllerRevoke>>>
+export type McpConnectionsControllerRevokeQueryError = unknown
+
+
+export function useMcpConnectionsControllerRevoke<TData = Awaited<ReturnType<typeof mcpConnectionsControllerRevoke>>, TError = unknown>(
+ orgId: string,
+    serverId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerRevoke>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpConnectionsControllerRevoke>>,
+          TError,
+          Awaited<ReturnType<typeof mcpConnectionsControllerRevoke>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpConnectionsControllerRevoke<TData = Awaited<ReturnType<typeof mcpConnectionsControllerRevoke>>, TError = unknown>(
+ orgId: string,
+    serverId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerRevoke>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpConnectionsControllerRevoke>>,
+          TError,
+          Awaited<ReturnType<typeof mcpConnectionsControllerRevoke>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpConnectionsControllerRevoke<TData = Awaited<ReturnType<typeof mcpConnectionsControllerRevoke>>, TError = unknown>(
+ orgId: string,
+    serverId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerRevoke>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useMcpConnectionsControllerRevoke<TData = Awaited<ReturnType<typeof mcpConnectionsControllerRevoke>>, TError = unknown>(
+ orgId: string,
+    serverId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerRevoke>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getMcpConnectionsControllerRevokeQueryOptions(orgId,serverId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type mcpConnectionsControllerConnectionsResponse200 = {
+  data: McpConnectionsControllerConnections200Item[]
+  status: 200
+}
+
+export type mcpConnectionsControllerConnectionsResponseSuccess = (mcpConnectionsControllerConnectionsResponse200) & {
+  headers: Headers;
+};
+;
+
+export type mcpConnectionsControllerConnectionsResponse = (mcpConnectionsControllerConnectionsResponseSuccess)
+
+export const getMcpConnectionsControllerConnectionsUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/mcp/servers/${id}/connections`
+}
+
+export const mcpConnectionsControllerConnections = async (orgId: string,
+    id: string, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpConnectionsControllerConnectionsResponse> => {
+
+  return orvalFetch<mcpConnectionsControllerConnectionsResponse>(getMcpConnectionsControllerConnectionsUrl(orgId,id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getMcpConnectionsControllerConnectionsMutationKey = () => ['mcpConnectionsControllerConnections'] as const;
+
+export const getMcpConnectionsControllerConnectionsMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof mcpConnectionsControllerConnections>>, TError,McpConnectionsControllerConnectionsMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof mcpConnectionsControllerConnections>>, TError,McpConnectionsControllerConnectionsMutationVariables, TContext> => {
+
+const mutationKey = getMcpConnectionsControllerConnectionsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof mcpConnectionsControllerConnections>>, McpConnectionsControllerConnectionsMutationVariables> = (props) => {
+          const {orgId,id} = props ?? {};
+
+          return  mcpConnectionsControllerConnections(orgId,id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type McpConnectionsControllerConnectionsMutationResult = NonNullable<Awaited<ReturnType<typeof mcpConnectionsControllerConnections>>>
+
+    export type McpConnectionsControllerConnectionsMutationError = unknown
+    export type McpConnectionsControllerConnectionsMutationVariables = {orgId: string;id: string}
+
+    export const useMcpConnectionsControllerConnections = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof mcpConnectionsControllerConnections>>, TError,McpConnectionsControllerConnectionsMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof mcpConnectionsControllerConnections>>,
+        TError,
+        McpConnectionsControllerConnectionsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getMcpConnectionsControllerConnectionsMutationOptions(options), queryClient);
+    }
+
+export type mcpConnectionsControllerRevokeForResponse204 = {
+  data: void
+  status: 204
+}
+
+export type mcpConnectionsControllerRevokeForResponseSuccess = (mcpConnectionsControllerRevokeForResponse204) & {
+  headers: Headers;
+};
+;
+
+export type mcpConnectionsControllerRevokeForResponse = (mcpConnectionsControllerRevokeForResponseSuccess)
+
+export const getMcpConnectionsControllerRevokeForUrl = (orgId: string,
+    id: string,
+    userId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/mcp/servers/${id}/connections/${userId}`
+}
+
+export const mcpConnectionsControllerRevokeFor = async (orgId: string,
+    id: string,
+    userId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpConnectionsControllerRevokeForResponse> => {
+
+  return orvalFetch<mcpConnectionsControllerRevokeForResponse>(getMcpConnectionsControllerRevokeForUrl(orgId,id,userId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getMcpConnectionsControllerRevokeForQueryKey = (orgId: string,
+    id: string,
+    userId: string,) => {
+    return [
+    'DELETE', `/api/v1/orgs/${orgId}/mcp/servers/${id}/connections/${userId}`
+    ] as const;
+    }
+
+
+export const getMcpConnectionsControllerRevokeForQueryOptions = <TData = Awaited<ReturnType<typeof mcpConnectionsControllerRevokeFor>>, TError = unknown>(orgId: string,
+    id: string,
+    userId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerRevokeFor>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getMcpConnectionsControllerRevokeForQueryKey(orgId,id,userId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof mcpConnectionsControllerRevokeFor>>> = ({ signal }) => mcpConnectionsControllerRevokeFor(orgId,id,userId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined && userId !== null && userId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerRevokeFor>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type McpConnectionsControllerRevokeForQueryResult = NonNullable<Awaited<ReturnType<typeof mcpConnectionsControllerRevokeFor>>>
+export type McpConnectionsControllerRevokeForQueryError = unknown
+
+
+export function useMcpConnectionsControllerRevokeFor<TData = Awaited<ReturnType<typeof mcpConnectionsControllerRevokeFor>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    userId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerRevokeFor>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpConnectionsControllerRevokeFor>>,
+          TError,
+          Awaited<ReturnType<typeof mcpConnectionsControllerRevokeFor>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpConnectionsControllerRevokeFor<TData = Awaited<ReturnType<typeof mcpConnectionsControllerRevokeFor>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    userId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerRevokeFor>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpConnectionsControllerRevokeFor>>,
+          TError,
+          Awaited<ReturnType<typeof mcpConnectionsControllerRevokeFor>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpConnectionsControllerRevokeFor<TData = Awaited<ReturnType<typeof mcpConnectionsControllerRevokeFor>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    userId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerRevokeFor>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useMcpConnectionsControllerRevokeFor<TData = Awaited<ReturnType<typeof mcpConnectionsControllerRevokeFor>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    userId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpConnectionsControllerRevokeFor>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getMcpConnectionsControllerRevokeForQueryOptions(orgId,id,userId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type mcpVirtualServersControllerListResponse200 = {
+  data: McpVirtualServersControllerList200Item[]
+  status: 200
+}
+
+export type mcpVirtualServersControllerListResponseSuccess = (mcpVirtualServersControllerListResponse200) & {
+  headers: Headers;
+};
+;
+
+export type mcpVirtualServersControllerListResponse = (mcpVirtualServersControllerListResponseSuccess)
+
+export const getMcpVirtualServersControllerListUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/mcp/virtual-servers`
+}
+
+export const mcpVirtualServersControllerList = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpVirtualServersControllerListResponse> => {
+
+  return orvalFetch<mcpVirtualServersControllerListResponse>(getMcpVirtualServersControllerListUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getMcpVirtualServersControllerListMutationKey = () => ['mcpVirtualServersControllerList'] as const;
+
+export const getMcpVirtualServersControllerListMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerList>>, TError,McpVirtualServersControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerList>>, TError,McpVirtualServersControllerListMutationVariables, TContext> => {
+
+const mutationKey = getMcpVirtualServersControllerListMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof mcpVirtualServersControllerList>>, McpVirtualServersControllerListMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  mcpVirtualServersControllerList(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type McpVirtualServersControllerListMutationResult = NonNullable<Awaited<ReturnType<typeof mcpVirtualServersControllerList>>>
+
+    export type McpVirtualServersControllerListMutationError = unknown
+    export type McpVirtualServersControllerListMutationVariables = {orgId: string}
+
+    export const useMcpVirtualServersControllerList = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerList>>, TError,McpVirtualServersControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof mcpVirtualServersControllerList>>,
+        TError,
+        McpVirtualServersControllerListMutationVariables,
+        TContext
+      > => {
+      return useMutation(getMcpVirtualServersControllerListMutationOptions(options), queryClient);
+    }
+
+export type mcpVirtualServersControllerCreateResponse200 = {
+  data: McpVirtualServersControllerCreate200
+  status: 200
+}
+
+export type mcpVirtualServersControllerCreateResponseSuccess = (mcpVirtualServersControllerCreateResponse200) & {
+  headers: Headers;
+};
+;
+
+export type mcpVirtualServersControllerCreateResponse = (mcpVirtualServersControllerCreateResponseSuccess)
+
+export const getMcpVirtualServersControllerCreateUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/mcp/virtual-servers`
+}
+
+export const mcpVirtualServersControllerCreate = async (orgId: string,
+    mcpVirtualServersControllerCreateBody: McpVirtualServersControllerCreateBody, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpVirtualServersControllerCreateResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<mcpVirtualServersControllerCreateResponse>(getMcpVirtualServersControllerCreateUrl(orgId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(mcpVirtualServersControllerCreateBody)
+  }
+);}
+
+
+
+
+
+export const getMcpVirtualServersControllerCreateQueryKey = (orgId: string,
+    mcpVirtualServersControllerCreateBody?: McpVirtualServersControllerCreateBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/mcp/virtual-servers`, mcpVirtualServersControllerCreateBody
+    ] as const;
+    }
+
+
+export const getMcpVirtualServersControllerCreateQueryOptions = <TData = Awaited<ReturnType<typeof mcpVirtualServersControllerCreate>>, TError = unknown>(orgId: string,
+    mcpVirtualServersControllerCreateBody: McpVirtualServersControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getMcpVirtualServersControllerCreateQueryKey(orgId,mcpVirtualServersControllerCreateBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof mcpVirtualServersControllerCreate>>> = ({ signal }) => mcpVirtualServersControllerCreate(orgId,mcpVirtualServersControllerCreateBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerCreate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type McpVirtualServersControllerCreateQueryResult = NonNullable<Awaited<ReturnType<typeof mcpVirtualServersControllerCreate>>>
+export type McpVirtualServersControllerCreateQueryError = unknown
+
+
+export function useMcpVirtualServersControllerCreate<TData = Awaited<ReturnType<typeof mcpVirtualServersControllerCreate>>, TError = unknown>(
+ orgId: string,
+    mcpVirtualServersControllerCreateBody: McpVirtualServersControllerCreateBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerCreate>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpVirtualServersControllerCreate>>,
+          TError,
+          Awaited<ReturnType<typeof mcpVirtualServersControllerCreate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpVirtualServersControllerCreate<TData = Awaited<ReturnType<typeof mcpVirtualServersControllerCreate>>, TError = unknown>(
+ orgId: string,
+    mcpVirtualServersControllerCreateBody: McpVirtualServersControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerCreate>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpVirtualServersControllerCreate>>,
+          TError,
+          Awaited<ReturnType<typeof mcpVirtualServersControllerCreate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpVirtualServersControllerCreate<TData = Awaited<ReturnType<typeof mcpVirtualServersControllerCreate>>, TError = unknown>(
+ orgId: string,
+    mcpVirtualServersControllerCreateBody: McpVirtualServersControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useMcpVirtualServersControllerCreate<TData = Awaited<ReturnType<typeof mcpVirtualServersControllerCreate>>, TError = unknown>(
+ orgId: string,
+    mcpVirtualServersControllerCreateBody: McpVirtualServersControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getMcpVirtualServersControllerCreateQueryOptions(orgId,mcpVirtualServersControllerCreateBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type mcpVirtualServersControllerGetResponse200 = {
+  data: McpVirtualServersControllerGet200
+  status: 200
+}
+
+export type mcpVirtualServersControllerGetResponseSuccess = (mcpVirtualServersControllerGetResponse200) & {
+  headers: Headers;
+};
+;
+
+export type mcpVirtualServersControllerGetResponse = (mcpVirtualServersControllerGetResponseSuccess)
+
+export const getMcpVirtualServersControllerGetUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/mcp/virtual-servers/${id}`
+}
+
+export const mcpVirtualServersControllerGet = async (orgId: string,
+    id: string, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpVirtualServersControllerGetResponse> => {
+
+  return orvalFetch<mcpVirtualServersControllerGetResponse>(getMcpVirtualServersControllerGetUrl(orgId,id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getMcpVirtualServersControllerGetMutationKey = () => ['mcpVirtualServersControllerGet'] as const;
+
+export const getMcpVirtualServersControllerGetMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerGet>>, TError,McpVirtualServersControllerGetMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerGet>>, TError,McpVirtualServersControllerGetMutationVariables, TContext> => {
+
+const mutationKey = getMcpVirtualServersControllerGetMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof mcpVirtualServersControllerGet>>, McpVirtualServersControllerGetMutationVariables> = (props) => {
+          const {orgId,id} = props ?? {};
+
+          return  mcpVirtualServersControllerGet(orgId,id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type McpVirtualServersControllerGetMutationResult = NonNullable<Awaited<ReturnType<typeof mcpVirtualServersControllerGet>>>
+
+    export type McpVirtualServersControllerGetMutationError = unknown
+    export type McpVirtualServersControllerGetMutationVariables = {orgId: string;id: string}
+
+    export const useMcpVirtualServersControllerGet = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerGet>>, TError,McpVirtualServersControllerGetMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof mcpVirtualServersControllerGet>>,
+        TError,
+        McpVirtualServersControllerGetMutationVariables,
+        TContext
+      > => {
+      return useMutation(getMcpVirtualServersControllerGetMutationOptions(options), queryClient);
+    }
+
+export type mcpVirtualServersControllerUpdateResponse200 = {
+  data: McpVirtualServersControllerUpdate200
+  status: 200
+}
+
+export type mcpVirtualServersControllerUpdateResponseSuccess = (mcpVirtualServersControllerUpdateResponse200) & {
+  headers: Headers;
+};
+;
+
+export type mcpVirtualServersControllerUpdateResponse = (mcpVirtualServersControllerUpdateResponseSuccess)
+
+export const getMcpVirtualServersControllerUpdateUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/mcp/virtual-servers/${id}`
+}
+
+export const mcpVirtualServersControllerUpdate = async (orgId: string,
+    id: string,
+    mcpVirtualServersControllerUpdateBody: McpVirtualServersControllerUpdateBody, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpVirtualServersControllerUpdateResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<mcpVirtualServersControllerUpdateResponse>(getMcpVirtualServersControllerUpdateUrl(orgId,id),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(mcpVirtualServersControllerUpdateBody)
+  }
+);}
+
+
+
+
+
+export const getMcpVirtualServersControllerUpdateQueryKey = (orgId: string,
+    id: string,
+    mcpVirtualServersControllerUpdateBody?: McpVirtualServersControllerUpdateBody,) => {
+    return [
+    'PATCH', `/api/v1/orgs/${orgId}/mcp/virtual-servers/${id}`, mcpVirtualServersControllerUpdateBody
+    ] as const;
+    }
+
+
+export const getMcpVirtualServersControllerUpdateQueryOptions = <TData = Awaited<ReturnType<typeof mcpVirtualServersControllerUpdate>>, TError = unknown>(orgId: string,
+    id: string,
+    mcpVirtualServersControllerUpdateBody: McpVirtualServersControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getMcpVirtualServersControllerUpdateQueryKey(orgId,id,mcpVirtualServersControllerUpdateBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof mcpVirtualServersControllerUpdate>>> = ({ signal }) => mcpVirtualServersControllerUpdate(orgId,id,mcpVirtualServersControllerUpdateBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerUpdate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type McpVirtualServersControllerUpdateQueryResult = NonNullable<Awaited<ReturnType<typeof mcpVirtualServersControllerUpdate>>>
+export type McpVirtualServersControllerUpdateQueryError = unknown
+
+
+export function useMcpVirtualServersControllerUpdate<TData = Awaited<ReturnType<typeof mcpVirtualServersControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    mcpVirtualServersControllerUpdateBody: McpVirtualServersControllerUpdateBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerUpdate>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpVirtualServersControllerUpdate>>,
+          TError,
+          Awaited<ReturnType<typeof mcpVirtualServersControllerUpdate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpVirtualServersControllerUpdate<TData = Awaited<ReturnType<typeof mcpVirtualServersControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    mcpVirtualServersControllerUpdateBody: McpVirtualServersControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerUpdate>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpVirtualServersControllerUpdate>>,
+          TError,
+          Awaited<ReturnType<typeof mcpVirtualServersControllerUpdate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpVirtualServersControllerUpdate<TData = Awaited<ReturnType<typeof mcpVirtualServersControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    mcpVirtualServersControllerUpdateBody: McpVirtualServersControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useMcpVirtualServersControllerUpdate<TData = Awaited<ReturnType<typeof mcpVirtualServersControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    mcpVirtualServersControllerUpdateBody: McpVirtualServersControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getMcpVirtualServersControllerUpdateQueryOptions(orgId,id,mcpVirtualServersControllerUpdateBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type mcpVirtualServersControllerRemoveResponse204 = {
+  data: void
+  status: 204
+}
+
+export type mcpVirtualServersControllerRemoveResponseSuccess = (mcpVirtualServersControllerRemoveResponse204) & {
+  headers: Headers;
+};
+;
+
+export type mcpVirtualServersControllerRemoveResponse = (mcpVirtualServersControllerRemoveResponseSuccess)
+
+export const getMcpVirtualServersControllerRemoveUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/mcp/virtual-servers/${id}`
+}
+
+export const mcpVirtualServersControllerRemove = async (orgId: string,
+    id: string, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpVirtualServersControllerRemoveResponse> => {
+
+  return orvalFetch<mcpVirtualServersControllerRemoveResponse>(getMcpVirtualServersControllerRemoveUrl(orgId,id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getMcpVirtualServersControllerRemoveQueryKey = (orgId: string,
+    id: string,) => {
+    return [
+    'DELETE', `/api/v1/orgs/${orgId}/mcp/virtual-servers/${id}`
+    ] as const;
+    }
+
+
+export const getMcpVirtualServersControllerRemoveQueryOptions = <TData = Awaited<ReturnType<typeof mcpVirtualServersControllerRemove>>, TError = unknown>(orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerRemove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getMcpVirtualServersControllerRemoveQueryKey(orgId,id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof mcpVirtualServersControllerRemove>>> = ({ signal }) => mcpVirtualServersControllerRemove(orgId,id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerRemove>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type McpVirtualServersControllerRemoveQueryResult = NonNullable<Awaited<ReturnType<typeof mcpVirtualServersControllerRemove>>>
+export type McpVirtualServersControllerRemoveQueryError = unknown
+
+
+export function useMcpVirtualServersControllerRemove<TData = Awaited<ReturnType<typeof mcpVirtualServersControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerRemove>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpVirtualServersControllerRemove>>,
+          TError,
+          Awaited<ReturnType<typeof mcpVirtualServersControllerRemove>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpVirtualServersControllerRemove<TData = Awaited<ReturnType<typeof mcpVirtualServersControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerRemove>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpVirtualServersControllerRemove>>,
+          TError,
+          Awaited<ReturnType<typeof mcpVirtualServersControllerRemove>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpVirtualServersControllerRemove<TData = Awaited<ReturnType<typeof mcpVirtualServersControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerRemove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useMcpVirtualServersControllerRemove<TData = Awaited<ReturnType<typeof mcpVirtualServersControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpVirtualServersControllerRemove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getMcpVirtualServersControllerRemoveQueryOptions(orgId,id,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type mcpToolPoliciesControllerListResponse200 = {
+  data: McpToolPoliciesControllerList200Item[]
+  status: 200
+}
+
+export type mcpToolPoliciesControllerListResponseSuccess = (mcpToolPoliciesControllerListResponse200) & {
+  headers: Headers;
+};
+;
+
+export type mcpToolPoliciesControllerListResponse = (mcpToolPoliciesControllerListResponseSuccess)
+
+export const getMcpToolPoliciesControllerListUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/mcp/policies`
+}
+
+export const mcpToolPoliciesControllerList = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpToolPoliciesControllerListResponse> => {
+
+  return orvalFetch<mcpToolPoliciesControllerListResponse>(getMcpToolPoliciesControllerListUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getMcpToolPoliciesControllerListMutationKey = () => ['mcpToolPoliciesControllerList'] as const;
+
+export const getMcpToolPoliciesControllerListMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerList>>, TError,McpToolPoliciesControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerList>>, TError,McpToolPoliciesControllerListMutationVariables, TContext> => {
+
+const mutationKey = getMcpToolPoliciesControllerListMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof mcpToolPoliciesControllerList>>, McpToolPoliciesControllerListMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  mcpToolPoliciesControllerList(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type McpToolPoliciesControllerListMutationResult = NonNullable<Awaited<ReturnType<typeof mcpToolPoliciesControllerList>>>
+
+    export type McpToolPoliciesControllerListMutationError = unknown
+    export type McpToolPoliciesControllerListMutationVariables = {orgId: string}
+
+    export const useMcpToolPoliciesControllerList = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerList>>, TError,McpToolPoliciesControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof mcpToolPoliciesControllerList>>,
+        TError,
+        McpToolPoliciesControllerListMutationVariables,
+        TContext
+      > => {
+      return useMutation(getMcpToolPoliciesControllerListMutationOptions(options), queryClient);
+    }
+
+export type mcpToolPoliciesControllerCreateResponse200 = {
+  data: McpToolPoliciesControllerCreate200
+  status: 200
+}
+
+export type mcpToolPoliciesControllerCreateResponseSuccess = (mcpToolPoliciesControllerCreateResponse200) & {
+  headers: Headers;
+};
+;
+
+export type mcpToolPoliciesControllerCreateResponse = (mcpToolPoliciesControllerCreateResponseSuccess)
+
+export const getMcpToolPoliciesControllerCreateUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/mcp/policies`
+}
+
+export const mcpToolPoliciesControllerCreate = async (orgId: string,
+    mcpToolPoliciesControllerCreateBody: McpToolPoliciesControllerCreateBody, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpToolPoliciesControllerCreateResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<mcpToolPoliciesControllerCreateResponse>(getMcpToolPoliciesControllerCreateUrl(orgId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(mcpToolPoliciesControllerCreateBody)
+  }
+);}
+
+
+
+
+
+export const getMcpToolPoliciesControllerCreateQueryKey = (orgId: string,
+    mcpToolPoliciesControllerCreateBody?: McpToolPoliciesControllerCreateBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/mcp/policies`, mcpToolPoliciesControllerCreateBody
+    ] as const;
+    }
+
+
+export const getMcpToolPoliciesControllerCreateQueryOptions = <TData = Awaited<ReturnType<typeof mcpToolPoliciesControllerCreate>>, TError = unknown>(orgId: string,
+    mcpToolPoliciesControllerCreateBody: McpToolPoliciesControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getMcpToolPoliciesControllerCreateQueryKey(orgId,mcpToolPoliciesControllerCreateBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof mcpToolPoliciesControllerCreate>>> = ({ signal }) => mcpToolPoliciesControllerCreate(orgId,mcpToolPoliciesControllerCreateBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerCreate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type McpToolPoliciesControllerCreateQueryResult = NonNullable<Awaited<ReturnType<typeof mcpToolPoliciesControllerCreate>>>
+export type McpToolPoliciesControllerCreateQueryError = unknown
+
+
+export function useMcpToolPoliciesControllerCreate<TData = Awaited<ReturnType<typeof mcpToolPoliciesControllerCreate>>, TError = unknown>(
+ orgId: string,
+    mcpToolPoliciesControllerCreateBody: McpToolPoliciesControllerCreateBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerCreate>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpToolPoliciesControllerCreate>>,
+          TError,
+          Awaited<ReturnType<typeof mcpToolPoliciesControllerCreate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpToolPoliciesControllerCreate<TData = Awaited<ReturnType<typeof mcpToolPoliciesControllerCreate>>, TError = unknown>(
+ orgId: string,
+    mcpToolPoliciesControllerCreateBody: McpToolPoliciesControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerCreate>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpToolPoliciesControllerCreate>>,
+          TError,
+          Awaited<ReturnType<typeof mcpToolPoliciesControllerCreate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpToolPoliciesControllerCreate<TData = Awaited<ReturnType<typeof mcpToolPoliciesControllerCreate>>, TError = unknown>(
+ orgId: string,
+    mcpToolPoliciesControllerCreateBody: McpToolPoliciesControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useMcpToolPoliciesControllerCreate<TData = Awaited<ReturnType<typeof mcpToolPoliciesControllerCreate>>, TError = unknown>(
+ orgId: string,
+    mcpToolPoliciesControllerCreateBody: McpToolPoliciesControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getMcpToolPoliciesControllerCreateQueryOptions(orgId,mcpToolPoliciesControllerCreateBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type mcpToolPoliciesControllerEvaluateResponse200 = {
+  data: McpToolPoliciesControllerEvaluate200
+  status: 200
+}
+
+export type mcpToolPoliciesControllerEvaluateResponseSuccess = (mcpToolPoliciesControllerEvaluateResponse200) & {
+  headers: Headers;
+};
+;
+
+export type mcpToolPoliciesControllerEvaluateResponse = (mcpToolPoliciesControllerEvaluateResponseSuccess)
+
+export const getMcpToolPoliciesControllerEvaluateUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/mcp/policies/evaluate`
+}
+
+export const mcpToolPoliciesControllerEvaluate = async (orgId: string,
+    mcpToolPoliciesControllerEvaluateBody: McpToolPoliciesControllerEvaluateBody, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpToolPoliciesControllerEvaluateResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<mcpToolPoliciesControllerEvaluateResponse>(getMcpToolPoliciesControllerEvaluateUrl(orgId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(mcpToolPoliciesControllerEvaluateBody)
+  }
+);}
+
+
+
+
+
+export const getMcpToolPoliciesControllerEvaluateQueryKey = (orgId: string,
+    mcpToolPoliciesControllerEvaluateBody?: McpToolPoliciesControllerEvaluateBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/mcp/policies/evaluate`, mcpToolPoliciesControllerEvaluateBody
+    ] as const;
+    }
+
+
+export const getMcpToolPoliciesControllerEvaluateQueryOptions = <TData = Awaited<ReturnType<typeof mcpToolPoliciesControllerEvaluate>>, TError = unknown>(orgId: string,
+    mcpToolPoliciesControllerEvaluateBody: McpToolPoliciesControllerEvaluateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerEvaluate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getMcpToolPoliciesControllerEvaluateQueryKey(orgId,mcpToolPoliciesControllerEvaluateBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof mcpToolPoliciesControllerEvaluate>>> = ({ signal }) => mcpToolPoliciesControllerEvaluate(orgId,mcpToolPoliciesControllerEvaluateBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerEvaluate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type McpToolPoliciesControllerEvaluateQueryResult = NonNullable<Awaited<ReturnType<typeof mcpToolPoliciesControllerEvaluate>>>
+export type McpToolPoliciesControllerEvaluateQueryError = unknown
+
+
+export function useMcpToolPoliciesControllerEvaluate<TData = Awaited<ReturnType<typeof mcpToolPoliciesControllerEvaluate>>, TError = unknown>(
+ orgId: string,
+    mcpToolPoliciesControllerEvaluateBody: McpToolPoliciesControllerEvaluateBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerEvaluate>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpToolPoliciesControllerEvaluate>>,
+          TError,
+          Awaited<ReturnType<typeof mcpToolPoliciesControllerEvaluate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpToolPoliciesControllerEvaluate<TData = Awaited<ReturnType<typeof mcpToolPoliciesControllerEvaluate>>, TError = unknown>(
+ orgId: string,
+    mcpToolPoliciesControllerEvaluateBody: McpToolPoliciesControllerEvaluateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerEvaluate>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpToolPoliciesControllerEvaluate>>,
+          TError,
+          Awaited<ReturnType<typeof mcpToolPoliciesControllerEvaluate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpToolPoliciesControllerEvaluate<TData = Awaited<ReturnType<typeof mcpToolPoliciesControllerEvaluate>>, TError = unknown>(
+ orgId: string,
+    mcpToolPoliciesControllerEvaluateBody: McpToolPoliciesControllerEvaluateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerEvaluate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useMcpToolPoliciesControllerEvaluate<TData = Awaited<ReturnType<typeof mcpToolPoliciesControllerEvaluate>>, TError = unknown>(
+ orgId: string,
+    mcpToolPoliciesControllerEvaluateBody: McpToolPoliciesControllerEvaluateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerEvaluate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getMcpToolPoliciesControllerEvaluateQueryOptions(orgId,mcpToolPoliciesControllerEvaluateBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type mcpToolPoliciesControllerUpdateResponse200 = {
+  data: McpToolPoliciesControllerUpdate200
+  status: 200
+}
+
+export type mcpToolPoliciesControllerUpdateResponseSuccess = (mcpToolPoliciesControllerUpdateResponse200) & {
+  headers: Headers;
+};
+;
+
+export type mcpToolPoliciesControllerUpdateResponse = (mcpToolPoliciesControllerUpdateResponseSuccess)
+
+export const getMcpToolPoliciesControllerUpdateUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/mcp/policies/${id}`
+}
+
+export const mcpToolPoliciesControllerUpdate = async (orgId: string,
+    id: string,
+    mcpToolPoliciesControllerUpdateBody: McpToolPoliciesControllerUpdateBody, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpToolPoliciesControllerUpdateResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<mcpToolPoliciesControllerUpdateResponse>(getMcpToolPoliciesControllerUpdateUrl(orgId,id),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(mcpToolPoliciesControllerUpdateBody)
+  }
+);}
+
+
+
+
+
+export const getMcpToolPoliciesControllerUpdateQueryKey = (orgId: string,
+    id: string,
+    mcpToolPoliciesControllerUpdateBody?: McpToolPoliciesControllerUpdateBody,) => {
+    return [
+    'PATCH', `/api/v1/orgs/${orgId}/mcp/policies/${id}`, mcpToolPoliciesControllerUpdateBody
+    ] as const;
+    }
+
+
+export const getMcpToolPoliciesControllerUpdateQueryOptions = <TData = Awaited<ReturnType<typeof mcpToolPoliciesControllerUpdate>>, TError = unknown>(orgId: string,
+    id: string,
+    mcpToolPoliciesControllerUpdateBody: McpToolPoliciesControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getMcpToolPoliciesControllerUpdateQueryKey(orgId,id,mcpToolPoliciesControllerUpdateBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof mcpToolPoliciesControllerUpdate>>> = ({ signal }) => mcpToolPoliciesControllerUpdate(orgId,id,mcpToolPoliciesControllerUpdateBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerUpdate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type McpToolPoliciesControllerUpdateQueryResult = NonNullable<Awaited<ReturnType<typeof mcpToolPoliciesControllerUpdate>>>
+export type McpToolPoliciesControllerUpdateQueryError = unknown
+
+
+export function useMcpToolPoliciesControllerUpdate<TData = Awaited<ReturnType<typeof mcpToolPoliciesControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    mcpToolPoliciesControllerUpdateBody: McpToolPoliciesControllerUpdateBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerUpdate>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpToolPoliciesControllerUpdate>>,
+          TError,
+          Awaited<ReturnType<typeof mcpToolPoliciesControllerUpdate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpToolPoliciesControllerUpdate<TData = Awaited<ReturnType<typeof mcpToolPoliciesControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    mcpToolPoliciesControllerUpdateBody: McpToolPoliciesControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerUpdate>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpToolPoliciesControllerUpdate>>,
+          TError,
+          Awaited<ReturnType<typeof mcpToolPoliciesControllerUpdate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpToolPoliciesControllerUpdate<TData = Awaited<ReturnType<typeof mcpToolPoliciesControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    mcpToolPoliciesControllerUpdateBody: McpToolPoliciesControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useMcpToolPoliciesControllerUpdate<TData = Awaited<ReturnType<typeof mcpToolPoliciesControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    mcpToolPoliciesControllerUpdateBody: McpToolPoliciesControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getMcpToolPoliciesControllerUpdateQueryOptions(orgId,id,mcpToolPoliciesControllerUpdateBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type mcpToolPoliciesControllerRemoveResponse204 = {
+  data: void
+  status: 204
+}
+
+export type mcpToolPoliciesControllerRemoveResponseSuccess = (mcpToolPoliciesControllerRemoveResponse204) & {
+  headers: Headers;
+};
+;
+
+export type mcpToolPoliciesControllerRemoveResponse = (mcpToolPoliciesControllerRemoveResponseSuccess)
+
+export const getMcpToolPoliciesControllerRemoveUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/mcp/policies/${id}`
+}
+
+export const mcpToolPoliciesControllerRemove = async (orgId: string,
+    id: string, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpToolPoliciesControllerRemoveResponse> => {
+
+  return orvalFetch<mcpToolPoliciesControllerRemoveResponse>(getMcpToolPoliciesControllerRemoveUrl(orgId,id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getMcpToolPoliciesControllerRemoveQueryKey = (orgId: string,
+    id: string,) => {
+    return [
+    'DELETE', `/api/v1/orgs/${orgId}/mcp/policies/${id}`
+    ] as const;
+    }
+
+
+export const getMcpToolPoliciesControllerRemoveQueryOptions = <TData = Awaited<ReturnType<typeof mcpToolPoliciesControllerRemove>>, TError = unknown>(orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerRemove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getMcpToolPoliciesControllerRemoveQueryKey(orgId,id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof mcpToolPoliciesControllerRemove>>> = ({ signal }) => mcpToolPoliciesControllerRemove(orgId,id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerRemove>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type McpToolPoliciesControllerRemoveQueryResult = NonNullable<Awaited<ReturnType<typeof mcpToolPoliciesControllerRemove>>>
+export type McpToolPoliciesControllerRemoveQueryError = unknown
+
+
+export function useMcpToolPoliciesControllerRemove<TData = Awaited<ReturnType<typeof mcpToolPoliciesControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerRemove>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpToolPoliciesControllerRemove>>,
+          TError,
+          Awaited<ReturnType<typeof mcpToolPoliciesControllerRemove>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpToolPoliciesControllerRemove<TData = Awaited<ReturnType<typeof mcpToolPoliciesControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerRemove>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpToolPoliciesControllerRemove>>,
+          TError,
+          Awaited<ReturnType<typeof mcpToolPoliciesControllerRemove>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpToolPoliciesControllerRemove<TData = Awaited<ReturnType<typeof mcpToolPoliciesControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerRemove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useMcpToolPoliciesControllerRemove<TData = Awaited<ReturnType<typeof mcpToolPoliciesControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolPoliciesControllerRemove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getMcpToolPoliciesControllerRemoveQueryOptions(orgId,id,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type mcpApprovalsControllerListResponse200 = {
+  data: McpApprovalsControllerList200Item[]
+  status: 200
+}
+
+export type mcpApprovalsControllerListResponseSuccess = (mcpApprovalsControllerListResponse200) & {
+  headers: Headers;
+};
+;
+
+export type mcpApprovalsControllerListResponse = (mcpApprovalsControllerListResponseSuccess)
+
+export const getMcpApprovalsControllerListUrl = (orgId: string,
+    params?: McpApprovalsControllerListParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/orgs/${orgId}/mcp/approvals?${stringifiedParams}` : `/api/v1/orgs/${orgId}/mcp/approvals`
+}
+
+export const mcpApprovalsControllerList = async (orgId: string,
+    params?: McpApprovalsControllerListParams, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpApprovalsControllerListResponse> => {
+
+  return orvalFetch<mcpApprovalsControllerListResponse>(getMcpApprovalsControllerListUrl(orgId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getMcpApprovalsControllerListMutationKey = () => ['mcpApprovalsControllerList'] as const;
+
+export const getMcpApprovalsControllerListMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof mcpApprovalsControllerList>>, TError,McpApprovalsControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof mcpApprovalsControllerList>>, TError,McpApprovalsControllerListMutationVariables, TContext> => {
+
+const mutationKey = getMcpApprovalsControllerListMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof mcpApprovalsControllerList>>, McpApprovalsControllerListMutationVariables> = (props) => {
+          const {orgId,params} = props ?? {};
+
+          return  mcpApprovalsControllerList(orgId,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type McpApprovalsControllerListMutationResult = NonNullable<Awaited<ReturnType<typeof mcpApprovalsControllerList>>>
+
+    export type McpApprovalsControllerListMutationError = unknown
+    export type McpApprovalsControllerListMutationVariables = {orgId: string;params?: McpApprovalsControllerListParams}
+
+    export const useMcpApprovalsControllerList = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof mcpApprovalsControllerList>>, TError,McpApprovalsControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof mcpApprovalsControllerList>>,
+        TError,
+        McpApprovalsControllerListMutationVariables,
+        TContext
+      > => {
+      return useMutation(getMcpApprovalsControllerListMutationOptions(options), queryClient);
+    }
+
+export type mcpApprovalsControllerPendingCountResponse200 = {
+  data: McpApprovalsControllerPendingCount200
+  status: 200
+}
+
+export type mcpApprovalsControllerPendingCountResponseSuccess = (mcpApprovalsControllerPendingCountResponse200) & {
+  headers: Headers;
+};
+;
+
+export type mcpApprovalsControllerPendingCountResponse = (mcpApprovalsControllerPendingCountResponseSuccess)
+
+export const getMcpApprovalsControllerPendingCountUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/mcp/approvals/pending-count`
+}
+
+export const mcpApprovalsControllerPendingCount = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpApprovalsControllerPendingCountResponse> => {
+
+  return orvalFetch<mcpApprovalsControllerPendingCountResponse>(getMcpApprovalsControllerPendingCountUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getMcpApprovalsControllerPendingCountMutationKey = () => ['mcpApprovalsControllerPendingCount'] as const;
+
+export const getMcpApprovalsControllerPendingCountMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof mcpApprovalsControllerPendingCount>>, TError,McpApprovalsControllerPendingCountMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof mcpApprovalsControllerPendingCount>>, TError,McpApprovalsControllerPendingCountMutationVariables, TContext> => {
+
+const mutationKey = getMcpApprovalsControllerPendingCountMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof mcpApprovalsControllerPendingCount>>, McpApprovalsControllerPendingCountMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  mcpApprovalsControllerPendingCount(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type McpApprovalsControllerPendingCountMutationResult = NonNullable<Awaited<ReturnType<typeof mcpApprovalsControllerPendingCount>>>
+
+    export type McpApprovalsControllerPendingCountMutationError = unknown
+    export type McpApprovalsControllerPendingCountMutationVariables = {orgId: string}
+
+    export const useMcpApprovalsControllerPendingCount = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof mcpApprovalsControllerPendingCount>>, TError,McpApprovalsControllerPendingCountMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof mcpApprovalsControllerPendingCount>>,
+        TError,
+        McpApprovalsControllerPendingCountMutationVariables,
+        TContext
+      > => {
+      return useMutation(getMcpApprovalsControllerPendingCountMutationOptions(options), queryClient);
+    }
+
+export type mcpApprovalsControllerApproveResponse200 = {
+  data: McpApprovalsControllerApprove200
+  status: 200
+}
+
+export type mcpApprovalsControllerApproveResponseSuccess = (mcpApprovalsControllerApproveResponse200) & {
+  headers: Headers;
+};
+;
+
+export type mcpApprovalsControllerApproveResponse = (mcpApprovalsControllerApproveResponseSuccess)
+
+export const getMcpApprovalsControllerApproveUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/mcp/approvals/${id}/approve`
+}
+
+export const mcpApprovalsControllerApprove = async (orgId: string,
+    id: string,
+    mcpApprovalsControllerApproveBody: McpApprovalsControllerApproveBody, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpApprovalsControllerApproveResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<mcpApprovalsControllerApproveResponse>(getMcpApprovalsControllerApproveUrl(orgId,id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(mcpApprovalsControllerApproveBody)
+  }
+);}
+
+
+
+
+
+export const getMcpApprovalsControllerApproveQueryKey = (orgId: string,
+    id: string,
+    mcpApprovalsControllerApproveBody?: McpApprovalsControllerApproveBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/mcp/approvals/${id}/approve`, mcpApprovalsControllerApproveBody
+    ] as const;
+    }
+
+
+export const getMcpApprovalsControllerApproveQueryOptions = <TData = Awaited<ReturnType<typeof mcpApprovalsControllerApprove>>, TError = unknown>(orgId: string,
+    id: string,
+    mcpApprovalsControllerApproveBody: McpApprovalsControllerApproveBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpApprovalsControllerApprove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getMcpApprovalsControllerApproveQueryKey(orgId,id,mcpApprovalsControllerApproveBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof mcpApprovalsControllerApprove>>> = ({ signal }) => mcpApprovalsControllerApprove(orgId,id,mcpApprovalsControllerApproveBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof mcpApprovalsControllerApprove>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type McpApprovalsControllerApproveQueryResult = NonNullable<Awaited<ReturnType<typeof mcpApprovalsControllerApprove>>>
+export type McpApprovalsControllerApproveQueryError = unknown
+
+
+export function useMcpApprovalsControllerApprove<TData = Awaited<ReturnType<typeof mcpApprovalsControllerApprove>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    mcpApprovalsControllerApproveBody: McpApprovalsControllerApproveBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpApprovalsControllerApprove>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpApprovalsControllerApprove>>,
+          TError,
+          Awaited<ReturnType<typeof mcpApprovalsControllerApprove>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpApprovalsControllerApprove<TData = Awaited<ReturnType<typeof mcpApprovalsControllerApprove>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    mcpApprovalsControllerApproveBody: McpApprovalsControllerApproveBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpApprovalsControllerApprove>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpApprovalsControllerApprove>>,
+          TError,
+          Awaited<ReturnType<typeof mcpApprovalsControllerApprove>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpApprovalsControllerApprove<TData = Awaited<ReturnType<typeof mcpApprovalsControllerApprove>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    mcpApprovalsControllerApproveBody: McpApprovalsControllerApproveBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpApprovalsControllerApprove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useMcpApprovalsControllerApprove<TData = Awaited<ReturnType<typeof mcpApprovalsControllerApprove>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    mcpApprovalsControllerApproveBody: McpApprovalsControllerApproveBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpApprovalsControllerApprove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getMcpApprovalsControllerApproveQueryOptions(orgId,id,mcpApprovalsControllerApproveBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type mcpApprovalsControllerRejectResponse200 = {
+  data: McpApprovalsControllerReject200
+  status: 200
+}
+
+export type mcpApprovalsControllerRejectResponseSuccess = (mcpApprovalsControllerRejectResponse200) & {
+  headers: Headers;
+};
+;
+
+export type mcpApprovalsControllerRejectResponse = (mcpApprovalsControllerRejectResponseSuccess)
+
+export const getMcpApprovalsControllerRejectUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/mcp/approvals/${id}/reject`
+}
+
+export const mcpApprovalsControllerReject = async (orgId: string,
+    id: string,
+    mcpApprovalsControllerRejectBody: McpApprovalsControllerRejectBody, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpApprovalsControllerRejectResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<mcpApprovalsControllerRejectResponse>(getMcpApprovalsControllerRejectUrl(orgId,id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(mcpApprovalsControllerRejectBody)
+  }
+);}
+
+
+
+
+
+export const getMcpApprovalsControllerRejectQueryKey = (orgId: string,
+    id: string,
+    mcpApprovalsControllerRejectBody?: McpApprovalsControllerRejectBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/mcp/approvals/${id}/reject`, mcpApprovalsControllerRejectBody
+    ] as const;
+    }
+
+
+export const getMcpApprovalsControllerRejectQueryOptions = <TData = Awaited<ReturnType<typeof mcpApprovalsControllerReject>>, TError = unknown>(orgId: string,
+    id: string,
+    mcpApprovalsControllerRejectBody: McpApprovalsControllerRejectBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpApprovalsControllerReject>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getMcpApprovalsControllerRejectQueryKey(orgId,id,mcpApprovalsControllerRejectBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof mcpApprovalsControllerReject>>> = ({ signal }) => mcpApprovalsControllerReject(orgId,id,mcpApprovalsControllerRejectBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof mcpApprovalsControllerReject>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type McpApprovalsControllerRejectQueryResult = NonNullable<Awaited<ReturnType<typeof mcpApprovalsControllerReject>>>
+export type McpApprovalsControllerRejectQueryError = unknown
+
+
+export function useMcpApprovalsControllerReject<TData = Awaited<ReturnType<typeof mcpApprovalsControllerReject>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    mcpApprovalsControllerRejectBody: McpApprovalsControllerRejectBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpApprovalsControllerReject>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpApprovalsControllerReject>>,
+          TError,
+          Awaited<ReturnType<typeof mcpApprovalsControllerReject>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpApprovalsControllerReject<TData = Awaited<ReturnType<typeof mcpApprovalsControllerReject>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    mcpApprovalsControllerRejectBody: McpApprovalsControllerRejectBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpApprovalsControllerReject>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpApprovalsControllerReject>>,
+          TError,
+          Awaited<ReturnType<typeof mcpApprovalsControllerReject>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpApprovalsControllerReject<TData = Awaited<ReturnType<typeof mcpApprovalsControllerReject>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    mcpApprovalsControllerRejectBody: McpApprovalsControllerRejectBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpApprovalsControllerReject>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useMcpApprovalsControllerReject<TData = Awaited<ReturnType<typeof mcpApprovalsControllerReject>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    mcpApprovalsControllerRejectBody: McpApprovalsControllerRejectBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpApprovalsControllerReject>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getMcpApprovalsControllerRejectQueryOptions(orgId,id,mcpApprovalsControllerRejectBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type mcpToolLimitsControllerListResponse200 = {
+  data: McpToolLimitsControllerList200Item[]
+  status: 200
+}
+
+export type mcpToolLimitsControllerListResponseSuccess = (mcpToolLimitsControllerListResponse200) & {
+  headers: Headers;
+};
+;
+
+export type mcpToolLimitsControllerListResponse = (mcpToolLimitsControllerListResponseSuccess)
+
+export const getMcpToolLimitsControllerListUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/mcp/tool-limits`
+}
+
+export const mcpToolLimitsControllerList = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpToolLimitsControllerListResponse> => {
+
+  return orvalFetch<mcpToolLimitsControllerListResponse>(getMcpToolLimitsControllerListUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getMcpToolLimitsControllerListMutationKey = () => ['mcpToolLimitsControllerList'] as const;
+
+export const getMcpToolLimitsControllerListMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerList>>, TError,McpToolLimitsControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerList>>, TError,McpToolLimitsControllerListMutationVariables, TContext> => {
+
+const mutationKey = getMcpToolLimitsControllerListMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof mcpToolLimitsControllerList>>, McpToolLimitsControllerListMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  mcpToolLimitsControllerList(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type McpToolLimitsControllerListMutationResult = NonNullable<Awaited<ReturnType<typeof mcpToolLimitsControllerList>>>
+
+    export type McpToolLimitsControllerListMutationError = unknown
+    export type McpToolLimitsControllerListMutationVariables = {orgId: string}
+
+    export const useMcpToolLimitsControllerList = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerList>>, TError,McpToolLimitsControllerListMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof mcpToolLimitsControllerList>>,
+        TError,
+        McpToolLimitsControllerListMutationVariables,
+        TContext
+      > => {
+      return useMutation(getMcpToolLimitsControllerListMutationOptions(options), queryClient);
+    }
+
+export type mcpToolLimitsControllerCreateResponse200 = {
+  data: McpToolLimitsControllerCreate200
+  status: 200
+}
+
+export type mcpToolLimitsControllerCreateResponseSuccess = (mcpToolLimitsControllerCreateResponse200) & {
+  headers: Headers;
+};
+;
+
+export type mcpToolLimitsControllerCreateResponse = (mcpToolLimitsControllerCreateResponseSuccess)
+
+export const getMcpToolLimitsControllerCreateUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/mcp/tool-limits`
+}
+
+export const mcpToolLimitsControllerCreate = async (orgId: string,
+    mcpToolLimitsControllerCreateBody: McpToolLimitsControllerCreateBody, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpToolLimitsControllerCreateResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<mcpToolLimitsControllerCreateResponse>(getMcpToolLimitsControllerCreateUrl(orgId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(mcpToolLimitsControllerCreateBody)
+  }
+);}
+
+
+
+
+
+export const getMcpToolLimitsControllerCreateQueryKey = (orgId: string,
+    mcpToolLimitsControllerCreateBody?: McpToolLimitsControllerCreateBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/mcp/tool-limits`, mcpToolLimitsControllerCreateBody
+    ] as const;
+    }
+
+
+export const getMcpToolLimitsControllerCreateQueryOptions = <TData = Awaited<ReturnType<typeof mcpToolLimitsControllerCreate>>, TError = unknown>(orgId: string,
+    mcpToolLimitsControllerCreateBody: McpToolLimitsControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getMcpToolLimitsControllerCreateQueryKey(orgId,mcpToolLimitsControllerCreateBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof mcpToolLimitsControllerCreate>>> = ({ signal }) => mcpToolLimitsControllerCreate(orgId,mcpToolLimitsControllerCreateBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerCreate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type McpToolLimitsControllerCreateQueryResult = NonNullable<Awaited<ReturnType<typeof mcpToolLimitsControllerCreate>>>
+export type McpToolLimitsControllerCreateQueryError = unknown
+
+
+export function useMcpToolLimitsControllerCreate<TData = Awaited<ReturnType<typeof mcpToolLimitsControllerCreate>>, TError = unknown>(
+ orgId: string,
+    mcpToolLimitsControllerCreateBody: McpToolLimitsControllerCreateBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerCreate>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpToolLimitsControllerCreate>>,
+          TError,
+          Awaited<ReturnType<typeof mcpToolLimitsControllerCreate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpToolLimitsControllerCreate<TData = Awaited<ReturnType<typeof mcpToolLimitsControllerCreate>>, TError = unknown>(
+ orgId: string,
+    mcpToolLimitsControllerCreateBody: McpToolLimitsControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerCreate>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpToolLimitsControllerCreate>>,
+          TError,
+          Awaited<ReturnType<typeof mcpToolLimitsControllerCreate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpToolLimitsControllerCreate<TData = Awaited<ReturnType<typeof mcpToolLimitsControllerCreate>>, TError = unknown>(
+ orgId: string,
+    mcpToolLimitsControllerCreateBody: McpToolLimitsControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useMcpToolLimitsControllerCreate<TData = Awaited<ReturnType<typeof mcpToolLimitsControllerCreate>>, TError = unknown>(
+ orgId: string,
+    mcpToolLimitsControllerCreateBody: McpToolLimitsControllerCreateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerCreate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getMcpToolLimitsControllerCreateQueryOptions(orgId,mcpToolLimitsControllerCreateBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type mcpToolLimitsControllerUpdateResponse200 = {
+  data: McpToolLimitsControllerUpdate200
+  status: 200
+}
+
+export type mcpToolLimitsControllerUpdateResponseSuccess = (mcpToolLimitsControllerUpdateResponse200) & {
+  headers: Headers;
+};
+;
+
+export type mcpToolLimitsControllerUpdateResponse = (mcpToolLimitsControllerUpdateResponseSuccess)
+
+export const getMcpToolLimitsControllerUpdateUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/mcp/tool-limits/${id}`
+}
+
+export const mcpToolLimitsControllerUpdate = async (orgId: string,
+    id: string,
+    mcpToolLimitsControllerUpdateBody: McpToolLimitsControllerUpdateBody, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpToolLimitsControllerUpdateResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<mcpToolLimitsControllerUpdateResponse>(getMcpToolLimitsControllerUpdateUrl(orgId,id),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(mcpToolLimitsControllerUpdateBody)
+  }
+);}
+
+
+
+
+
+export const getMcpToolLimitsControllerUpdateQueryKey = (orgId: string,
+    id: string,
+    mcpToolLimitsControllerUpdateBody?: McpToolLimitsControllerUpdateBody,) => {
+    return [
+    'PATCH', `/api/v1/orgs/${orgId}/mcp/tool-limits/${id}`, mcpToolLimitsControllerUpdateBody
+    ] as const;
+    }
+
+
+export const getMcpToolLimitsControllerUpdateQueryOptions = <TData = Awaited<ReturnType<typeof mcpToolLimitsControllerUpdate>>, TError = unknown>(orgId: string,
+    id: string,
+    mcpToolLimitsControllerUpdateBody: McpToolLimitsControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getMcpToolLimitsControllerUpdateQueryKey(orgId,id,mcpToolLimitsControllerUpdateBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof mcpToolLimitsControllerUpdate>>> = ({ signal }) => mcpToolLimitsControllerUpdate(orgId,id,mcpToolLimitsControllerUpdateBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerUpdate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type McpToolLimitsControllerUpdateQueryResult = NonNullable<Awaited<ReturnType<typeof mcpToolLimitsControllerUpdate>>>
+export type McpToolLimitsControllerUpdateQueryError = unknown
+
+
+export function useMcpToolLimitsControllerUpdate<TData = Awaited<ReturnType<typeof mcpToolLimitsControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    mcpToolLimitsControllerUpdateBody: McpToolLimitsControllerUpdateBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerUpdate>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpToolLimitsControllerUpdate>>,
+          TError,
+          Awaited<ReturnType<typeof mcpToolLimitsControllerUpdate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpToolLimitsControllerUpdate<TData = Awaited<ReturnType<typeof mcpToolLimitsControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    mcpToolLimitsControllerUpdateBody: McpToolLimitsControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerUpdate>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpToolLimitsControllerUpdate>>,
+          TError,
+          Awaited<ReturnType<typeof mcpToolLimitsControllerUpdate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpToolLimitsControllerUpdate<TData = Awaited<ReturnType<typeof mcpToolLimitsControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    mcpToolLimitsControllerUpdateBody: McpToolLimitsControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useMcpToolLimitsControllerUpdate<TData = Awaited<ReturnType<typeof mcpToolLimitsControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    id: string,
+    mcpToolLimitsControllerUpdateBody: McpToolLimitsControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getMcpToolLimitsControllerUpdateQueryOptions(orgId,id,mcpToolLimitsControllerUpdateBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type mcpToolLimitsControllerRemoveResponse204 = {
+  data: void
+  status: 204
+}
+
+export type mcpToolLimitsControllerRemoveResponseSuccess = (mcpToolLimitsControllerRemoveResponse204) & {
+  headers: Headers;
+};
+;
+
+export type mcpToolLimitsControllerRemoveResponse = (mcpToolLimitsControllerRemoveResponseSuccess)
+
+export const getMcpToolLimitsControllerRemoveUrl = (orgId: string,
+    id: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/mcp/tool-limits/${id}`
+}
+
+export const mcpToolLimitsControllerRemove = async (orgId: string,
+    id: string, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpToolLimitsControllerRemoveResponse> => {
+
+  return orvalFetch<mcpToolLimitsControllerRemoveResponse>(getMcpToolLimitsControllerRemoveUrl(orgId,id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getMcpToolLimitsControllerRemoveQueryKey = (orgId: string,
+    id: string,) => {
+    return [
+    'DELETE', `/api/v1/orgs/${orgId}/mcp/tool-limits/${id}`
+    ] as const;
+    }
+
+
+export const getMcpToolLimitsControllerRemoveQueryOptions = <TData = Awaited<ReturnType<typeof mcpToolLimitsControllerRemove>>, TError = unknown>(orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerRemove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getMcpToolLimitsControllerRemoveQueryKey(orgId,id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof mcpToolLimitsControllerRemove>>> = ({ signal }) => mcpToolLimitsControllerRemove(orgId,id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerRemove>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type McpToolLimitsControllerRemoveQueryResult = NonNullable<Awaited<ReturnType<typeof mcpToolLimitsControllerRemove>>>
+export type McpToolLimitsControllerRemoveQueryError = unknown
+
+
+export function useMcpToolLimitsControllerRemove<TData = Awaited<ReturnType<typeof mcpToolLimitsControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerRemove>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpToolLimitsControllerRemove>>,
+          TError,
+          Awaited<ReturnType<typeof mcpToolLimitsControllerRemove>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpToolLimitsControllerRemove<TData = Awaited<ReturnType<typeof mcpToolLimitsControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerRemove>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof mcpToolLimitsControllerRemove>>,
+          TError,
+          Awaited<ReturnType<typeof mcpToolLimitsControllerRemove>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useMcpToolLimitsControllerRemove<TData = Awaited<ReturnType<typeof mcpToolLimitsControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerRemove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useMcpToolLimitsControllerRemove<TData = Awaited<ReturnType<typeof mcpToolLimitsControllerRemove>>, TError = unknown>(
+ orgId: string,
+    id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerRemove>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getMcpToolLimitsControllerRemoveQueryOptions(orgId,id,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type mcpToolLimitsControllerCostsResponse200 = {
+  data: McpToolLimitsControllerCosts200
+  status: 200
+}
+
+export type mcpToolLimitsControllerCostsResponseSuccess = (mcpToolLimitsControllerCostsResponse200) & {
+  headers: Headers;
+};
+;
+
+export type mcpToolLimitsControllerCostsResponse = (mcpToolLimitsControllerCostsResponseSuccess)
+
+export const getMcpToolLimitsControllerCostsUrl = (orgId: string,
+    params?: McpToolLimitsControllerCostsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/orgs/${orgId}/mcp/tool-costs?${stringifiedParams}` : `/api/v1/orgs/${orgId}/mcp/tool-costs`
+}
+
+export const mcpToolLimitsControllerCosts = async (orgId: string,
+    params?: McpToolLimitsControllerCostsParams, options?: Parameters<typeof orvalFetch>[1]): Promise<mcpToolLimitsControllerCostsResponse> => {
+
+  return orvalFetch<mcpToolLimitsControllerCostsResponse>(getMcpToolLimitsControllerCostsUrl(orgId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getMcpToolLimitsControllerCostsMutationKey = () => ['mcpToolLimitsControllerCosts'] as const;
+
+export const getMcpToolLimitsControllerCostsMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerCosts>>, TError,McpToolLimitsControllerCostsMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerCosts>>, TError,McpToolLimitsControllerCostsMutationVariables, TContext> => {
+
+const mutationKey = getMcpToolLimitsControllerCostsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof mcpToolLimitsControllerCosts>>, McpToolLimitsControllerCostsMutationVariables> = (props) => {
+          const {orgId,params} = props ?? {};
+
+          return  mcpToolLimitsControllerCosts(orgId,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type McpToolLimitsControllerCostsMutationResult = NonNullable<Awaited<ReturnType<typeof mcpToolLimitsControllerCosts>>>
+
+    export type McpToolLimitsControllerCostsMutationError = unknown
+    export type McpToolLimitsControllerCostsMutationVariables = {orgId: string;params?: McpToolLimitsControllerCostsParams}
+
+    export const useMcpToolLimitsControllerCosts = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof mcpToolLimitsControllerCosts>>, TError,McpToolLimitsControllerCostsMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof mcpToolLimitsControllerCosts>>,
+        TError,
+        McpToolLimitsControllerCostsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getMcpToolLimitsControllerCostsMutationOptions(options), queryClient);
+    }
+
 export type agentProfilesControllerListResponse200 = {
   data: AgentProfilesControllerList200Item[]
   status: 200
@@ -50709,6 +54635,550 @@ export function useByokAdminControllerPut<TData = Awaited<ReturnType<typeof byok
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getByokAdminControllerPutQueryOptions(orgId,byokAdminControllerPutBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type cacheControlControllerSettingsResponse200 = {
+  data: CacheControlControllerSettings200
+  status: 200
+}
+
+export type cacheControlControllerSettingsResponseSuccess = (cacheControlControllerSettingsResponse200) & {
+  headers: Headers;
+};
+;
+
+export type cacheControlControllerSettingsResponse = (cacheControlControllerSettingsResponseSuccess)
+
+export const getCacheControlControllerSettingsUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/cache/settings`
+}
+
+export const cacheControlControllerSettings = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<cacheControlControllerSettingsResponse> => {
+
+  return orvalFetch<cacheControlControllerSettingsResponse>(getCacheControlControllerSettingsUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getCacheControlControllerSettingsMutationKey = () => ['cacheControlControllerSettings'] as const;
+
+export const getCacheControlControllerSettingsMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cacheControlControllerSettings>>, TError,CacheControlControllerSettingsMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof cacheControlControllerSettings>>, TError,CacheControlControllerSettingsMutationVariables, TContext> => {
+
+const mutationKey = getCacheControlControllerSettingsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof cacheControlControllerSettings>>, CacheControlControllerSettingsMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  cacheControlControllerSettings(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CacheControlControllerSettingsMutationResult = NonNullable<Awaited<ReturnType<typeof cacheControlControllerSettings>>>
+
+    export type CacheControlControllerSettingsMutationError = unknown
+    export type CacheControlControllerSettingsMutationVariables = {orgId: string}
+
+    export const useCacheControlControllerSettings = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cacheControlControllerSettings>>, TError,CacheControlControllerSettingsMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof cacheControlControllerSettings>>,
+        TError,
+        CacheControlControllerSettingsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCacheControlControllerSettingsMutationOptions(options), queryClient);
+    }
+
+export type cacheControlControllerUpdateResponse200 = {
+  data: CacheControlControllerUpdate200
+  status: 200
+}
+
+export type cacheControlControllerUpdateResponseSuccess = (cacheControlControllerUpdateResponse200) & {
+  headers: Headers;
+};
+;
+
+export type cacheControlControllerUpdateResponse = (cacheControlControllerUpdateResponseSuccess)
+
+export const getCacheControlControllerUpdateUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/cache/settings`
+}
+
+export const cacheControlControllerUpdate = async (orgId: string,
+    cacheControlControllerUpdateBody: CacheControlControllerUpdateBody, options?: Parameters<typeof orvalFetch>[1]): Promise<cacheControlControllerUpdateResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<cacheControlControllerUpdateResponse>(getCacheControlControllerUpdateUrl(orgId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(cacheControlControllerUpdateBody)
+  }
+);}
+
+
+
+
+
+export const getCacheControlControllerUpdateQueryKey = (orgId: string,
+    cacheControlControllerUpdateBody?: CacheControlControllerUpdateBody,) => {
+    return [
+    'PUT', `/api/v1/orgs/${orgId}/cache/settings`, cacheControlControllerUpdateBody
+    ] as const;
+    }
+
+
+export const getCacheControlControllerUpdateQueryOptions = <TData = Awaited<ReturnType<typeof cacheControlControllerUpdate>>, TError = unknown>(orgId: string,
+    cacheControlControllerUpdateBody: CacheControlControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof cacheControlControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getCacheControlControllerUpdateQueryKey(orgId,cacheControlControllerUpdateBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof cacheControlControllerUpdate>>> = ({ signal }) => cacheControlControllerUpdate(orgId,cacheControlControllerUpdateBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof cacheControlControllerUpdate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type CacheControlControllerUpdateQueryResult = NonNullable<Awaited<ReturnType<typeof cacheControlControllerUpdate>>>
+export type CacheControlControllerUpdateQueryError = unknown
+
+
+export function useCacheControlControllerUpdate<TData = Awaited<ReturnType<typeof cacheControlControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    cacheControlControllerUpdateBody: CacheControlControllerUpdateBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof cacheControlControllerUpdate>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof cacheControlControllerUpdate>>,
+          TError,
+          Awaited<ReturnType<typeof cacheControlControllerUpdate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCacheControlControllerUpdate<TData = Awaited<ReturnType<typeof cacheControlControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    cacheControlControllerUpdateBody: CacheControlControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof cacheControlControllerUpdate>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof cacheControlControllerUpdate>>,
+          TError,
+          Awaited<ReturnType<typeof cacheControlControllerUpdate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCacheControlControllerUpdate<TData = Awaited<ReturnType<typeof cacheControlControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    cacheControlControllerUpdateBody: CacheControlControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof cacheControlControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useCacheControlControllerUpdate<TData = Awaited<ReturnType<typeof cacheControlControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    cacheControlControllerUpdateBody: CacheControlControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof cacheControlControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getCacheControlControllerUpdateQueryOptions(orgId,cacheControlControllerUpdateBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type cacheControlControllerPurgeResponse200 = {
+  data: CacheControlControllerPurge200
+  status: 200
+}
+
+export type cacheControlControllerPurgeResponseSuccess = (cacheControlControllerPurgeResponse200) & {
+  headers: Headers;
+};
+;
+
+export type cacheControlControllerPurgeResponse = (cacheControlControllerPurgeResponseSuccess)
+
+export const getCacheControlControllerPurgeUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/cache/purge`
+}
+
+export const cacheControlControllerPurge = async (orgId: string,
+    cacheControlControllerPurgeBody: CacheControlControllerPurgeBody, options?: Parameters<typeof orvalFetch>[1]): Promise<cacheControlControllerPurgeResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<cacheControlControllerPurgeResponse>(getCacheControlControllerPurgeUrl(orgId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(cacheControlControllerPurgeBody)
+  }
+);}
+
+
+
+
+
+export const getCacheControlControllerPurgeQueryKey = (orgId: string,
+    cacheControlControllerPurgeBody?: CacheControlControllerPurgeBody,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/cache/purge`, cacheControlControllerPurgeBody
+    ] as const;
+    }
+
+
+export const getCacheControlControllerPurgeQueryOptions = <TData = Awaited<ReturnType<typeof cacheControlControllerPurge>>, TError = unknown>(orgId: string,
+    cacheControlControllerPurgeBody: CacheControlControllerPurgeBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof cacheControlControllerPurge>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getCacheControlControllerPurgeQueryKey(orgId,cacheControlControllerPurgeBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof cacheControlControllerPurge>>> = ({ signal }) => cacheControlControllerPurge(orgId,cacheControlControllerPurgeBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof cacheControlControllerPurge>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type CacheControlControllerPurgeQueryResult = NonNullable<Awaited<ReturnType<typeof cacheControlControllerPurge>>>
+export type CacheControlControllerPurgeQueryError = unknown
+
+
+export function useCacheControlControllerPurge<TData = Awaited<ReturnType<typeof cacheControlControllerPurge>>, TError = unknown>(
+ orgId: string,
+    cacheControlControllerPurgeBody: CacheControlControllerPurgeBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof cacheControlControllerPurge>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof cacheControlControllerPurge>>,
+          TError,
+          Awaited<ReturnType<typeof cacheControlControllerPurge>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCacheControlControllerPurge<TData = Awaited<ReturnType<typeof cacheControlControllerPurge>>, TError = unknown>(
+ orgId: string,
+    cacheControlControllerPurgeBody: CacheControlControllerPurgeBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof cacheControlControllerPurge>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof cacheControlControllerPurge>>,
+          TError,
+          Awaited<ReturnType<typeof cacheControlControllerPurge>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCacheControlControllerPurge<TData = Awaited<ReturnType<typeof cacheControlControllerPurge>>, TError = unknown>(
+ orgId: string,
+    cacheControlControllerPurgeBody: CacheControlControllerPurgeBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof cacheControlControllerPurge>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useCacheControlControllerPurge<TData = Awaited<ReturnType<typeof cacheControlControllerPurge>>, TError = unknown>(
+ orgId: string,
+    cacheControlControllerPurgeBody: CacheControlControllerPurgeBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof cacheControlControllerPurge>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getCacheControlControllerPurgeQueryOptions(orgId,cacheControlControllerPurgeBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type contextSettingsControllerGetResponse200 = {
+  data: ContextSettingsControllerGet200
+  status: 200
+}
+
+export type contextSettingsControllerGetResponseSuccess = (contextSettingsControllerGetResponse200) & {
+  headers: Headers;
+};
+;
+
+export type contextSettingsControllerGetResponse = (contextSettingsControllerGetResponseSuccess)
+
+export const getContextSettingsControllerGetUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/context/settings`
+}
+
+export const contextSettingsControllerGet = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<contextSettingsControllerGetResponse> => {
+
+  return orvalFetch<contextSettingsControllerGetResponse>(getContextSettingsControllerGetUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getContextSettingsControllerGetMutationKey = () => ['contextSettingsControllerGet'] as const;
+
+export const getContextSettingsControllerGetMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof contextSettingsControllerGet>>, TError,ContextSettingsControllerGetMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof contextSettingsControllerGet>>, TError,ContextSettingsControllerGetMutationVariables, TContext> => {
+
+const mutationKey = getContextSettingsControllerGetMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof contextSettingsControllerGet>>, ContextSettingsControllerGetMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  contextSettingsControllerGet(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ContextSettingsControllerGetMutationResult = NonNullable<Awaited<ReturnType<typeof contextSettingsControllerGet>>>
+
+    export type ContextSettingsControllerGetMutationError = unknown
+    export type ContextSettingsControllerGetMutationVariables = {orgId: string}
+
+    export const useContextSettingsControllerGet = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof contextSettingsControllerGet>>, TError,ContextSettingsControllerGetMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof contextSettingsControllerGet>>,
+        TError,
+        ContextSettingsControllerGetMutationVariables,
+        TContext
+      > => {
+      return useMutation(getContextSettingsControllerGetMutationOptions(options), queryClient);
+    }
+
+export type contextSettingsControllerUpdateResponse200 = {
+  data: ContextSettingsControllerUpdate200
+  status: 200
+}
+
+export type contextSettingsControllerUpdateResponseSuccess = (contextSettingsControllerUpdateResponse200) & {
+  headers: Headers;
+};
+;
+
+export type contextSettingsControllerUpdateResponse = (contextSettingsControllerUpdateResponseSuccess)
+
+export const getContextSettingsControllerUpdateUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/context/settings`
+}
+
+export const contextSettingsControllerUpdate = async (orgId: string,
+    contextSettingsControllerUpdateBody: ContextSettingsControllerUpdateBody, options?: Parameters<typeof orvalFetch>[1]): Promise<contextSettingsControllerUpdateResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return orvalFetch<contextSettingsControllerUpdateResponse>(getContextSettingsControllerUpdateUrl(orgId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(contextSettingsControllerUpdateBody)
+  }
+);}
+
+
+
+
+
+export const getContextSettingsControllerUpdateQueryKey = (orgId: string,
+    contextSettingsControllerUpdateBody?: ContextSettingsControllerUpdateBody,) => {
+    return [
+    'PUT', `/api/v1/orgs/${orgId}/context/settings`, contextSettingsControllerUpdateBody
+    ] as const;
+    }
+
+
+export const getContextSettingsControllerUpdateQueryOptions = <TData = Awaited<ReturnType<typeof contextSettingsControllerUpdate>>, TError = unknown>(orgId: string,
+    contextSettingsControllerUpdateBody: ContextSettingsControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof contextSettingsControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getContextSettingsControllerUpdateQueryKey(orgId,contextSettingsControllerUpdateBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof contextSettingsControllerUpdate>>> = ({ signal }) => contextSettingsControllerUpdate(orgId,contextSettingsControllerUpdateBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof contextSettingsControllerUpdate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ContextSettingsControllerUpdateQueryResult = NonNullable<Awaited<ReturnType<typeof contextSettingsControllerUpdate>>>
+export type ContextSettingsControllerUpdateQueryError = unknown
+
+
+export function useContextSettingsControllerUpdate<TData = Awaited<ReturnType<typeof contextSettingsControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    contextSettingsControllerUpdateBody: ContextSettingsControllerUpdateBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof contextSettingsControllerUpdate>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof contextSettingsControllerUpdate>>,
+          TError,
+          Awaited<ReturnType<typeof contextSettingsControllerUpdate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useContextSettingsControllerUpdate<TData = Awaited<ReturnType<typeof contextSettingsControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    contextSettingsControllerUpdateBody: ContextSettingsControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof contextSettingsControllerUpdate>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof contextSettingsControllerUpdate>>,
+          TError,
+          Awaited<ReturnType<typeof contextSettingsControllerUpdate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useContextSettingsControllerUpdate<TData = Awaited<ReturnType<typeof contextSettingsControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    contextSettingsControllerUpdateBody: ContextSettingsControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof contextSettingsControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useContextSettingsControllerUpdate<TData = Awaited<ReturnType<typeof contextSettingsControllerUpdate>>, TError = unknown>(
+ orgId: string,
+    contextSettingsControllerUpdateBody: ContextSettingsControllerUpdateBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof contextSettingsControllerUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getContextSettingsControllerUpdateQueryOptions(orgId,contextSettingsControllerUpdateBody,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
