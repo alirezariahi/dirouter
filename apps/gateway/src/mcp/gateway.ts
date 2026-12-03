@@ -1271,6 +1271,17 @@ export class McpGateway {
   }
 }
 
+/**
+ * The browser origins of settings that may each hold one URL or a comma-separated list (as
+ * DASHBOARD_ORIGIN does), for `allowedOrigins`.
+ */
+export function originList(...settings: (string | undefined)[]): string[] {
+  return settings
+    .flatMap((setting) => (setting ?? '').split(','))
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+}
+
 /** The serialized origin of a URL or an `Origin` header (`scheme://host[:port]`), or undefined. */
 function normalizedOrigin(value: string): string | undefined {
   try {

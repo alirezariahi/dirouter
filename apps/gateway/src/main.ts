@@ -21,6 +21,7 @@ import { storageFromEnv } from './jobs/blobs.js';
 import { buildGateway } from './server.js';
 import { UsageSink } from './usage-sink.js';
 import { McpCallSink } from './mcp/call-sink.js';
+import { originList } from './mcp/gateway.js';
 import { BodySink } from './body-capture.js';
 import { OtlpLogBuffer } from './otlp-export.js';
 import { LivePublisher } from './live.js';
@@ -39,7 +40,7 @@ const env = loadEnvOrExit(
     CONTROL_API_URL: z.string().optional(),
     /**
      * Browser origins allowed to call the MCP endpoints (DNS rebinding protection): the dashboard,
-     * the portal and a comma-separated list; none by default.
+     * the portal and a list; each may be comma-separated (as DASHBOARD_ORIGIN is). None by default.
      */
     PUBLIC_DASHBOARD_URL: z.string().optional(),
     PUBLIC_PORTAL_URL: z.string().optional(),
@@ -205,13 +206,11 @@ const gateway = buildGateway({
     maxSessions: env.REALTIME_MAX_SESSIONS,
   },
   ...(env.CONTROL_API_URL ? { controlApiUrl: env.CONTROL_API_URL } : {}),
-  mcpAllowedOrigins: [
-    env.PUBLIC_DASHBOARD_URL ?? '',
-    env.PUBLIC_PORTAL_URL ?? '',
-    ...env.MCP_ALLOWED_ORIGINS.split(','),
-  ]
-    .map((origin) => origin.trim())
-    .filter(Boolean),
+  mcpAllowedOrigins: originList(
+    env.PUBLIC_DASHBOARD_URL,
+    env.PUBLIC_PORTAL_URL,
+    env.MCP_ALLOWED_ORIGINS,
+  ),
   ...(env.INTERNAL_TOKEN ? { internalToken: env.INTERNAL_TOKEN } : {}),
   // Separate connection with offline queue disabled: during a Valkey outage commands fail immediately and the local limiter takes over.
   ...(env.VALKEY_URL

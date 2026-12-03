@@ -165,6 +165,10 @@ services:
       INTERNAL_TOKEN: ${INTERNAL_TOKEN}
       CONTROL_API_URL: http://control-api:3000
       DATA_DIR: /repo/.data/gateway
+      # The dashboard and portal over both schemes may call /mcp from the browser.
+      PUBLIC_DASHBOARD_URL: https://app.${DOMAIN:-localhost}
+      PUBLIC_PORTAL_URL: http://portal.${DOMAIN:-localhost}
+      MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-http://app.${DOMAIN:-localhost},https://portal.${DOMAIN:-localhost}}
       # The reference provider plugin is on in development (card 21.2).
       PLUGINS_DIR: /repo/plugins
       PLUGINS_ENABLED: ${PLUGINS_ENABLED:-workers-ai}

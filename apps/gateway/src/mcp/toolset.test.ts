@@ -6,6 +6,7 @@ import { encrypt, generateKey, parseKeyring } from '@dirouter/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { type Controls, KEYS, type McpKit, ORG, SERVERS, startMcpKit } from '../testing/mcp-kit.js';
+import { originList } from './gateway.js';
 
 const devTools = {
   id: 'vs-dev',
@@ -267,7 +268,12 @@ describe('the Origin of browser requests (DNS rebinding)', () => {
 
   beforeAll(async () => {
     kit = await startMcpKit(controls, {
-      mcpAllowedOrigins: ['https://app.example.com/', 'http://localhost:5173'],
+      // As deployments set them: the dashboard's origins may be a list (DASHBOARD_ORIGIN).
+      mcpAllowedOrigins: originList(
+        'https://app.example.com/,https://app.example.org',
+        undefined,
+        ' http://localhost:5173 ',
+      ),
     });
   });
   afterAll(async () => {
@@ -293,6 +299,7 @@ describe('the Origin of browser requests (DNS rebinding)', () => {
     for (const path of ['/mcp', PATH]) {
       expect((await post(path)).status).toBe(200);
       expect((await post(path, 'https://app.example.com')).status).toBe(200);
+      expect((await post(path, 'https://app.example.org')).status).toBe(200);
       expect((await post(path, 'http://localhost:5173')).status).toBe(200);
     }
   });

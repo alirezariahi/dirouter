@@ -62,6 +62,8 @@ gateway:
     minAvailable: 1
   shutdownDrainMs: 30000
   shutdownReadyDelayMs: 5000
+  # Browser origins, comma-separated, that may call /mcp besides the dashboard and the portal.
+  mcpAllowedOrigins: ''
 
 controlApi:
   replicas: 2

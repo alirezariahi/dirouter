@@ -201,6 +201,11 @@ services:
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:?INTERNAL_TOKEN is required}
       CONTROL_API_URL: http://control-api:3000
       DATA_DIR: /data
+      # Browser origins allowed to call /mcp (DNS rebinding protection): the dashboard, the
+      # portal and MCP_ALLOWED_ORIGINS; a request without Origin (an MCP client) is not affected.
+      PUBLIC_DASHBOARD_URL: ${DASHBOARD_ORIGIN:-https://app.${DOMAIN:-localhost}}
+      PUBLIC_PORTAL_URL: ${PUBLIC_PORTAL_URL:-https://portal.${DOMAIN:-localhost}}
+      MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
       # Provider plugins (card 21.2): none load unless named in PLUGINS_ENABLED.
       PLUGINS_DIR: /plugins
       PLUGINS_ENABLED: ${PLUGINS_ENABLED:-}

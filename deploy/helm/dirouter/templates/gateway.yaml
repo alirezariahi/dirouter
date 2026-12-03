@@ -35,6 +35,10 @@ spec:
             - { name: VALKEY_URL, value: {{ include "dirouter.valkeyUrl" . | quote }} }
             - { name: CONTROL_API_URL, value: 'http://{{ $full }}-control-api:3000' }
             - { name: DATA_DIR, value: /data }
+            # Browser origins allowed to call /mcp (DNS rebinding protection): dashboard, portal, list.
+            - { name: PUBLIC_DASHBOARD_URL, value: 'https://{{ include "dirouter.host" (dict "ctx" $ "name" "app") }}' }
+            - { name: PUBLIC_PORTAL_URL, value: 'https://{{ include "dirouter.host" (dict "ctx" $ "name" "portal") }}' }
+            - { name: MCP_ALLOWED_ORIGINS, value: {{ $v.mcpAllowedOrigins | default "" | quote }} }
             - { name: SHUTDOWN_DRAIN_MS, value: {{ $v.shutdownDrainMs | quote }} }
             - { name: SHUTDOWN_READY_DELAY_MS, value: {{ $v.shutdownReadyDelayMs | quote }} }
           readinessProbe:
