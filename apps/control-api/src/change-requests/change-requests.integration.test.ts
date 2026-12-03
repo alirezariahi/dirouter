@@ -163,8 +163,42 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('change requests over HTTP', () =>
     });
     expect(audit.map((a) => a.action)).toEqual([
       'change_request.created',
+      'change_request.approved',
       'change_request.applied',
     ]);
+  });
+
+  it('an approval whose audit row is refused leaves the request pending and unapplied', async () => {
+    const db = app.get(PrismaService).client;
+    const victim = (await call('POST', 'providers', { name: 'Kept', type: 'openai' })).json<{
+      id: string;
+    }>().id;
+    const pending = await call('DELETE', `providers/${victim}`);
+    expect(pending.statusCode).toBe(202);
+    const requestId = pending.json<{ changeRequest: { id: string } }>().changeRequest.id;
+    await db.$executeRawUnsafe(`
+      CREATE OR REPLACE FUNCTION cr_fail_audit() RETURNS trigger AS $$
+      BEGIN
+        IF NEW.action = 'change_request.approved' THEN RAISE EXCEPTION 'audit write refused'; END IF;
+        RETURN NEW;
+      END $$ LANGUAGE plpgsql`);
+    await db.$executeRawUnsafe(
+      'CREATE TRIGGER cr_fail_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION cr_fail_audit()',
+    );
+    try {
+      expect((await as('admin', 'POST', `change-requests/${requestId}/approve`)).statusCode).toBe(
+        500,
+      );
+    } finally {
+      await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS cr_fail_audit ON audit_logs');
+      await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS cr_fail_audit()');
+    }
+    expect((await db.changeRequest.findUniqueOrThrow({ where: { id: requestId } })).status).toBe(
+      'PENDING',
+    );
+    expect((await call('GET', `providers/${victim}`)).statusCode).toBe(200);
+    // The requester withdraws it, so later tests start without a pending request.
+    expect((await call('POST', `change-requests/${requestId}/reject`)).statusCode).toBe(200);
   });
 
   it('role changes run as the approver, with every rule of the operation', async () => {

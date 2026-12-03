@@ -189,9 +189,18 @@ export class ChangeRequestsService {
       throw new ForbiddenError('forbidden', {
         message: `Approving this change needs the ${operation.permission} permission`,
       });
-    // The claim commits on its own before the operation runs, so a request is never applied twice;
-    // the operation writes its own change and audit row in its own transactions.
-    await this.#decide(this.db, row, ctx, 'APPLIED');
+    // The claim and the approver's decision commit together, before the operation runs, so a
+    // request is never applied twice and the approval is on record whatever happens next. The
+    // operation writes its own change and audit row in its own transactions; `applied` or
+    // `failed` below records its outcome.
+    await this.db.$transaction(async (tx) => {
+      await this.#decide(tx, row, ctx, 'APPLIED');
+      await this.#audit(tx, ctx, 'change_request.approved', id, {
+        kind: row.kind,
+        summary: row.summary,
+        requestedById: row.requestedById,
+      });
+    });
     try {
       await operation.apply(ctx, row.payload as never);
     } catch (error) {
