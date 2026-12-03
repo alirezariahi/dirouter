@@ -57,7 +57,7 @@ function assertGatewayIntegrationList() {
       if (entry.isDirectory()) walk(path);
       else if (
         /\.test\.ts$/.test(entry.name) &&
-        readFileSync(path, 'utf8').includes('process.env.INTEGRATION_')
+        /process\.env\.INTEGRATION_[A-Z]/.test(readFileSync(path, 'utf8'))
       ) {
         const name = relative(app, path);
         if (!listed.has(name)) missing.push(name);
