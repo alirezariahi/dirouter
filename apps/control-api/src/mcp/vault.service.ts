@@ -38,6 +38,7 @@ import {
 import { Inject, Injectable } from '@nestjs/common';
 
 import { checkOutboundUrl } from '../alerts/alert-url.js';
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { TokenService } from '../auth/crypto.js';
 import { appOrigins, onAppOrigin } from '../common/app-origins.js';
 import { SessionsService } from '../auth/sessions.service.js';
@@ -146,19 +147,8 @@ export class McpVaultService {
     };
   }
 
-  async #audit(ctx: OrgContext, action: string, serverId: string, diff?: object) {
-    await this.#db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: ctx.organizationId,
-        actorUserId: ctx.userId,
-        ...(ctx.ip ? { ip: ctx.ip } : {}),
-        action,
-        targetType: 'mcp_server',
-        targetId: serverId,
-        ...(diff ? { diff } : {}),
-      },
-    });
+  #audit(db: AuditClient, ctx: OrgContext, action: string, serverId: string, diff?: object) {
+    return recordAudit(db, ctx, { action, targetType: 'mcp_server', targetId: serverId, diff });
   }
 
   /** Where a user connects a server: the portal for customers, the dashboard for operators. */
@@ -320,18 +310,21 @@ export class McpVaultService {
       status: 'connected',
       lastRefreshedAt: null,
     };
-    const saved = await this.#db.mcpUserConnection.upsert({
-      where: { serverId_userId: { serverId, userId: ctx.userId } },
-      create: {
-        id: prefixedId('mcu'),
-        organizationId: ctx.organizationId,
-        serverId,
-        userId: ctx.userId,
-        ...data,
-      },
-      update: data,
+    const saved = await this.#db.$transaction(async (tx) => {
+      const upserted = await tx.mcpUserConnection.upsert({
+        where: { serverId_userId: { serverId, userId: ctx.userId } },
+        create: {
+          id: prefixedId('mcu'),
+          organizationId: ctx.organizationId,
+          serverId,
+          userId: ctx.userId,
+          ...data,
+        },
+        update: data,
+      });
+      await this.#audit(tx, ctx, 'mcp_connection.connected', serverId, { userId: ctx.userId });
+      return upserted;
     });
-    await this.#audit(ctx, 'mcp_connection.connected', serverId, { userId: ctx.userId });
     return this.#view(row, saved);
   }
 
@@ -346,14 +339,16 @@ export class McpVaultService {
         const row = await tx.mcpUserConnection.findFirst({
           where: { serverId, userId, organizationId: ctx.organizationId },
         });
-        if (row) await tx.mcpUserConnection.delete({ where: { id: row.id } });
+        if (row) {
+          await tx.mcpUserConnection.delete({ where: { id: row.id } });
+          await this.#audit(tx, ctx, 'mcp_connection.revoked', serverId, { userId });
+        }
         return row;
       },
       { timeout: 30_000, maxWait: 10_000 },
     );
     if (!connection) throw new DiRouterError('not_found', { message: 'no such connection' });
     await this.#revokeAtServer(ctx.organizationId, serverId, connection);
-    await this.#audit(ctx, 'mcp_connection.revoked', serverId, { userId });
   }
 
   /**

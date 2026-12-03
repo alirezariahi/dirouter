@@ -4,9 +4,10 @@
  * written by `summaryModel` (`summarize`). It reaches the gateway on every key of the
  * organization with the next config snapshot.
  */
-import { DiRouterError, prefixedId } from '@dirouter/shared';
+import { DiRouterError } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { recordAudit } from '../audit/record-audit.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
 import { SnapshotService } from '../snapshot/snapshot.service.js';
@@ -47,21 +48,17 @@ export class ContextSettingsService {
         message: 'summarize needs a summaryModel',
         param: 'summaryModel',
       });
-    await this.db.organization.update({
-      where: { id: org.organizationId },
-      data: { contextOverflow: input.overflow, contextSummaryModel: input.summaryModel },
-    });
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: org.organizationId,
-        actorUserId: org.userId,
-        ...(org.ip ? { ip: org.ip } : {}),
+    await this.db.$transaction(async (tx) => {
+      await tx.organization.update({
+        where: { id: org.organizationId },
+        data: { contextOverflow: input.overflow, contextSummaryModel: input.summaryModel },
+      });
+      await recordAudit(tx, org, {
         action: 'context.settings_updated',
         targetType: 'organization',
         targetId: org.organizationId,
         diff: { overflow: input.overflow, summaryModel: input.summaryModel },
-      },
+      });
     });
     this.snapshots.schedule('context settings updated', 0);
     return this.get(org);

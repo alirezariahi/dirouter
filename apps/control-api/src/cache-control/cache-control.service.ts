@@ -6,9 +6,10 @@
  * deletes the matching semantic cache entries (card 13.2); those have no namespace (a namespaced
  * request never uses the semantic cache), so a namespace purge leaves them alone.
  */
-import { DiRouterError, prefixedId, purgeExactCache } from '@dirouter/shared';
+import { DiRouterError, purgeExactCache } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import { ValkeyService } from '../infra/valkey.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
@@ -35,18 +36,12 @@ export class CacheControlService {
     return this.prisma.client;
   }
 
-  async #audit(org: OrgContext, action: string, diff: object) {
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: org.organizationId,
-        actorUserId: org.userId,
-        ...(org.ip ? { ip: org.ip } : {}),
-        action,
-        targetType: 'cache',
-        targetId: org.organizationId,
-        diff,
-      },
+  #audit(db: AuditClient, org: OrgContext, action: string, diff: object) {
+    return recordAudit(db, org, {
+      action,
+      targetType: 'cache',
+      targetId: org.organizationId,
+      diff,
     });
   }
 
@@ -60,11 +55,13 @@ export class CacheControlService {
   }
 
   async updateSettings(org: OrgContext, input: { maxTtlSeconds: number | null }) {
-    await this.db.organization.update({
-      where: { id: org.organizationId },
-      data: { cacheMaxTtlSeconds: input.maxTtlSeconds },
+    await this.db.$transaction(async (tx) => {
+      await tx.organization.update({
+        where: { id: org.organizationId },
+        data: { cacheMaxTtlSeconds: input.maxTtlSeconds },
+      });
+      await this.#audit(tx, org, 'cache.settings_updated', { maxTtlSeconds: input.maxTtlSeconds });
     });
-    await this.#audit(org, 'cache.settings_updated', { maxTtlSeconds: input.maxTtlSeconds });
     this.snapshots.schedule('cache settings updated', 0);
     return this.settings(org);
   }
@@ -126,14 +123,16 @@ export class CacheControlService {
           modelId,
         });
       } catch {
-        await this.#audit(org, 'cache.purged', { ...purge, deleted: result.deleted });
+        // No transaction: the purge already happened in Valkey and cannot be rolled back.
+        await this.#audit(this.db, org, 'cache.purged', { ...purge, deleted: result.deleted });
         throw new DiRouterError('service_unavailable', {
           message:
             'The exact cache was purged, but the semantic cache store is unavailable; retry the purge',
         });
       }
     }
-    await this.#audit(org, 'cache.purged', {
+    // No transaction: the purge happened in Valkey and the semantic store, nothing to roll back.
+    await this.#audit(this.db, org, 'cache.purged', {
       ...purge,
       deleted: result.deleted,
       semanticDeleted,

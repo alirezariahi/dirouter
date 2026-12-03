@@ -9,6 +9,7 @@ import { type ToolPolicyInput, ToolPolicyEngine, toolConditionProblem } from '@d
 import { DiRouterError, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
 import { SnapshotService } from '../snapshot/snapshot.service.js';
@@ -64,19 +65,8 @@ export class McpToolPoliciesService {
     return this.prisma.client;
   }
 
-  async #audit(ctx: OrgContext, action: string, targetId: string, diff?: object) {
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: ctx.organizationId,
-        actorUserId: ctx.userId,
-        ...(ctx.ip ? { ip: ctx.ip } : {}),
-        action,
-        targetType: 'mcp_tool_policy',
-        targetId,
-        ...(diff ? { diff } : {}),
-      },
-    });
+  #audit(db: AuditClient, ctx: OrgContext, action: string, targetId: string, diff?: object) {
+    return recordAudit(db, ctx, { action, targetType: 'mcp_tool_policy', targetId, diff });
   }
 
   async #load(ctx: OrgContext, id: string) {
@@ -116,26 +106,29 @@ export class McpToolPoliciesService {
       orderBy: { priority: 'desc' },
       select: { priority: true },
     });
-    const row = await this.db.mcpToolPolicy.create({
-      data: {
-        id: prefixedId('mtp'),
-        organizationId: ctx.organizationId,
-        name: input.name,
-        enabled: input.enabled ?? true,
-        priority: input.priority ?? (last ? last.priority + 10 : 10),
-        mode: input.mode ?? 'enforce',
-        effect: input.effect,
-        condition: input.condition,
-        message: input.message ?? null,
-        approvalTimeoutSeconds: input.approvalTimeoutSeconds ?? null,
-        approvalChannelIds: [...new Set(input.approvalChannelIds ?? [])],
-      },
-    });
-    await this.#audit(ctx, 'mcp_tool_policy.created', row.id, {
-      name: row.name,
-      mode: row.mode,
-      effect: row.effect,
-      condition: row.condition,
+    const row = await this.db.$transaction(async (tx) => {
+      const created = await tx.mcpToolPolicy.create({
+        data: {
+          id: prefixedId('mtp'),
+          organizationId: ctx.organizationId,
+          name: input.name,
+          enabled: input.enabled ?? true,
+          priority: input.priority ?? (last ? last.priority + 10 : 10),
+          mode: input.mode ?? 'enforce',
+          effect: input.effect,
+          condition: input.condition,
+          message: input.message ?? null,
+          approvalTimeoutSeconds: input.approvalTimeoutSeconds ?? null,
+          approvalChannelIds: [...new Set(input.approvalChannelIds ?? [])],
+        },
+      });
+      await this.#audit(tx, ctx, 'mcp_tool_policy.created', created.id, {
+        name: created.name,
+        mode: created.mode,
+        effect: created.effect,
+        condition: created.condition,
+      });
+      return created;
     });
     this.snapshots.schedule('tool policy created', 0);
     return toolPolicyView(row);
@@ -145,34 +138,39 @@ export class McpToolPoliciesService {
     await this.#load(ctx, id);
     if (patch.condition !== undefined) assertCondition(patch.condition);
     await this.#assertChannels(ctx, patch.approvalChannelIds);
-    const row = await this.db.mcpToolPolicy.update({
-      where: { id },
-      data: {
-        ...(patch.name !== undefined ? { name: patch.name } : {}),
-        ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
-        ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
-        ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
-        ...(patch.effect !== undefined ? { effect: patch.effect } : {}),
-        ...(patch.condition !== undefined ? { condition: patch.condition } : {}),
-        ...(patch.message !== undefined ? { message: patch.message } : {}),
-        ...(patch.approvalTimeoutSeconds !== undefined
-          ? { approvalTimeoutSeconds: patch.approvalTimeoutSeconds }
-          : {}),
-        ...(patch.approvalChannelIds !== undefined
-          ? { approvalChannelIds: [...new Set(patch.approvalChannelIds)] }
-          : {}),
-      },
+    const row = await this.db.$transaction(async (tx) => {
+      const updated = await tx.mcpToolPolicy.update({
+        where: { id },
+        data: {
+          ...(patch.name !== undefined ? { name: patch.name } : {}),
+          ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+          ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+          ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
+          ...(patch.effect !== undefined ? { effect: patch.effect } : {}),
+          ...(patch.condition !== undefined ? { condition: patch.condition } : {}),
+          ...(patch.message !== undefined ? { message: patch.message } : {}),
+          ...(patch.approvalTimeoutSeconds !== undefined
+            ? { approvalTimeoutSeconds: patch.approvalTimeoutSeconds }
+            : {}),
+          ...(patch.approvalChannelIds !== undefined
+            ? { approvalChannelIds: [...new Set(patch.approvalChannelIds)] }
+            : {}),
+        },
+      });
+      // Switching between log-only and enforcing is what an auditor looks for: keep the values.
+      await this.#audit(tx, ctx, 'mcp_tool_policy.updated', id, patch);
+      return updated;
     });
-    // Switching between log-only and enforcing is what an auditor looks for: keep the values.
-    await this.#audit(ctx, 'mcp_tool_policy.updated', id, patch);
     this.snapshots.schedule('tool policy updated', 0);
     return toolPolicyView(row);
   }
 
   async remove(ctx: OrgContext, id: string) {
     await this.#load(ctx, id);
-    await this.db.mcpToolPolicy.delete({ where: { id } });
-    await this.#audit(ctx, 'mcp_tool_policy.deleted', id);
+    await this.db.$transaction(async (tx) => {
+      await tx.mcpToolPolicy.delete({ where: { id } });
+      await this.#audit(tx, ctx, 'mcp_tool_policy.deleted', id);
+    });
     this.snapshots.schedule('tool policy deleted', 0);
   }
 

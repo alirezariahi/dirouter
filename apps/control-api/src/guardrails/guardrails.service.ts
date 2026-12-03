@@ -37,6 +37,7 @@ import {
 import { Inject, Injectable } from '@nestjs/common';
 
 import { checkOutboundUrl, type UrlPolicyOptions } from '../alerts/alert-url.js';
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { ENV, type Env } from '../env.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import { ValkeyService } from '../infra/valkey.service.js';
@@ -272,29 +273,32 @@ export class GuardrailsService {
         ? `whsec_${randomBytes(24).toString('base64url')}`
         : undefined;
     const secret = input.secret || generated;
-    const row = await this.db.client.guardrailPolicy.create({
-      data: {
-        id,
-        organizationId: org.organizationId,
-        name: input.name,
-        enabled: input.enabled ?? true,
-        stage: input.stage ?? 'both',
-        type: input.type,
-        action: input.action ?? 'block',
-        mode: input.mode ?? 'enforce',
-        baseline: input.baseline ?? false,
-        config: (input.config ?? {}) as Prisma.InputJsonValue,
-        ...(input.message ? { message: input.message } : {}),
-        ...(input.virtualKeyId ? { virtualKeyId: input.virtualKeyId } : {}),
-        ...(input.projectId ? { projectId: input.projectId } : {}),
-        ...(secret ? { secretEnc: this.#seal(id, secret) } : {}),
-      },
-    });
-    await this.audit(org, 'guardrail.created', id, {
-      name: row.name,
-      type: row.type,
-      ...(row.baseline ? { baseline: true } : {}),
-      ...(row.mode !== 'enforce' ? { mode: row.mode } : {}),
+    const row = await this.db.client.$transaction(async (tx) => {
+      const created = await tx.guardrailPolicy.create({
+        data: {
+          id,
+          organizationId: org.organizationId,
+          name: input.name,
+          enabled: input.enabled ?? true,
+          stage: input.stage ?? 'both',
+          type: input.type,
+          action: input.action ?? 'block',
+          mode: input.mode ?? 'enforce',
+          baseline: input.baseline ?? false,
+          config: (input.config ?? {}) as Prisma.InputJsonValue,
+          ...(input.message ? { message: input.message } : {}),
+          ...(input.virtualKeyId ? { virtualKeyId: input.virtualKeyId } : {}),
+          ...(input.projectId ? { projectId: input.projectId } : {}),
+          ...(secret ? { secretEnc: this.#seal(id, secret) } : {}),
+        },
+      });
+      await this.#audit(tx, org, 'guardrail.created', id, {
+        name: created.name,
+        type: created.type,
+        ...(created.baseline ? { baseline: true } : {}),
+        ...(created.mode !== 'enforce' ? { mode: created.mode } : {}),
+      });
+      return created;
     });
     void this.snapshots.rebuild('guardrail created').catch(() => undefined);
     return view(row, generated ? { secret: generated } : {});
@@ -326,34 +330,37 @@ export class GuardrailsService {
         ? `whsec_${randomBytes(24).toString('base64url')}`
         : undefined;
     const secret = patch.secret ?? generated;
-    const row = await this.db.client.guardrailPolicy.update({
-      where: { id },
-      data: {
-        ...(patch.name !== undefined ? { name: patch.name } : {}),
-        ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
-        ...(patch.stage !== undefined ? { stage: patch.stage } : {}),
-        ...(patch.type !== undefined ? { type: patch.type } : {}),
-        ...(patch.action !== undefined ? { action: patch.action } : {}),
-        ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
-        ...(patch.baseline !== undefined ? { baseline: patch.baseline } : {}),
-        ...(patch.config !== undefined ? { config: patch.config as Prisma.InputJsonValue } : {}),
-        ...(patch.message !== undefined ? { message: patch.message } : {}),
-        ...(patch.virtualKeyId !== undefined ? { virtualKeyId: patch.virtualKeyId || null } : {}),
-        ...(patch.projectId !== undefined ? { projectId: patch.projectId || null } : {}),
-        ...(secret !== undefined
-          ? { secretEnc: secret === '' ? null : this.#seal(id, secret) }
-          : {}),
-      },
-    });
     const { secret: _secret, ...fields } = patch;
-    await this.audit(org, 'guardrail.updated', id, {
-      fields: Object.keys(patch),
-      ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
-      ...(Object.keys(fields).length < Object.keys(patch).length
-        ? { secret: 'changed' }
-        : generated
-          ? { secret: 'generated' }
-          : {}),
+    const row = await this.db.client.$transaction(async (tx) => {
+      const updated = await tx.guardrailPolicy.update({
+        where: { id },
+        data: {
+          ...(patch.name !== undefined ? { name: patch.name } : {}),
+          ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+          ...(patch.stage !== undefined ? { stage: patch.stage } : {}),
+          ...(patch.type !== undefined ? { type: patch.type } : {}),
+          ...(patch.action !== undefined ? { action: patch.action } : {}),
+          ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
+          ...(patch.baseline !== undefined ? { baseline: patch.baseline } : {}),
+          ...(patch.config !== undefined ? { config: patch.config as Prisma.InputJsonValue } : {}),
+          ...(patch.message !== undefined ? { message: patch.message } : {}),
+          ...(patch.virtualKeyId !== undefined ? { virtualKeyId: patch.virtualKeyId || null } : {}),
+          ...(patch.projectId !== undefined ? { projectId: patch.projectId || null } : {}),
+          ...(secret !== undefined
+            ? { secretEnc: secret === '' ? null : this.#seal(id, secret) }
+            : {}),
+        },
+      });
+      await this.#audit(tx, org, 'guardrail.updated', id, {
+        fields: Object.keys(patch),
+        ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
+        ...(Object.keys(fields).length < Object.keys(patch).length
+          ? { secret: 'changed' }
+          : generated
+            ? { secret: 'generated' }
+            : {}),
+      });
+      return updated;
     });
     void this.snapshots.rebuild('guardrail updated').catch(() => undefined);
     return view(row, generated ? { secret: generated } : {});
@@ -361,8 +368,10 @@ export class GuardrailsService {
 
   async remove(org: OrgContext, id: string) {
     await this.owned(org, id);
-    await this.db.client.guardrailPolicy.delete({ where: { id } });
-    await this.audit(org, 'guardrail.deleted', id);
+    await this.db.client.$transaction(async (tx) => {
+      await tx.guardrailPolicy.delete({ where: { id } });
+      await this.#audit(tx, org, 'guardrail.deleted', id);
+    });
     void this.snapshots.rebuild('guardrail deleted').catch(() => undefined);
   }
 
@@ -396,12 +405,15 @@ export class GuardrailsService {
       action: input.action ?? null,
       mode: input.mode === 'enforce' ? 'enforce' : null,
     };
-    const row = await this.db.client.guardrailBaselineOverride.upsert({
-      where: { organizationId_policyId: { organizationId: org.organizationId, policyId: id } },
-      create: { organizationId: org.organizationId, policyId: id, ...data },
-      update: data,
+    const row = await this.db.client.$transaction(async (tx) => {
+      const upserted = await tx.guardrailBaselineOverride.upsert({
+        where: { organizationId_policyId: { organizationId: org.organizationId, policyId: id } },
+        create: { organizationId: org.organizationId, policyId: id, ...data },
+        update: data,
+      });
+      await this.#audit(tx, org, 'guardrail.baseline_tightened', id, data);
+      return upserted;
     });
-    await this.audit(org, 'guardrail.baseline_tightened', id, data);
     void this.snapshots.rebuild('guardrail baseline tightened').catch(() => undefined);
     return { policyId: id, action: row.action, mode: row.mode };
   }
@@ -409,10 +421,12 @@ export class GuardrailsService {
   /** Back to the baseline as the operator set it (never below it). */
   async loosenToBaseline(org: OrgContext, id: string) {
     await this.#baseline(id);
-    await this.db.client.guardrailBaselineOverride.deleteMany({
-      where: { organizationId: org.organizationId, policyId: id },
+    await this.db.client.$transaction(async (tx) => {
+      await tx.guardrailBaselineOverride.deleteMany({
+        where: { organizationId: org.organizationId, policyId: id },
+      });
+      await this.#audit(tx, org, 'guardrail.baseline_override_removed', id);
     });
-    await this.audit(org, 'guardrail.baseline_override_removed', id);
     void this.snapshots.rebuild('guardrail baseline override removed').catch(() => undefined);
   }
 
@@ -530,18 +544,7 @@ export class GuardrailsService {
     });
   }
 
-  async audit(org: OrgContext, action: string, targetId: string, diff?: object) {
-    await this.db.client.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: org.organizationId,
-        actorUserId: org.userId,
-        ...(org.ip ? { ip: org.ip } : {}),
-        action,
-        targetType: 'guardrail',
-        targetId,
-        ...(diff ? { diff } : {}),
-      },
-    });
+  #audit(db: AuditClient, org: OrgContext, action: string, targetId: string, diff?: object) {
+    return recordAudit(db, org, { action, targetType: 'guardrail', targetId, diff });
   }
 }

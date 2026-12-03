@@ -439,4 +439,49 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('guardrails over HTTP (sprint 7)',
       ).toBe(9);
     });
   });
+
+  describe('a change and its audit row commit together', () => {
+    const failAudit = async (action: string) => {
+      await db().$executeRawUnsafe(`
+        CREATE OR REPLACE FUNCTION grd_fail_audit() RETURNS trigger AS $$
+        BEGIN
+          IF NEW.action = '${action}' THEN RAISE EXCEPTION 'audit write refused'; END IF;
+          RETURN NEW;
+        END $$ LANGUAGE plpgsql`);
+      await db().$executeRawUnsafe(
+        'CREATE TRIGGER grd_fail_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION grd_fail_audit()',
+      );
+    };
+    const restoreAudit = async () => {
+      await db().$executeRawUnsafe('DROP TRIGGER IF EXISTS grd_fail_audit ON audit_logs');
+      await db().$executeRawUnsafe('DROP FUNCTION IF EXISTS grd_fail_audit()');
+    };
+
+    it('a refused audit row leaves no guardrail behind', async () => {
+      await failAudit('guardrail.created');
+      try {
+        const res = await as('POST', '', { name: 'never saved', type: 'secret' });
+        expect(res.statusCode).toBe(500);
+      } finally {
+        await restoreAudit();
+      }
+      expect(
+        await db().guardrailPolicy.count({ where: { organizationId: A, name: 'never saved' } }),
+      ).toBe(0);
+    });
+
+    it('a refused audit row keeps the guardrail as it was', async () => {
+      const created = await as('POST', '', { name: 'kept', type: 'secret' });
+      expect(created.statusCode).toBe(201);
+      const id = created.json<{ id: string }>().id;
+      await failAudit('guardrail.deleted');
+      try {
+        expect((await as('DELETE', `/${id}`)).statusCode).toBe(500);
+      } finally {
+        await restoreAudit();
+      }
+      expect(await db().guardrailPolicy.count({ where: { id } })).toBe(1);
+      expect((await as('DELETE', `/${id}`)).statusCode).toBe(204);
+    });
+  });
 });

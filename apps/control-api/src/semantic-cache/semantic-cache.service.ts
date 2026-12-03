@@ -12,6 +12,7 @@ import { prefixedId } from '@dirouter/shared';
 import { Inject, Injectable, type Logger } from '@nestjs/common';
 
 import { ENV, type Env } from '../env.js';
+import { recordAudit } from '../audit/record-audit.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import { LOGGER } from '../infra/tokens.js';
 import type { OrgContext } from '../rbac/org.guard.js';
@@ -274,21 +275,17 @@ export class SemanticCacheService {
 
   async purgeOrg(org: OrgContext): Promise<number> {
     if (!(await this.available())) return 0;
-    const result = await this.prisma.client.$executeRaw`
-      DELETE FROM semantic_cache_entries WHERE organization_id = ${org.organizationId}`;
-    await this.prisma.client.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: org.organizationId,
-        actorUserId: org.userId,
-        ...(org.ip ? { ip: org.ip } : {}),
+    return this.prisma.client.$transaction(async (tx) => {
+      const result = await tx.$executeRaw`
+        DELETE FROM semantic_cache_entries WHERE organization_id = ${org.organizationId}`;
+      await recordAudit(tx, org, {
         action: 'cache.semantic_purged',
         targetType: 'organization',
         targetId: org.organizationId,
-        diff: { entries: result } as never,
-      },
+        diff: { entries: result },
+      });
+      return result;
     });
-    return result;
   }
 
   /**

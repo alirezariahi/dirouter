@@ -22,6 +22,7 @@ import { DiRouterError, prefixedId, ssrfGuardEnforced } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
 import { checkOutboundUrl } from '../alerts/alert-url.js';
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { ENV, type Env } from '../env.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
@@ -168,19 +169,8 @@ export class McpService {
     return !next.refreshToken && same ? { ...next, refreshToken: previous.refreshToken } : next;
   }
 
-  async #audit(ctx: OrgContext, action: string, targetId: string, diff?: object) {
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: ctx.organizationId,
-        actorUserId: ctx.userId,
-        ...(ctx.ip ? { ip: ctx.ip } : {}),
-        action,
-        targetType: 'mcp_server',
-        targetId,
-        ...(diff ? { diff } : {}),
-      },
-    });
+  #audit(db: AuditClient, ctx: OrgContext, action: string, targetId: string, diff?: object) {
+    return recordAudit(db, ctx, { action, targetType: 'mcp_server', targetId, diff });
   }
 
   async #load(ctx: OrgContext, id: string) {
@@ -222,24 +212,26 @@ export class McpService {
     await this.#checkUrl(ctx, input.url);
     await this.#slugFree(ctx, input.slug);
     const id = prefixedId('mcp');
-    await this.db.mcpServer.create({
-      data: {
-        id,
-        organizationId: ctx.organizationId,
-        name: input.name,
-        slug: input.slug,
-        transport: input.transport,
-        url: input.url,
-        headersEnc: input.headers
-          ? encrypt(this.env.MASTER_KEY, JSON.stringify(input.headers), `mcp:${id}`)
-          : null,
-        oauthEnc: input.oauth ? this.#sealOauth(id, input.oauth) : null,
-        enabled: input.enabled ?? true,
-        forwardIdentity: input.forwardIdentity ?? false,
-        timeoutMs: input.timeoutMs ?? 60_000,
-      },
+    await this.db.$transaction(async (tx) => {
+      await tx.mcpServer.create({
+        data: {
+          id,
+          organizationId: ctx.organizationId,
+          name: input.name,
+          slug: input.slug,
+          transport: input.transport,
+          url: input.url,
+          headersEnc: input.headers
+            ? encrypt(this.env.MASTER_KEY, JSON.stringify(input.headers), `mcp:${id}`)
+            : null,
+          oauthEnc: input.oauth ? this.#sealOauth(id, input.oauth) : null,
+          enabled: input.enabled ?? true,
+          forwardIdentity: input.forwardIdentity ?? false,
+          timeoutMs: input.timeoutMs ?? 60_000,
+        },
+      });
+      await this.#audit(tx, ctx, 'mcp_server.created', id, { slug: input.slug, url: input.url });
     });
-    await this.#audit(ctx, 'mcp_server.created', id, { slug: input.slug, url: input.url });
     return this.get(ctx, id);
   }
 
@@ -249,40 +241,44 @@ export class McpService {
     if (input.url !== undefined) await this.#checkUrl(ctx, input.url);
     if (input.slug !== undefined && input.slug !== row.slug)
       await this.#slugFree(ctx, input.slug, id);
-    await this.db.mcpServer.update({
-      where: { id },
-      data: {
-        ...(input.name !== undefined ? { name: input.name } : {}),
-        ...(input.slug !== undefined ? { slug: input.slug } : {}),
-        ...(input.transport !== undefined ? { transport: input.transport } : {}),
-        ...(input.url !== undefined ? { url: input.url } : {}),
-        ...(input.headers !== undefined
-          ? {
-              headersEnc: input.headers
-                ? encrypt(this.env.MASTER_KEY, JSON.stringify(input.headers), `mcp:${id}`)
-                : null,
-            }
-          : {}),
-        ...(input.oauth !== undefined
-          ? {
-              oauthEnc: input.oauth
-                ? this.#sealOauth(id, this.#mergeOauth(this.#oauth(row), input.oauth))
-                : null,
-            }
-          : {}),
-        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
-        ...(input.forwardIdentity !== undefined ? { forwardIdentity: input.forwardIdentity } : {}),
-        ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
-      },
-    });
     // Header values are secrets: the audit trail records that they changed, not what they are.
     const { headers, oauth, ...rest } = input;
-    await this.#audit(ctx, 'mcp_server.updated', id, {
-      ...rest,
-      ...(headers !== undefined ? { headers: headers ? 'replaced' : 'removed' } : {}),
-      ...(oauth !== undefined
-        ? { oauth: oauth ? { replaced: true, grantType: oauth.grantType } : 'removed' }
-        : {}),
+    await this.db.$transaction(async (tx) => {
+      await tx.mcpServer.update({
+        where: { id },
+        data: {
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.slug !== undefined ? { slug: input.slug } : {}),
+          ...(input.transport !== undefined ? { transport: input.transport } : {}),
+          ...(input.url !== undefined ? { url: input.url } : {}),
+          ...(input.headers !== undefined
+            ? {
+                headersEnc: input.headers
+                  ? encrypt(this.env.MASTER_KEY, JSON.stringify(input.headers), `mcp:${id}`)
+                  : null,
+              }
+            : {}),
+          ...(input.oauth !== undefined
+            ? {
+                oauthEnc: input.oauth
+                  ? this.#sealOauth(id, this.#mergeOauth(this.#oauth(row), input.oauth))
+                  : null,
+              }
+            : {}),
+          ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+          ...(input.forwardIdentity !== undefined
+            ? { forwardIdentity: input.forwardIdentity }
+            : {}),
+          ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+        },
+      });
+      await this.#audit(tx, ctx, 'mcp_server.updated', id, {
+        ...rest,
+        ...(headers !== undefined ? { headers: headers ? 'replaced' : 'removed' } : {}),
+        ...(oauth !== undefined
+          ? { oauth: oauth ? { replaced: true, grantType: oauth.grantType } : 'removed' }
+          : {}),
+      });
     });
     return this.get(ctx, id);
   }
@@ -378,21 +374,24 @@ export class McpService {
         message:
           'the authorization server issued no refresh token (does the scope need offline_access?)',
       });
-    await this.db.mcpServer.update({
-      where: { id },
-      data: { oauthEnc: this.#sealOauth(id, { ...config, refreshToken: tokens.refresh_token }) },
+    // The code exchange above is outbound HTTP and stays outside the transaction.
+    const oauthEnc = this.#sealOauth(id, { ...config, refreshToken: tokens.refresh_token });
+    await this.db.$transaction(async (tx) => {
+      await tx.mcpServer.update({ where: { id }, data: { oauthEnc } });
+      await this.#audit(tx, ctx, 'mcp_server.oauth_connected', id);
     });
-    await this.#audit(ctx, 'mcp_server.oauth_connected', id);
     return this.get(ctx, id);
   }
 
   async remove(ctx: OrgContext, id: string) {
     await this.#load(ctx, id);
-    await this.db.mcpServer.update({
-      where: { id },
-      data: { deletedAt: new Date(), enabled: false },
+    await this.db.$transaction(async (tx) => {
+      await tx.mcpServer.update({
+        where: { id },
+        data: { deletedAt: new Date(), enabled: false },
+      });
+      await this.#audit(tx, ctx, 'mcp_server.deleted', id);
     });
-    await this.#audit(ctx, 'mcp_server.deleted', id);
   }
 
   /**

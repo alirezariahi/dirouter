@@ -11,6 +11,7 @@ import { fromUnits, toUnits } from '@dirouter/db';
 import { DiRouterError, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
 import { SnapshotService } from '../snapshot/snapshot.service.js';
@@ -53,19 +54,8 @@ export class McpToolLimitsService {
     return this.prisma.client;
   }
 
-  async #audit(ctx: OrgContext, action: string, targetId: string, diff?: object) {
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: ctx.organizationId,
-        actorUserId: ctx.userId,
-        ...(ctx.ip ? { ip: ctx.ip } : {}),
-        action,
-        targetType: 'mcp_tool_limit',
-        targetId,
-        ...(diff ? { diff } : {}),
-      },
-    });
+  #audit(db: AuditClient, ctx: OrgContext, action: string, targetId: string, diff?: object) {
+    return recordAudit(db, ctx, { action, targetType: 'mcp_tool_limit', targetId, diff });
   }
 
   async #load(ctx: OrgContext, id: string) {
@@ -98,19 +88,22 @@ export class McpToolLimitsService {
 
   async create(ctx: OrgContext, input: ToolLimitInput) {
     await this.#validate(ctx, input);
-    const row = await this.db.mcpToolLimit.create({
-      data: {
-        id: prefixedId('mtl'),
-        organizationId: ctx.organizationId,
-        tool: input.tool,
-        apiKeyId: input.keyId ?? null,
-        perKey: input.perKey ?? true,
-        requestsPerMinute: input.requestsPerMinute ?? null,
-        maxConcurrency: input.maxConcurrency ?? null,
-        priceUsd: input.priceUsd ?? null,
-      },
+    const row = await this.db.$transaction(async (tx) => {
+      const created = await tx.mcpToolLimit.create({
+        data: {
+          id: prefixedId('mtl'),
+          organizationId: ctx.organizationId,
+          tool: input.tool,
+          apiKeyId: input.keyId ?? null,
+          perKey: input.perKey ?? true,
+          requestsPerMinute: input.requestsPerMinute ?? null,
+          maxConcurrency: input.maxConcurrency ?? null,
+          priceUsd: input.priceUsd ?? null,
+        },
+      });
+      await this.#audit(tx, ctx, 'mcp_tool_limit.created', created.id, input);
+      return created;
     });
-    await this.#audit(ctx, 'mcp_tool_limit.created', row.id, input);
     this.snapshots.schedule('tool limit created', 0);
     return toolLimitView(row);
   }
@@ -118,28 +111,33 @@ export class McpToolLimitsService {
   async update(ctx: OrgContext, id: string, patch: Partial<ToolLimitInput>) {
     const stored = toolLimitView(await this.#load(ctx, id));
     await this.#validate(ctx, { ...stored, ...patch });
-    const row = await this.db.mcpToolLimit.update({
-      where: { id },
-      data: {
-        ...(patch.tool !== undefined ? { tool: patch.tool } : {}),
-        ...(patch.keyId !== undefined ? { apiKeyId: patch.keyId } : {}),
-        ...(patch.perKey !== undefined ? { perKey: patch.perKey } : {}),
-        ...(patch.requestsPerMinute !== undefined
-          ? { requestsPerMinute: patch.requestsPerMinute }
-          : {}),
-        ...(patch.maxConcurrency !== undefined ? { maxConcurrency: patch.maxConcurrency } : {}),
-        ...(patch.priceUsd !== undefined ? { priceUsd: patch.priceUsd } : {}),
-      },
+    const row = await this.db.$transaction(async (tx) => {
+      const updated = await tx.mcpToolLimit.update({
+        where: { id },
+        data: {
+          ...(patch.tool !== undefined ? { tool: patch.tool } : {}),
+          ...(patch.keyId !== undefined ? { apiKeyId: patch.keyId } : {}),
+          ...(patch.perKey !== undefined ? { perKey: patch.perKey } : {}),
+          ...(patch.requestsPerMinute !== undefined
+            ? { requestsPerMinute: patch.requestsPerMinute }
+            : {}),
+          ...(patch.maxConcurrency !== undefined ? { maxConcurrency: patch.maxConcurrency } : {}),
+          ...(patch.priceUsd !== undefined ? { priceUsd: patch.priceUsd } : {}),
+        },
+      });
+      await this.#audit(tx, ctx, 'mcp_tool_limit.updated', id, patch);
+      return updated;
     });
-    await this.#audit(ctx, 'mcp_tool_limit.updated', id, patch);
     this.snapshots.schedule('tool limit updated', 0);
     return toolLimitView(row);
   }
 
   async remove(ctx: OrgContext, id: string) {
     await this.#load(ctx, id);
-    await this.db.mcpToolLimit.delete({ where: { id } });
-    await this.#audit(ctx, 'mcp_tool_limit.deleted', id);
+    await this.db.$transaction(async (tx) => {
+      await tx.mcpToolLimit.delete({ where: { id } });
+      await this.#audit(tx, ctx, 'mcp_tool_limit.deleted', id);
+    });
     this.snapshots.schedule('tool limit deleted', 0);
   }
 

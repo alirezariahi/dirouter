@@ -8,9 +8,10 @@
  */
 import { MCP_APPROVAL_DECIDE_LUA, McpApprovalEvent, mcpApprovalKey } from '@dirouter/contracts';
 import type { Prisma } from '@dirouter/db';
-import { DiRouterError, ForbiddenError, prefixedId } from '@dirouter/shared';
+import { DiRouterError, ForbiddenError } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { recordAudit } from '../audit/record-audit.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import { ValkeyService } from '../infra/valkey.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
@@ -162,46 +163,44 @@ export class McpApprovalsService {
       decidedById: ctx.userId,
       comment: comment ?? null,
     };
-    // The worker may not have stored the request yet: the request in Valkey has everything.
-    if (!row && request.success) {
-      const e = request.data;
-      await this.db.mcpToolApproval.createMany({
-        data: [
-          {
-            id,
-            organizationId: e.organizationId,
-            projectId: e.projectId,
-            apiKeyId: e.virtualKeyId,
-            serverId: e.serverId,
-            virtualServerId: e.virtualServerId ?? null,
-            tool: e.tool,
-            toolName: e.toolName,
-            arguments: e.arguments as Prisma.InputJsonObject,
-            argumentsHash: e.argumentsHash ?? null,
-            argumentsTruncated: e.argumentsTruncated ?? false,
-            policyId: e.policyId,
-            policyName: e.policyName,
-            endUser: e.endUser ?? null,
-            requestedAt: new Date(e.requestedAt),
-            deadline: new Date(e.deadline),
-            ...decided,
-          },
-        ],
-        skipDuplicates: true,
-      });
-    }
-    await this.db.mcpToolApproval.updateMany({ where: { id }, data: decided });
     const toolName = row?.toolName ?? (request.success ? request.data.toolName : '');
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: ctx.organizationId,
-        actorUserId: ctx.userId,
-        ...(ctx.ip ? { ip: ctx.ip } : {}),
+    // The decision itself is already atomic in Valkey; the stored request and its audit row commit
+    // together.
+    await this.db.$transaction(async (tx) => {
+      // The worker may not have stored the request yet: the request in Valkey has everything.
+      if (!row && request.success) {
+        const e = request.data;
+        await tx.mcpToolApproval.createMany({
+          data: [
+            {
+              id,
+              organizationId: e.organizationId,
+              projectId: e.projectId,
+              apiKeyId: e.virtualKeyId,
+              serverId: e.serverId,
+              virtualServerId: e.virtualServerId ?? null,
+              tool: e.tool,
+              toolName: e.toolName,
+              arguments: e.arguments as Prisma.InputJsonObject,
+              argumentsHash: e.argumentsHash ?? null,
+              argumentsTruncated: e.argumentsTruncated ?? false,
+              policyId: e.policyId,
+              policyName: e.policyName,
+              endUser: e.endUser ?? null,
+              requestedAt: new Date(e.requestedAt),
+              deadline: new Date(e.deadline),
+              ...decided,
+            },
+          ],
+          skipDuplicates: true,
+        });
+      }
+      await tx.mcpToolApproval.updateMany({ where: { id }, data: decided });
+      await recordAudit(tx, ctx, {
         action: `mcp_approval.${decision}`,
         targetType: 'mcp_tool_approval',
         targetId: id,
-        createdAt: decidedAt,
+        at: decidedAt,
         diff: {
           tool: toolName,
           decision,
@@ -209,7 +208,7 @@ export class McpApprovalsService {
           decidedAt: decidedAt.toISOString(),
           ...(comment ? { comment } : {}),
         },
-      },
+      });
     });
     const saved = await this.db.mcpToolApproval.findUniqueOrThrow({ where: { id } });
     const approver = await this.db.user.findUnique({
