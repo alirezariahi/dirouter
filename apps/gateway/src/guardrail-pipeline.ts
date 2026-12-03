@@ -348,7 +348,7 @@ export type McpToolGuard = (
     req: FastifyRequest;
     key: VirtualKeyConfig;
     config: LoadedConfig;
-    /** The tool as the client named it (`<server>__<tool>`). */
+    /** The tool's upstream name, `<server>__<tool>` (also when a virtual server aliases it). */
     tool: string;
     /**
      * Told when a policy blocks: at `tool_call` the call was not forwarded (the gateway refuses it

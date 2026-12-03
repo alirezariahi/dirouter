@@ -19,8 +19,8 @@
  * | modern          | the call is held open, the client gets  | passed through; `requestState`     |
  * |                 | `input_required`, its retry resumes it  | sealed to the caller and the call  |
  *
- * Every `requestState` the client sees is sealed with MASTER_KEY and bound to the key, the method
- * and the tool/prompt/resource name, with a short expiry. The answer to a relayed request, or the
+ * Every `requestState` the client sees is sealed with MASTER_KEY and bound to the key, the endpoint
+ * (/mcp or one virtual server), the method and the tool/prompt/resource name, with a short expiry. The answer to a relayed request, or the
  * retry of a held call, may reach another replica: with Valkey the replicas relay them to the
  * replica that waits (pub/sub, one channel per replica).
  */
@@ -143,19 +143,26 @@ export type SealedState =
 interface StateEnvelope {
   s: SealedState;
   k: string;
+  /** The virtual server's id ('' on /mcp). */
+  v: string;
   m: string;
   n: string;
   e: number;
 }
 
-export function sealState(
-  keyring: Keyring,
-  state: SealedState,
-  bind: { keyId: string; method: string; name: string },
-): string {
+/** What a state is bound to: the key, the endpoint (a virtual server's id, '' for /mcp) and the call. */
+export interface StateBinding {
+  keyId: string;
+  endpoint: string;
+  method: string;
+  name: string;
+}
+
+export function sealState(keyring: Keyring, state: SealedState, bind: StateBinding): string {
   const envelope: StateEnvelope = {
     s: state,
     k: bind.keyId,
+    v: bind.endpoint,
     m: bind.method,
     n: bind.name,
     e: Date.now() + STATE_TTL_MS,
@@ -163,15 +170,23 @@ export function sealState(
   return encrypt(keyring, JSON.stringify(envelope), STATE_AAD);
 }
 
-/** The state of a retry, or undefined when it is forged, expired or from another call or key. */
+/**
+ * The state of a retry, or undefined when it is forged, expired or from another call, key or
+ * endpoint.
+ */
 export function openState(
   keyring: Keyring,
   value: string,
-  bind: { keyId: string; method: string; name: string },
+  bind: StateBinding,
 ): SealedState | undefined {
   try {
     const envelope = JSON.parse(decrypt(keyring, value, STATE_AAD)) as StateEnvelope;
-    if (envelope.k !== bind.keyId || envelope.m !== bind.method || envelope.n !== bind.name)
+    if (
+      envelope.k !== bind.keyId ||
+      envelope.v !== bind.endpoint ||
+      envelope.m !== bind.method ||
+      envelope.n !== bind.name
+    )
       return undefined;
     if (envelope.e < Date.now()) return undefined;
     return envelope.s;

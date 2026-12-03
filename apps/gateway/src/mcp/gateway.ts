@@ -61,6 +61,7 @@ import {
   runInCall,
   sealState,
   SseClientChannel,
+  type StateBinding,
 } from './elicitation.js';
 import { maskArguments } from './mask.js';
 import { McpOAuthSession } from './oauth.js';
@@ -374,11 +375,21 @@ export class McpGateway {
    * either resumes a call held open here (or on another replica), or carries a modern upstream's
    * state back to it. Every `requestState` the caller gets is sealed to its key and request.
    */
-  async #interactive(key: VirtualKeyConfig, message: JsonRpcRequest, run: () => Promise<unknown>) {
+  async #interactive(
+    key: VirtualKeyConfig,
+    message: JsonRpcRequest,
+    req: FastifyRequest,
+    run: () => Promise<unknown>,
+  ) {
     const context = currentCall();
     if (context?.protocol.era !== 'modern') return run();
     const method = message.method ?? '';
-    const bind = { keyId: key.id, method, name: nameOf(method, message.params) };
+    const bind: StateBinding = {
+      keyId: key.id,
+      endpoint: virtualServerOf(req)?.id ?? '',
+      method,
+      name: nameOf(method, message.params),
+    };
     const raw = message.params?.requestState;
     if (typeof raw === 'string') {
       const state = openState(this.options.keyring, raw, bind);
@@ -408,7 +419,7 @@ export class McpGateway {
   /** What a modern caller gets for an outcome: the result, or `input_required` with sealed state. */
   #settle(
     outcome: Outcome,
-    bind: { keyId: string; method: string; name: string },
+    bind: StateBinding,
     call: PendingCall | undefined,
     node: string,
   ): unknown {
@@ -513,7 +524,7 @@ export class McpGateway {
           return {
             jsonrpc: '2.0',
             id,
-            result: await this.#interactive(key, message, () =>
+            result: await this.#interactive(key, message, req, () =>
               this.#callTool(config, key, message, req),
             ),
           };
@@ -529,7 +540,7 @@ export class McpGateway {
           return {
             jsonrpc: '2.0',
             id,
-            result: await this.#interactive(key, message, () =>
+            result: await this.#interactive(key, message, req, () =>
               this.#read(config, key, message, req),
             ),
           };
@@ -537,7 +548,7 @@ export class McpGateway {
           return {
             jsonrpc: '2.0',
             id,
-            result: await this.#interactive(key, message, () =>
+            result: await this.#interactive(key, message, req, () =>
               this.#getPrompt(config, key, message, req),
             ),
           };
@@ -973,7 +984,8 @@ export class McpGateway {
               req,
               key,
               config,
-              tool: name,
+              // The real `<server>__<tool>`, also when a virtual server exposes it under an alias.
+              tool: target.qualified,
               blocked: (block) => {
                 if (block.stage === 'tool_call') refused = block.policyId;
               },

@@ -35,7 +35,7 @@ POST /api/v1/orgs/{orgId}/mcp/virtual-servers
 
 - The gateway serves it at `/mcp/v/<slug>` with the same transport and key as `/mcp`:
   `claude mcp add --transport http support https://api.example.com/mcp/v/support --header "Authorization: Bearer dr-…"`.
-- Clients see each tool under its `alias`, or `<server>__<tool>` without one, with the rewritten `description` when set. The input schema and everything else come from the upstream server.
+- Clients see each tool under its `alias`, or `<server>__<tool>` without one, with the rewritten `description` when set. The input schema and everything else come from the upstream server. Guardrails (and their webhooks, as `tool`) see the upstream `<server>__<tool>`, never the alias.
 - A tool outside the set is neither listed nor callable there (`-32602 Unknown tool`), even under its `<server>__<tool>` name. The endpoint is a toolset: resource and prompt lists are empty, and reads answer not found.
 - **Assignment**: a key may use the virtual server when it is one of `keyIds`, or its project is in `projectIds`, or its team in `teamIds`. With no assignment at all every key of the organization may. Any other key, an unknown slug and a disabled virtual server get HTTP 404.
 - A virtual server only narrows: the key's `mcpTools` allowlist still applies to the upstream name, and a tool whose server is disabled or no longer offers it is left out.

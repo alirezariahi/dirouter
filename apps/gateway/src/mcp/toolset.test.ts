@@ -2,6 +2,7 @@
  * Virtual MCP servers and toolsets (card 38.2) against two fake upstream servers: a toolset made
  * of tools of both, renamed and redescribed, served at /mcp/v/<slug> to the keys it is assigned to.
  */
+import { encrypt, generateKey, parseKeyring } from '@dirouter/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { type Controls, KEYS, type McpKit, ORG, SERVERS, startMcpKit } from '../testing/mcp-kit.js';
@@ -156,5 +157,96 @@ describe('virtual MCP servers (card 38.2)', () => {
     } finally {
       kit.setControls(controls);
     }
+  });
+});
+
+describe('a tool under an alias keeps its identity', () => {
+  let kit: McpKit;
+  const keyring = parseKeyring(generateKey());
+  const toolset = (id: string, slug: string) => ({
+    id,
+    organizationId: ORG,
+    slug,
+    name: slug,
+    enabled: true,
+    tools: [
+      { serverId: SERVERS.files, tool: 'echo', alias: 'lookup' },
+      { serverId: SERVERS.modern, tool: 'confirm', alias: 'ask' },
+    ],
+    teamIds: [],
+    projectIds: [],
+    keyIds: [],
+  });
+  const lastWebhook = async () =>
+    (
+      (await (await fetch(`${kit.mockRoot}/__mock/guardrails`)).json()) as {
+        last: { webhook?: { tool?: string; stage?: string } };
+      }
+    ).last.webhook;
+
+  beforeAll(async () => {
+    kit = await startMcpKit(
+      { virtualServers: [toolset('vs-a', 'a'), toolset('vs-b', 'b')] },
+      { keyring },
+      {
+        modern: true,
+        guardrails: [],
+      },
+    );
+    const hook = {
+      id: 'w-tools',
+      organizationId: ORG,
+      name: 'Tool webhook',
+      enabled: true,
+      stage: 'tool_call' as const,
+      type: 'webhook' as const,
+      config: { url: `${kit.mockRoot}/guardrail-webhook`, timeoutMs: 2_000 },
+      secret: encrypt(keyring, 'whsec-tools', 'guardrail:w-tools'),
+      action: 'block' as const,
+    };
+    kit.setGuardrails([hook]);
+  });
+  afterAll(async () => {
+    await kit.close();
+  });
+
+  it('guardrails see the upstream <server>__<tool>, not the alias', async () => {
+    const res = await kit.rpc(
+      KEYS.dev,
+      'tools/call',
+      { name: 'lookup', arguments: { text: 'hello' } },
+      '/mcp/v/a',
+    );
+    expect(res.body?.result?.content?.[0]?.text).toBe('hello');
+    expect(await lastWebhook()).toMatchObject({ stage: 'tool_call', tool: 'files__echo' });
+  });
+
+  it('a request state from one virtual server is refused on another', async () => {
+    const caps = { elicitation: { form: {} } };
+    const first = await kit.modern(
+      KEYS.dev,
+      'tools/call',
+      { name: 'ask', arguments: { action: 'merge' } },
+      { path: '/mcp/v/a', capabilities: caps },
+    );
+    expect(first.body?.result).toMatchObject({ resultType: 'input_required' });
+    const retry = (path: string) =>
+      kit.modern(
+        KEYS.dev,
+        'tools/call',
+        {
+          name: 'ask',
+          arguments: { action: 'merge' },
+          inputResponses: { answer: { action: 'accept', content: { ok: true } } },
+          requestState: first.body?.result?.requestState,
+        },
+        { path, capabilities: caps },
+      );
+    const replayed = await retry('/mcp/v/b');
+    expect(replayed.body?.error?.code).toBe(-32602);
+    expect(replayed.body?.error?.message).toMatch(/requestState is invalid/);
+    // Where it was issued it still works.
+    const done = await retry('/mcp/v/a');
+    expect(done.body?.result?.content?.[0]?.text).toBe('confirmed: yes');
   });
 });

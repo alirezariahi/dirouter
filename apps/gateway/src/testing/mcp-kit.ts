@@ -19,6 +19,7 @@ import { buildServer as buildMock } from '@dirouter/mock-provider/server';
 import { createLogger, generateKey, hashApiKey, parseKeyring } from '@dirouter/shared';
 
 import { buildGateway, type GatewayOptions } from '../server.js';
+import { MODERN_PROTOCOL } from '../mcp/protocol.js';
 import { McpUpstream } from '../mcp/upstream.js';
 
 export const PEPPER = 'p'.repeat(32);
@@ -66,6 +67,16 @@ export interface McpKit {
   records: McpCallRecord[];
   usage: UsageEvent[];
   gw: ReturnType<typeof buildGateway>;
+  /**
+   * One request of a modern (2026-07-28) client: `_meta` with its version and `capabilities`, and
+   * the `Mcp-*` headers; `path` defaults to /mcp.
+   */
+  modern(
+    key: string,
+    method: string,
+    params?: Record<string, unknown>,
+    options?: { path?: string; capabilities?: Record<string, unknown> },
+  ): Promise<{ status: number; headers: Headers; body: Answer | undefined }>;
   /** One JSON-RPC request; `path` defaults to /mcp. */
   rpc(
     key: string,
@@ -79,6 +90,8 @@ export interface McpKit {
   client(key: string, path: string): McpUpstream;
   /** Replaces the tool controls (a new snapshot version). */
   setControls(controls: Controls): void;
+  /** Replaces the guardrail policies (a new snapshot version). */
+  setGuardrails(policies: GuardrailPolicy[]): void;
   close(): Promise<void>;
 }
 
@@ -148,11 +161,12 @@ export async function startMcpKit(
       server(SERVERS.files, 'files'),
       ...(extras.modern ? [server(SERVERS.modern, 'modern', '/mcp-modern/m')] : []),
     ],
-    ...(extras.guardrails ? { guardrails: extras.guardrails } : {}),
+    guardrails,
     settings: {},
     ...(current ? { mcpControls: current } : {}),
   });
   let current = controls;
+  let guardrails = extras.guardrails ?? [];
   const records: McpCallRecord[] = [];
   const usage: UsageEvent[] = [];
   const keyring = parseKeyring(generateKey());
@@ -189,6 +203,39 @@ export async function startMcpKit(
       body: text ? (JSON.parse(text) as Answer) : undefined,
     };
   };
+  const modern: McpKit['modern'] = async (raw, method, params = {}, options = {}) => {
+    const name = method === 'resources/read' ? params.uri : params.name;
+    const res = await fetch(`${base}${options.path ?? '/mcp'}`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${raw}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': MODERN_PROTOCOL,
+        'mcp-method': method,
+        ...(typeof name === 'string' ? { 'mcp-name': name } : {}),
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method,
+        params: {
+          ...params,
+          _meta: {
+            'io.modelcontextprotocol/protocolVersion': MODERN_PROTOCOL,
+            'io.modelcontextprotocol/clientInfo': { name: 'mcp-kit', version: '1' },
+            'io.modelcontextprotocol/clientCapabilities': options.capabilities ?? {},
+          },
+        },
+      }),
+    });
+    const text = await res.text();
+    return {
+      status: res.status,
+      headers: res.headers,
+      body: text ? (JSON.parse(text) as Answer) : undefined,
+    };
+  };
   return {
     base,
     mockRoot,
@@ -196,6 +243,7 @@ export async function startMcpKit(
     usage,
     gw,
     rpc,
+    modern,
     async names(raw, path) {
       return ((await rpc(raw, 'tools/list', {}, path)).body?.result?.tools ?? [])
         .map((t) => t.name)
@@ -215,6 +263,11 @@ export async function startMcpKit(
     },
     setControls(next) {
       current = next;
+      version++;
+      if (!gw.store.apply(snapshot(), 'test')) throw new Error('snapshot not applied');
+    },
+    setGuardrails(next) {
+      guardrails = next;
       version++;
       if (!gw.store.apply(snapshot(), 'test')) throw new Error('snapshot not applied');
     },
