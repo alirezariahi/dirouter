@@ -117,26 +117,36 @@ export class CacheControlService {
     let semanticDeleted = 0;
     if (input.namespace === undefined) {
       try {
-        semanticDeleted = await this.semantic.purgeScope({
-          organizationId: org.organizationId,
-          projectId,
-          modelId,
+        // The semantic delete is a database write: it and the audit row commit together.
+        semanticDeleted = await this.db.$transaction(async (tx) => {
+          const deleted = await this.semantic.purgeScope(
+            { organizationId: org.organizationId, projectId, modelId },
+            tx,
+          );
+          await this.#audit(tx, org, 'cache.purged', {
+            ...purge,
+            deleted: result.deleted,
+            semanticDeleted: deleted,
+          });
+          return deleted;
         });
       } catch {
-        // No transaction: the purge already happened in Valkey and cannot be rolled back.
-        await this.#audit(this.db, org, 'cache.purged', { ...purge, deleted: result.deleted });
+        // The exact purge already happened in Valkey and cannot be rolled back; the row says the
+        // semantic part failed (best effort: the database may be what is down). A retry is safe.
+        await this.#audit(this.db, org, 'cache.purged', {
+          ...purge,
+          deleted: result.deleted,
+          semanticFailed: true,
+        }).catch(() => undefined);
         throw new DiRouterError('service_unavailable', {
           message:
             'The exact cache was purged, but the semantic cache store is unavailable; retry the purge',
         });
       }
+    } else {
+      // Only Valkey changed: nothing in the database to pair the row with.
+      await this.#audit(this.db, org, 'cache.purged', { ...purge, deleted: result.deleted });
     }
-    // No transaction: the purge happened in Valkey and the semantic store, nothing to roll back.
-    await this.#audit(this.db, org, 'cache.purged', {
-      ...purge,
-      deleted: result.deleted,
-      semanticDeleted,
-    });
     return {
       purged: {
         ...(projectId !== undefined ? { projectId } : {}),

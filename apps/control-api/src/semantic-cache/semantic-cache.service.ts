@@ -8,6 +8,7 @@
  */
 import { createHash } from 'node:crypto';
 
+import type { Prisma } from '@dirouter/db';
 import { prefixedId } from '@dirouter/shared';
 import { Inject, Injectable, type Logger } from '@nestjs/common';
 
@@ -293,15 +294,19 @@ export class SemanticCacheService {
    * (`model_id`, the same model id the exact cache keys on), for a cache purge (card 43.1).
    * Semantic entries have no namespace. Returns how many were deleted; 0 without the table.
    */
-  async purgeScope(scope: {
-    organizationId: string;
-    projectId?: string | undefined;
-    modelId?: string | undefined;
-  }): Promise<number> {
+  /** `db` may be the caller's transaction, so the delete commits with what records it. */
+  async purgeScope(
+    scope: {
+      organizationId: string;
+      projectId?: string | undefined;
+      modelId?: string | undefined;
+    },
+    db: Pick<Prisma.TransactionClient, '$executeRaw'> = this.prisma.client,
+  ): Promise<number> {
     if (!(await this.available())) return 0;
     const projectId = scope.projectId ?? null;
     const modelId = scope.modelId ?? null;
-    return this.prisma.client.$executeRaw`
+    return db.$executeRaw`
       DELETE FROM semantic_cache_entries
       WHERE organization_id = ${scope.organizationId}
         AND (${projectId}::text IS NULL OR project_id = ${projectId}::text)
