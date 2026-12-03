@@ -1,8 +1,13 @@
+import {
+  PublicModelCompare,
+  PublicModelDetail,
+  PublicModelList,
+} from '@dirouter/contracts/public-models';
 import { Controller, Get, Header, Inject, Query, UseGuards } from '@nestjs/common';
 import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 
-import { ApiZodOk, ApiZodQuery, JsonObjectSchema, ZodPipe } from '../common/zod.js';
+import { ApiZodOk, ApiZodQuery, ZodPipe } from '../common/zod.js';
 import { PUBLIC_CACHE_CONTROL, PublicRateLimitGuard } from './public-access.js';
 import { COMPARE_LIMIT, MODEL_SORTS, PublicModelsService } from './public-models.service.js';
 
@@ -39,7 +44,7 @@ export class PublicModelsController {
   @Get('models')
   @Header('cache-control', PUBLIC_CACHE_CONTROL)
   @ApiZodQuery(ModelsQuery)
-  @ApiZodOk(JsonObjectSchema)
+  @ApiZodOk(PublicModelList)
   list(@Query(new ZodPipe(ModelsQuery)) q: z.infer<typeof ModelsQuery>) {
     return this.models.list({ ...q, capabilities: split(q.capabilities) });
   }
@@ -47,7 +52,7 @@ export class PublicModelsController {
   @Get('models/compare')
   @Header('cache-control', PUBLIC_CACHE_CONTROL)
   @ApiZodQuery(CompareQuery)
-  @ApiZodOk(JsonObjectSchema, `Up to ${String(COMPARE_LIMIT)} models side by side`)
+  @ApiZodOk(PublicModelCompare, `Up to ${String(COMPARE_LIMIT)} models side by side`)
   compare(@Query(new ZodPipe(CompareQuery)) q: z.infer<typeof CompareQuery>) {
     return this.models.compare(split(q.slugs));
   }
@@ -55,7 +60,7 @@ export class PublicModelsController {
   @Get('models/detail')
   @Header('cache-control', PUBLIC_CACHE_CONTROL)
   @ApiZodQuery(DetailQuery)
-  @ApiZodOk(JsonObjectSchema)
+  @ApiZodOk(PublicModelDetail)
   detail(@Query(new ZodPipe(DetailQuery)) q: z.infer<typeof DetailQuery>) {
     return this.models.detail(q.slug);
   }

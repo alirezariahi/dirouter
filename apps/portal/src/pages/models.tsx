@@ -15,18 +15,15 @@ import { modelPath } from '../lib/model-path';
 import { navigate } from '../lib/router';
 import { usePageMeta } from '../lib/seo';
 import { Button, Card, Mono, Notice } from '../lib/ui';
-import { Millis, Money, type PublicModel, Speed, Uptime } from './models-shared';
+import type { PublicModelList } from '@dirouter/contracts/public-models';
+
+import { Millis, Money, Speed, Uptime } from './models-shared';
 
 const COMPARE_LIMIT = 4;
 const SORTS = ['name', 'price', 'context', 'uptime', 'latency', 'speed'] as const;
 type Sort = (typeof SORTS)[number];
 
-interface ModelList {
-  total: number;
-  capabilities: string[];
-  providers: string[];
-  models: PublicModel[];
-}
+type ModelList = PublicModelList;
 
 export function ModelsPage({ displayCurrency }: { displayCurrency?: DisplayCurrency | undefined }) {
   const { t, lang } = useI18n();

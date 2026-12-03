@@ -13,6 +13,15 @@
  * organization. Answers are cached for `PUBLIC_CACHE_TTL_MS` (see public-access.ts).
  */
 import { DiRouterError, multiplyUsd } from '@dirouter/shared';
+import type {
+  PublicModel,
+  PublicModelCompare,
+  PublicModelDay,
+  PublicModelDetail,
+  PublicModelList,
+  PublicModelStats,
+  PublicPrice,
+} from '@dirouter/contracts/public-models';
 import { Inject, Injectable } from '@nestjs/common';
 
 import { ENV, type Env } from '../env.js';
@@ -25,42 +34,8 @@ export const STATS_WINDOW_DAYS = 30;
 export const COMPARE_LIMIT = 4;
 const DAY_MS = 86_400_000;
 
-export type PublicPrice =
-  | { perRequestUsd: string }
-  | { inputPerMTok: string; outputPerMTok: string; cacheReadPerMTok?: string };
-
-export interface PublicModelStats {
-  windowDays: number;
-  /** Share of the provider's health probes that succeeded, 0–100; null without samples. */
-  uptimePercent: number | null;
-  samples: number;
-  /** Average and 95th percentile of successful probes, in milliseconds. */
-  latencyMs: number | null;
-  latencyP95Ms: number | null;
-  lastCheckedAt: string | null;
-  /** Output tokens per second and time to first token of real requests; null without traffic. */
-  tokensPerSecond: number | null;
-  ttftMs: number | null;
-}
-
-export interface PublicModel {
-  slug: string;
-  name: string;
-  provider: { name: string; type: string };
-  contextWindow: number | null;
-  maxOutputTokens: number | null;
-  capabilities: string[];
-  deprecationDate: string | null;
-  price: PublicPrice;
-  stats: PublicModelStats;
-}
-
-export interface PublicModelDay {
-  day: string;
-  samples: number;
-  uptimePercent: number | null;
-  latencyMs: number | null;
-}
+// The response shapes are the shared contract the portal reads (card 36.1).
+export type { PublicModel, PublicModelDay, PublicModelStats, PublicPrice };
 
 export const MODEL_SORTS = ['name', 'price', 'context', 'uptime', 'latency', 'speed'] as const;
 export interface ModelFilter {
@@ -235,7 +210,7 @@ export class PublicModelsService {
     });
   }
 
-  async list(filter: ModelFilter) {
+  async list(filter: ModelFilter): Promise<PublicModelList> {
     const all = await this.catalog();
     return {
       windowDays: STATS_WINDOW_DAYS,
@@ -254,7 +229,7 @@ export class PublicModelsService {
   }
 
   /** One model with a row per day of the window, for the uptime chart. */
-  detail(slug: string): Promise<PublicModel & { daily: PublicModelDay[] }> {
+  detail(slug: string): Promise<PublicModelDetail> {
     return this.#cache.get(`detail:${slug}`, async () => {
       const model = await this.#find(slug);
       const from = new Date(Date.now() - STATS_WINDOW_DAYS * DAY_MS);
@@ -283,7 +258,7 @@ export class PublicModelsService {
   }
 
   /** The named models side by side, in the order asked; unknown names are left out. */
-  async compare(slugs: string[]) {
+  async compare(slugs: string[]): Promise<PublicModelCompare> {
     const all = await this.catalog();
     const wanted = [...new Set(slugs)].slice(0, COMPARE_LIMIT);
     return {

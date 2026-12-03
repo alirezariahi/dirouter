@@ -3,9 +3,15 @@
  * `provider_health_samples` and the usage rollups, the endpoints open without a session, expose
  * nothing internal, are rate limited, and stay fast with a month of probe history.
  */
+import {
+  PublicModelCompare,
+  PublicModelDetail,
+  PublicModelList,
+} from '@dirouter/contracts/public-models';
 import { generateKey } from '@dirouter/shared';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import { createApp } from '../bootstrap.js';
 import { envSchema } from '../env.js';
@@ -13,6 +19,22 @@ import { PrismaService } from '../infra/prisma.service.js';
 import { ValkeyService } from '../infra/valkey.service.js';
 import { PUBLIC_REQUESTS_PER_MINUTE } from './public-access.js';
 import { type PublicModel, PublicModelsService } from './public-models.service.js';
+
+/** The schema with every nested object strict, so an extra field fails as well as a missing one. */
+function strict(schema: z.ZodType): z.ZodType {
+  if (schema instanceof z.ZodObject)
+    return z.strictObject(
+      Object.fromEntries(
+        Object.entries(schema.shape as Record<string, z.ZodType>).map(([k, v]) => [k, strict(v)]),
+      ),
+    );
+  if (schema instanceof z.ZodArray) return z.array(strict(schema.element as z.ZodType));
+  if (schema instanceof z.ZodNullable) return strict(schema.unwrap() as z.ZodType).nullable();
+  if (schema instanceof z.ZodOptional) return strict(schema.unwrap() as z.ZodType).optional();
+  if (schema instanceof z.ZodUnion)
+    return z.union((schema.options as z.ZodType[]).map(strict) as [z.ZodType, z.ZodType]);
+  return schema;
+}
 
 const DATABASE_URL = process.env.INTEGRATION_DATABASE_URL;
 const VALKEY_URL = process.env.INTEGRATION_VALKEY_URL;
@@ -204,6 +226,10 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('public model pages over HTTP', ()
       price: { inputPerMTok: '3.00000000', outputPerMTok: '12.00000000' },
     });
     const detail = await inject('GET', 'portal/models/detail?slug=shop%2Ffast');
+    // What the routes send is exactly the contract the portal is typed against (strict: no
+    // field the schema does not name).
+    expect(() => strict(PublicModelList).parse(res.json())).not.toThrow();
+    expect(() => strict(PublicModelDetail).parse(detail.json())).not.toThrow();
     const everything = res.body + detail.body;
     for (const internal of [
       fast,
@@ -257,6 +283,7 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('public model pages over HTTP', ()
     const compared = (
       await inject('GET', 'portal/models/compare?slugs=shop%2Fslow,shop%2Fprivate,shop%2Ffast')
     ).json<{ models: PublicModel[] }>();
+    expect(() => strict(PublicModelCompare).parse(compared)).not.toThrow();
     expect(compared.models.map((m) => m.slug)).toEqual(['shop/slow', 'shop/fast']);
   });
 

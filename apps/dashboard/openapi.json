@@ -23304,7 +23304,181 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "additionalProperties": {}
+                  "properties": {
+                    "windowDays": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "capabilities": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "providers": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "slug": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "provider": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "type"
+                            ]
+                          },
+                          "contextWindow": {
+                            "nullable": true,
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "maxOutputTokens": {
+                            "nullable": true,
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "capabilities": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "deprecationDate": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "price": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "perRequestUsd": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "perRequestUsd"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "inputPerMTok": {
+                                    "type": "string"
+                                  },
+                                  "outputPerMTok": {
+                                    "type": "string"
+                                  },
+                                  "cacheReadPerMTok": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "inputPerMTok",
+                                  "outputPerMTok"
+                                ]
+                              }
+                            ]
+                          },
+                          "stats": {
+                            "type": "object",
+                            "properties": {
+                              "windowDays": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "uptimePercent": {
+                                "nullable": true,
+                                "type": "number"
+                              },
+                              "samples": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "latencyMs": {
+                                "nullable": true,
+                                "type": "number"
+                              },
+                              "latencyP95Ms": {
+                                "nullable": true,
+                                "type": "number"
+                              },
+                              "lastCheckedAt": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "tokensPerSecond": {
+                                "nullable": true,
+                                "type": "number"
+                              },
+                              "ttftMs": {
+                                "nullable": true,
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "windowDays",
+                              "uptimePercent",
+                              "samples",
+                              "latencyMs",
+                              "latencyP95Ms",
+                              "lastCheckedAt",
+                              "tokensPerSecond",
+                              "ttftMs"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "slug",
+                          "name",
+                          "provider",
+                          "contextWindow",
+                          "maxOutputTokens",
+                          "capabilities",
+                          "deprecationDate",
+                          "price",
+                          "stats"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "windowDays",
+                    "total",
+                    "capabilities",
+                    "providers",
+                    "models"
+                  ]
                 }
               }
             }
@@ -23337,7 +23511,161 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "additionalProperties": {}
+                  "properties": {
+                    "windowDays": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "slug": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "provider": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "type"
+                            ]
+                          },
+                          "contextWindow": {
+                            "nullable": true,
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "maxOutputTokens": {
+                            "nullable": true,
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "capabilities": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "deprecationDate": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "price": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "perRequestUsd": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "perRequestUsd"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "inputPerMTok": {
+                                    "type": "string"
+                                  },
+                                  "outputPerMTok": {
+                                    "type": "string"
+                                  },
+                                  "cacheReadPerMTok": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "inputPerMTok",
+                                  "outputPerMTok"
+                                ]
+                              }
+                            ]
+                          },
+                          "stats": {
+                            "type": "object",
+                            "properties": {
+                              "windowDays": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "uptimePercent": {
+                                "nullable": true,
+                                "type": "number"
+                              },
+                              "samples": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "latencyMs": {
+                                "nullable": true,
+                                "type": "number"
+                              },
+                              "latencyP95Ms": {
+                                "nullable": true,
+                                "type": "number"
+                              },
+                              "lastCheckedAt": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "tokensPerSecond": {
+                                "nullable": true,
+                                "type": "number"
+                              },
+                              "ttftMs": {
+                                "nullable": true,
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "windowDays",
+                              "uptimePercent",
+                              "samples",
+                              "latencyMs",
+                              "latencyP95Ms",
+                              "lastCheckedAt",
+                              "tokensPerSecond",
+                              "ttftMs"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "slug",
+                          "name",
+                          "provider",
+                          "contextWindow",
+                          "maxOutputTokens",
+                          "capabilities",
+                          "deprecationDate",
+                          "price",
+                          "stats"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "windowDays",
+                    "models"
+                  ]
                 }
               }
             }
@@ -23370,7 +23698,175 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "additionalProperties": {}
+                  "properties": {
+                    "slug": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "provider": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "type"
+                      ]
+                    },
+                    "contextWindow": {
+                      "nullable": true,
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "maxOutputTokens": {
+                      "nullable": true,
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "capabilities": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "deprecationDate": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "price": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "perRequestUsd": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "perRequestUsd"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "inputPerMTok": {
+                              "type": "string"
+                            },
+                            "outputPerMTok": {
+                              "type": "string"
+                            },
+                            "cacheReadPerMTok": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "inputPerMTok",
+                            "outputPerMTok"
+                          ]
+                        }
+                      ]
+                    },
+                    "stats": {
+                      "type": "object",
+                      "properties": {
+                        "windowDays": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "uptimePercent": {
+                          "nullable": true,
+                          "type": "number"
+                        },
+                        "samples": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "latencyMs": {
+                          "nullable": true,
+                          "type": "number"
+                        },
+                        "latencyP95Ms": {
+                          "nullable": true,
+                          "type": "number"
+                        },
+                        "lastCheckedAt": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "tokensPerSecond": {
+                          "nullable": true,
+                          "type": "number"
+                        },
+                        "ttftMs": {
+                          "nullable": true,
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "windowDays",
+                        "uptimePercent",
+                        "samples",
+                        "latencyMs",
+                        "latencyP95Ms",
+                        "lastCheckedAt",
+                        "tokensPerSecond",
+                        "ttftMs"
+                      ]
+                    },
+                    "daily": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "day": {
+                            "type": "string"
+                          },
+                          "samples": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "uptimePercent": {
+                            "nullable": true,
+                            "type": "number"
+                          },
+                          "latencyMs": {
+                            "nullable": true,
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "day",
+                          "samples",
+                          "uptimePercent",
+                          "latencyMs"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "slug",
+                    "name",
+                    "provider",
+                    "contextWindow",
+                    "maxOutputTokens",
+                    "capabilities",
+                    "deprecationDate",
+                    "price",
+                    "stats",
+                    "daily"
+                  ]
                 }
               }
             }

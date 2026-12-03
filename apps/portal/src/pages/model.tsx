@@ -15,11 +15,11 @@ import { Link } from '../lib/link';
 import { modelPath, uptimeTone } from '../lib/model-path';
 import { usePageMeta } from '../lib/seo';
 import { Card, Mono, Notice } from '../lib/ui';
-import { CostCalculator, Millis, Money, type PublicModel, Speed, Uptime } from './models-shared';
+import type { PublicModelDetail } from '@dirouter/contracts/public-models';
 
-interface ModelDetail extends PublicModel {
-  daily: { day: string; samples: number; uptimePercent: number | null; latencyMs: number | null }[];
-}
+import { CostCalculator, Millis, Money, Speed, Uptime } from './models-shared';
+
+type ModelDetail = PublicModelDetail;
 
 function Tile({ label, children }: { label: string; children: ReactNode }) {
   return (

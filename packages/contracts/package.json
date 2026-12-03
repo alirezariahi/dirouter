@@ -11,6 +11,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./public-models": {
+      "types": "./dist/public-models.d.ts",
+      "default": "./dist/public-models.js"
+    },
     "./json-schema/*": "./dist/json-schema/*"
   },
   "files": [

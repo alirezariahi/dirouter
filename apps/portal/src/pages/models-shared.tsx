@@ -1,40 +1,16 @@
 /** Types and pieces shared by the public model pages (card 36.1): list, model page, comparison. */
+import type { PublicModel, PublicModelStats } from '@dirouter/contracts/public-models';
 import { useState } from 'react';
 
-import {
-  type DisplayCurrency,
-  estimateCost,
-  inDisplayCurrency,
-  type ModelPrice,
-} from '../lib/cost';
+import { type DisplayCurrency, estimateCost, inDisplayCurrency } from '../lib/cost';
 import { count, usd } from '../lib/format';
 import { useI18n } from '../lib/i18n';
 import { usePublicText } from '../lib/i18n-public';
 import { uptimeTone } from '../lib/model-path';
 import { Card, Field, Mono } from '../lib/ui';
 
-export interface ModelStats {
-  windowDays: number;
-  uptimePercent: number | null;
-  samples: number;
-  latencyMs: number | null;
-  latencyP95Ms: number | null;
-  lastCheckedAt: string | null;
-  tokensPerSecond: number | null;
-  ttftMs: number | null;
-}
-
-export interface PublicModel {
-  slug: string;
-  name: string;
-  provider: { name: string; type: string };
-  contextWindow: number | null;
-  maxOutputTokens: number | null;
-  capabilities: string[];
-  deprecationDate: string | null;
-  price: ModelPrice;
-  stats: ModelStats;
-}
+// The response shapes come from the contract the control-api routes are documented with.
+export type { PublicModel, PublicModelStats as ModelStats };
 
 export function Uptime({ percent }: { percent: number | null }) {
   const p = usePublicText();

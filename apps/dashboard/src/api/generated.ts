@@ -8742,7 +8742,82 @@ export const PublicModelsControllerListSort = {
   speed: 'speed',
 } as const;
 
-export type PublicModelsControllerList200 = {[key: string]: unknown};
+export type PublicModelsControllerList200ModelsItemProvider = {
+  name: string;
+  type: string;
+};
+
+export type PublicModelsControllerList200ModelsItemPrice = {
+  perRequestUsd: string;
+} | {
+  inputPerMTok: string;
+  outputPerMTok: string;
+  cacheReadPerMTok?: string;
+};
+
+export type PublicModelsControllerList200ModelsItemStats = {
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  windowDays: number;
+  /** @nullable */
+  uptimePercent: number | null;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  samples: number;
+  /** @nullable */
+  latencyMs: number | null;
+  /** @nullable */
+  latencyP95Ms: number | null;
+  /** @nullable */
+  lastCheckedAt: string | null;
+  /** @nullable */
+  tokensPerSecond: number | null;
+  /** @nullable */
+  ttftMs: number | null;
+};
+
+export type PublicModelsControllerList200ModelsItem = {
+  slug: string;
+  name: string;
+  provider: PublicModelsControllerList200ModelsItemProvider;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     * @nullable
+     */
+  contextWindow: number | null;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     * @nullable
+     */
+  maxOutputTokens: number | null;
+  capabilities: string[];
+  /** @nullable */
+  deprecationDate: string | null;
+  price: PublicModelsControllerList200ModelsItemPrice;
+  stats: PublicModelsControllerList200ModelsItemStats;
+};
+
+export type PublicModelsControllerList200 = {
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  windowDays: number;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  total: number;
+  capabilities: string[];
+  providers: string[];
+  models: PublicModelsControllerList200ModelsItem[];
+};
 
 export type PublicModelsControllerCompareParams = {
   /**
@@ -8752,7 +8827,75 @@ export type PublicModelsControllerCompareParams = {
   slugs: string;
 };
 
-export type PublicModelsControllerCompare200 = {[key: string]: unknown};
+export type PublicModelsControllerCompare200ModelsItemProvider = {
+  name: string;
+  type: string;
+};
+
+export type PublicModelsControllerCompare200ModelsItemPrice = {
+  perRequestUsd: string;
+} | {
+  inputPerMTok: string;
+  outputPerMTok: string;
+  cacheReadPerMTok?: string;
+};
+
+export type PublicModelsControllerCompare200ModelsItemStats = {
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  windowDays: number;
+  /** @nullable */
+  uptimePercent: number | null;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  samples: number;
+  /** @nullable */
+  latencyMs: number | null;
+  /** @nullable */
+  latencyP95Ms: number | null;
+  /** @nullable */
+  lastCheckedAt: string | null;
+  /** @nullable */
+  tokensPerSecond: number | null;
+  /** @nullable */
+  ttftMs: number | null;
+};
+
+export type PublicModelsControllerCompare200ModelsItem = {
+  slug: string;
+  name: string;
+  provider: PublicModelsControllerCompare200ModelsItemProvider;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     * @nullable
+     */
+  contextWindow: number | null;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     * @nullable
+     */
+  maxOutputTokens: number | null;
+  capabilities: string[];
+  /** @nullable */
+  deprecationDate: string | null;
+  price: PublicModelsControllerCompare200ModelsItemPrice;
+  stats: PublicModelsControllerCompare200ModelsItemStats;
+};
+
+export type PublicModelsControllerCompare200 = {
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  windowDays: number;
+  models: PublicModelsControllerCompare200ModelsItem[];
+};
 
 export type PublicModelsControllerDetailParams = {
   /**
@@ -8762,7 +8905,80 @@ export type PublicModelsControllerDetailParams = {
   slug: string;
 };
 
-export type PublicModelsControllerDetail200 = {[key: string]: unknown};
+export type PublicModelsControllerDetail200Provider = {
+  name: string;
+  type: string;
+};
+
+export type PublicModelsControllerDetail200Price = {
+  perRequestUsd: string;
+} | {
+  inputPerMTok: string;
+  outputPerMTok: string;
+  cacheReadPerMTok?: string;
+};
+
+export type PublicModelsControllerDetail200Stats = {
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  windowDays: number;
+  /** @nullable */
+  uptimePercent: number | null;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  samples: number;
+  /** @nullable */
+  latencyMs: number | null;
+  /** @nullable */
+  latencyP95Ms: number | null;
+  /** @nullable */
+  lastCheckedAt: string | null;
+  /** @nullable */
+  tokensPerSecond: number | null;
+  /** @nullable */
+  ttftMs: number | null;
+};
+
+export type PublicModelsControllerDetail200DailyItem = {
+  day: string;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  samples: number;
+  /** @nullable */
+  uptimePercent: number | null;
+  /** @nullable */
+  latencyMs: number | null;
+};
+
+export type PublicModelsControllerDetail200 = {
+  slug: string;
+  name: string;
+  provider: PublicModelsControllerDetail200Provider;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     * @nullable
+     */
+  contextWindow: number | null;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     * @nullable
+     */
+  maxOutputTokens: number | null;
+  capabilities: string[];
+  /** @nullable */
+  deprecationDate: string | null;
+  price: PublicModelsControllerDetail200Price;
+  stats: PublicModelsControllerDetail200Stats;
+  daily: PublicModelsControllerDetail200DailyItem[];
+};
 
 export type McpControllerList200Item = {[key: string]: unknown};
 
