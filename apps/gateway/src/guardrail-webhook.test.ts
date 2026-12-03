@@ -292,6 +292,50 @@ describe('what a webhook sees has been through the local policies first', () => 
   });
 });
 
+describe('monitor-only policies on a stream (review fix)', () => {
+  it('watch the streamed answer on the side: nothing is held and the answer is still cached', async () => {
+    kit.update((s) => ({
+      ...s,
+      settings: { ...s.settings, cache: { exact: { enabled: true, ttlSeconds: 60 } } },
+    }));
+    kit.setPolicies([
+      webhook({ stage: 'response', mode: 'monitor' }),
+      policy({
+        id: 'watch',
+        type: 'keyword',
+        stage: 'response',
+        mode: 'monitor',
+        config: { terms: 'mock' },
+      }),
+    ]);
+    const stream = () =>
+      fetch(`${kit.base}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer dr-guard-k-0001', 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: 'chat',
+          stream: true,
+          temperature: 0,
+          messages: [{ role: 'user', content: 'monitor me' }],
+        }),
+      });
+    try {
+      const first = await stream();
+      expect(first.headers.get('x-dirouter-cache')).toBeNull();
+      expect(await first.text()).toContain('[DONE]');
+      // The monitored webhook still sees the whole answer, after the stream ended.
+      await expect.poll(() => deliveries.length).toBe(1);
+      expect(deliveries[0]?.body).toMatchObject({ stage: 'response' });
+      expect(deliveries[0]?.body.text).toContain('Hello from the DiRouter mock provider.');
+      const second = await stream();
+      expect(second.headers.get('x-dirouter-cache')).toBe('exact');
+      await second.text();
+    } finally {
+      kit.update((s) => ({ ...s, settings: { ...s.settings, cache: undefined } }));
+    }
+  });
+});
+
 describe('SSRF protection (card 39.2)', () => {
   let prod: GuardrailGateway;
 

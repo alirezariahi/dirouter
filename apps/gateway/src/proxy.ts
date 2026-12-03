@@ -2537,6 +2537,7 @@ async function pipeStream(
     if (tail.blocked) await blockStream(tail.blocked);
     if (tail.text === '') return;
     if (!state.committed) commit();
+    streamGuard.observe(tail.text);
     await write(encoder.push({ type: 'text_delta', index: lastTextIndex, text: tail.text }));
   };
   // A blocking policy that judges the whole answer (json_schema, moderation, a classifier):
@@ -2549,6 +2550,7 @@ async function pipeStream(
   const emit = async (ev: CanonicalStreamEvent) => {
     if (!state.committed) commit();
     collect(ev);
+    if (ev.type === 'text_delta') streamGuard.observe(ev.text);
     await write(encoder.push(ev));
   };
   const replayHeld = async () => {
@@ -2658,12 +2660,16 @@ async function pipeStream(
       const guarded = streamGuard.push(ev.text);
       if (guarded.blocked) await blockStream(guarded.blocked);
       if (!state.committed) commit();
-      if (guarded.text !== '') await write(encoder.push({ ...ev, text: guarded.text }));
+      if (guarded.text !== '') {
+        streamGuard.observe(guarded.text);
+        await write(encoder.push({ ...ev, text: guarded.text }));
+      }
       return undefined;
     }
     if (ev.type !== 'usage') await releaseHeld();
     if (!state.committed) commit();
     collect(ev);
+    if (ev.type === 'text_delta') streamGuard.observe(ev.text);
     await write(encoder.push(ev));
     return undefined;
   };
@@ -2701,6 +2707,16 @@ async function pipeStream(
     else await releaseHeld(true);
     if (streamGuard.active)
       opts.onGuardrails?.({ hits: streamGuard.hits, unknown: streamGuard.unknown });
+    // Monitored policies (card 39.4) judge the answer as the client received it, on the side:
+    // their calls never delay the end of the stream.
+    if (streamGuard.observing) {
+      const monitor = streamGuard.monitorJudgement();
+      const judge = opts.judge;
+      void (async () => {
+        const verdicts = monitor && judge ? await judge(monitor.policies, monitor.text) : undefined;
+        opts.onGuardrails?.(streamGuard.finishMonitor(verdicts));
+      })().catch(() => undefined);
+    }
     if (!state.committed) commit();
     const usageEstimated = encoder.usage === undefined;
     const usage = encoder.usage ?? estimateUsage(canonical, output.join(''));

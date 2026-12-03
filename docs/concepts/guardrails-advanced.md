@@ -133,7 +133,7 @@ The action can only move up `flag` < `redact` < `block`, and `mode` can only be 
 
 The gateway never takes a copy at its word: it applies the baseline as it is now (type, configuration, stage, enabled), with the stronger of the two actions, enforced when either enforces, and ignores a copy whose baseline is gone. A configuration rollback, like an import, keeps the organization's copies as they are now instead of restoring the older ones, so an image from before the operator changed the baseline cannot bring back a weaker copy.
 
-**Monitor mode.** Every policy has a `mode`: `enforce` (default) or `monitor`. A monitored policy runs as usual and records its hits, but changes nothing: no block, no redaction, no replacement, no fail-closed block, and in a stream nothing is held back. It is the way to try a policy on real traffic before enforcing it. Hits carry `monitor: true` in the `guardrail hits` log line.
+**Monitor mode.** Every policy has a `mode`: `enforce` (default) or `monitor`. A monitored policy runs as usual and records its hits, but changes nothing: no block, no redaction, no replacement, no fail-closed block, and in a stream nothing is held back: a stream whose only response policies are monitored flows as if it had none and its answer can be cached. Monitored policies read the streamed answer as the client received it and are evaluated on the side once the stream has ended (their calls, a webhook or a judge, never delay it). It is the way to try a policy on real traffic before enforcing it. Hits carry `monitor: true` in the `guardrail hits` log line.
 
 ## Hit statistics
 
