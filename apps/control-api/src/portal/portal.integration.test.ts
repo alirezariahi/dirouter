@@ -392,13 +392,31 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('portal over HTTP', () => {
 
     nextIdentity = { email: 'unverified@example.com', email_verified: false };
     expect((await finish(await start())).statusCode).toBe(401);
-    // A password sign-up that never opened its link is verified by a vouched OIDC sign-in.
+    // A password sign-up that never opened its link is verified by a vouched OIDC sign-in, and
+    // whoever made that sign-up loses it: their session ends (the account pre-hijack fix).
     const pending = await signupAndOrg('pending@example.com', '10.9.0.6');
     expect((await pending.createKey()).statusCode).toBe(403);
     nextIdentity = { email: 'pending@example.com', email_verified: true };
-    expect((await finish(await start())).statusCode).toBe(200);
-    expect((await pending.createKey()).statusCode).toBe(201);
-    expect(await pending.balance()).toBe('1.50000000');
+    const vouched = await finish(await start());
+    expect(vouched.statusCode).toBe(200);
+    expect((await pending.createKey()).statusCode).toBe(401);
+    const owner = vouched.json<{ accessToken: string }>().accessToken;
+    const ownerProject = (await inject('GET', `orgs/${pending.org}/projects`, { token: owner }))
+      .json<{ id: string; slug: string }[]>()
+      .find((p) => p.slug === 'default');
+    expect(
+      (
+        await inject('POST', `orgs/${pending.org}/keys`, {
+          token: owner,
+          body: { name: 'k', projectId: ownerProject?.id },
+        })
+      ).statusCode,
+    ).toBe(201);
+    expect(
+      (await inject('GET', `orgs/${pending.org}/wallet`, { token: owner })).json<{
+        wallet: { balanceUsd: string };
+      }>().wallet.balanceUsd,
+    ).toBe('1.50000000');
     // The operator's own account is not reachable through the public portal.
     nextIdentity = { email: 'portal-op@example.com', email_verified: true };
     expect((await finish(await start())).statusCode).toBe(403);
