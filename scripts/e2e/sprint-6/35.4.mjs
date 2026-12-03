@@ -47,7 +47,7 @@ export async function register({
         const options = (await who.cust('GET', 'wallet/payment-options')).body;
         assert.ok(options.providers.includes(provider), JSON.stringify(options));
         const paid = await pay(who, { provider, amountUsd: '3' }, { result: 'OK' });
-        assert.equal(paid.provider, provider);
+        assert.equal(paid.provider, provider, JSON.stringify(paid));
         assert.equal(paid.status, 'succeeded', paid.landing?.toString());
         assert.equal(paid.payment.status, 'succeeded');
         // The gateway charges rials (tomans at NextPay) at the rate in force: 1,000,000 IRR per USD.

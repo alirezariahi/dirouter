@@ -403,8 +403,11 @@ try {
     skip,
   };
   const dir = join(root, 'scripts/e2e/sprint-6');
+  // E2E_ONLY=35.4,36.1 runs only those cards' modules (the closing ledger audit always runs).
+  const only = (process.env.E2E_ONLY ?? '').split(',').filter(Boolean);
   const modules = readdirSync(dir)
     .filter((f) => f.endsWith('.mjs'))
+    .filter((f) => only.length === 0 || only.some((card) => f === `${card}.mjs`))
     .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
   for (const file of modules) {
     const mod = await import(pathToFileURL(join(dir, file)).href);

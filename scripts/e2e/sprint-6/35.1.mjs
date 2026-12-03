@@ -93,7 +93,7 @@ export async function register({
         'the auto-recharge payment',
         async () => {
           const rows = await autoPayments(who);
-          return rows.some((r) => r[1] === 'SUCCEEDED') ? rows : undefined;
+          return rows.some((r) => r[1] === 'succeeded') ? rows : undefined;
         },
         RUN_WAIT_MS,
       );
@@ -171,7 +171,7 @@ export async function register({
       assert.equal((await row(who)).failures, 3);
       assert.equal((await who.cust('GET', 'wallet/auto-recharge')).body.attemptsToday, 3);
       assert.equal(await who.balance(), 5);
-      assert.ok((await autoPayments(who)).every((p) => p[1] !== 'SUCCEEDED'));
+      assert.ok((await autoPayments(who)).every((p) => p[1] !== 'succeeded'));
     },
   );
 }
