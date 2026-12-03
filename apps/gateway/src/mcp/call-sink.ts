@@ -6,6 +6,7 @@
 import {
   MCP_APPROVAL_JOB,
   MCP_CALLS_QUEUE,
+  mcpApprovalJobId,
   type McpApprovalEvent,
   type McpCallRecord,
 } from '@dirouter/contracts';
@@ -51,7 +52,7 @@ export class McpCallSink {
   approval(event: McpApprovalEvent): void {
     void this.#queue
       .add(MCP_APPROVAL_JOB, event, {
-        jobId: `${event.id}:${event.type}`,
+        jobId: mcpApprovalJobId(event),
         attempts: 5,
         backoff: { type: 'exponential', delay: 2_000 },
         removeOnComplete: { count: 1_000 },

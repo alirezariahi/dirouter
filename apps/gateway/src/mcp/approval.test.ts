@@ -5,14 +5,19 @@
  */
 import {
   MCP_APPROVAL_DECIDE_LUA,
+  MCP_APPROVAL_JOB,
+  MCP_CALLS_QUEUE,
+  mcpApprovalJobId,
   type McpApprovalEvent,
   mcpApprovalKey,
 } from '@dirouter/contracts';
-import { generateKey, parseKeyring } from '@dirouter/shared';
+import { createLogger, generateKey, parseKeyring, prefixedId } from '@dirouter/shared';
+import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { type Controls, KEYS, type McpKit, ORG, startMcpKit } from '../testing/mcp-kit.js';
+import { McpCallSink } from './call-sink.js';
 import { argumentsHash } from './mask.js';
 
 const VALKEY_URL = process.env.INTEGRATION_VALKEY_URL;
@@ -436,5 +441,62 @@ describe('approval without Valkey (card 38.5)', () => {
     expect(refused.body?.error?.message).toBe(
       "Tool 'files__add' needs an approval, which is unavailable",
     );
+  });
+});
+
+describe.skipIf(!VALKEY_URL)('approval events on the real mcp-calls queue (card 38.5)', () => {
+  const logger = createLogger({ service: 'test', level: 'silent' });
+  let sink: McpCallSink;
+  let queue: Queue;
+  const jobs = (ids: string[]) => Promise.all(ids.map((id) => queue.getJob(id)));
+
+  beforeAll(() => {
+    sink = new McpCallSink(VALKEY_URL ?? '', logger);
+    queue = new Queue(MCP_CALLS_QUEUE, {
+      connection: new Redis(VALKEY_URL ?? '', { maxRetriesPerRequest: null }),
+    });
+  });
+  afterAll(async () => {
+    await sink.close();
+    await queue.close();
+  });
+
+  it('queues each event once, under an id BullMQ accepts', async () => {
+    const id = prefixedId('mca');
+    const event: McpApprovalEvent = {
+      type: 'requested',
+      id,
+      organizationId: ORG,
+      projectId: 'prj-ops',
+      virtualKeyId: 'vk-ops',
+      serverId: 'mcp-github',
+      tool: 'echo',
+      toolName: 'github__echo',
+      arguments: { text: 'deploy prod' },
+      policyId: 'pol-prod',
+      policyName: 'pol-prod',
+      channelIds: [],
+      requestedAt: new Date().toISOString(),
+      deadline: new Date(Date.now() + 60_000).toISOString(),
+    };
+    const ids = [mcpApprovalJobId(event), mcpApprovalJobId({ id, type: 'expired' })];
+    try {
+      sink.approval(event);
+      sink.approval(event); // sent twice: still one job
+      sink.approval({ ...event, type: 'expired' });
+      // Looked at until a deadline, not for a fixed time.
+      const deadline = Date.now() + 5_000;
+      let found = await jobs(ids);
+      while (found.some((j) => !j) && sink.stats.dropped === 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20));
+        found = await jobs(ids);
+      }
+      expect(sink.stats.dropped).toBe(0);
+      expect(found.map((j) => j?.name)).toEqual([MCP_APPROVAL_JOB, MCP_APPROVAL_JOB]);
+      expect(found[0]?.data).toEqual(event);
+      expect(found[1]?.data).toMatchObject({ id, type: 'expired' });
+    } finally {
+      for (const job of ids) await queue.remove(job).catch(() => undefined);
+    }
   });
 });

@@ -3,14 +3,23 @@
  * inbox, the policy's channels notified once (no real network: a recording fetch), and the expiry
  * written to the audit log. Runs with INTEGRATION_DATABASE_URL.
  */
-import type { McpApprovalEvent } from '@dirouter/contracts';
+import {
+  MCP_APPROVAL_JOB,
+  MCP_CALLS_QUEUE,
+  type McpApprovalEvent,
+  mcpApprovalJobId,
+} from '@dirouter/contracts';
 import { createPrismaClient } from '@dirouter/db';
 import { createLogger } from '@dirouter/shared';
+import { Queue, Worker } from 'bullmq';
+import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { handleMcpApproval } from './mcp-approvals.js';
+import { mcpCallsProcessor } from './mcp-calls.js';
 
 const DATABASE_URL = process.env.INTEGRATION_DATABASE_URL;
+const VALKEY_URL = process.env.INTEGRATION_VALKEY_URL;
 const logger = createLogger({ service: 'test', level: 'silent' });
 const RUN = Date.now().toString(36);
 const ORG = `org_appr_${RUN}`;
@@ -133,5 +142,38 @@ describe.skipIf(!DATABASE_URL)('MCP approval requests', () => {
     expect(
       await db.auditLog.count({ where: { action: 'mcp_approval.expired', targetId: id } }),
     ).toBe(0);
+  });
+
+  it('takes requests and expiries from the real mcp-calls queue, each once', async () => {
+    if (!VALKEY_URL) return;
+    const connection = new Redis(VALKEY_URL, { maxRetriesPerRequest: null });
+    const queue = new Queue(MCP_CALLS_QUEUE, { connection });
+    const worker = new Worker(MCP_CALLS_QUEUE, mcpCallsProcessor(db, options), {
+      connection: connection.duplicate(),
+    });
+    const id = `mca_queue_${RUN}`;
+    try {
+      const requested = event(id, { channelIds: [] });
+      // As the gateway sends them: one job per event type, a resent event collapses into it.
+      for (const e of [requested, requested, { ...requested, type: 'expired' as const }])
+        await queue.add(MCP_APPROVAL_JOB, e, { jobId: mcpApprovalJobId(e) });
+      const deadline = Date.now() + 10_000;
+      while (
+        (await db.auditLog.count({ where: { action: 'mcp_approval.expired', targetId: id } })) === 0
+      ) {
+        if (Date.now() > deadline)
+          throw new Error('the jobs were not processed before the deadline');
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      expect(await db.mcpToolApproval.findUniqueOrThrow({ where: { id } })).toMatchObject({
+        organizationId: ORG,
+        status: 'expired',
+        toolName: 'github__delete_repo',
+      });
+    } finally {
+      await worker.close();
+      await queue.close();
+      connection.disconnect();
+    }
   });
 });

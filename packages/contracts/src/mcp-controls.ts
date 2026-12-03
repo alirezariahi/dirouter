@@ -129,6 +129,13 @@ export const MCP_APPROVAL_DEFAULT_TIMEOUT_SECONDS = 300;
 export const MCP_APPROVAL_JOB = 'approval';
 
 /**
+ * Job id of an approval event on the `mcp-calls` queue: one per approval and event type, so a
+ * resent event never notifies twice. BullMQ refuses custom ids containing `:`.
+ */
+export const mcpApprovalJobId = (event: { id: string; type: string }) =>
+  `${event.id}-${event.type}`;
+
+/**
  * A tool call waiting for approval (card 38.5), as the gateway publishes it: `requested` when the
  * call starts to wait (the worker stores it and notifies the policy's channels), `expired` when
  * its deadline passed without a decision (the worker records the expiry in the audit log).
