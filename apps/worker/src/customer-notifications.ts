@@ -19,7 +19,8 @@
  * at most `MAX_ATTEMPTS` times; the inbox row exists either way.
  *
  * - email goes to the verified addresses of the organization's owners, never to a typed address;
- * - a webhook is a signed JSON POST through the outbound URL policy of alert channels;
+ * - a webhook is a signed JSON POST through the outbound URL policy of alert channels, sent to
+ *   the address the policy checked (`safePost`);
  * - Telegram is sent by the operator's bot (`NOTIFY_TELEGRAM_BOT_TOKEN`) to the customer's chat.
  */
 import { createHash } from 'node:crypto';
@@ -36,7 +37,7 @@ import {
 import { type Logger, prefixedId } from '@dirouter/shared';
 import type { Mailer } from '@dirouter/shared/mail';
 
-import { checkOutboundUrl, signWebhook, type UrlPolicyOptions } from './alerts.js';
+import { type PinnedPost, safePost, signWebhook, type UrlPolicyOptions } from './alerts.js';
 
 /** A customer "used" a model if it has usage of it within this many days. */
 export const USAGE_LOOKBACK_DAYS = 90;
@@ -50,8 +51,10 @@ export interface NotificationDeps {
   logger: Logger;
   now?: (() => number) | undefined;
   mailer?: Mailer | undefined;
-  /** Injected for tests; defaults to global fetch. */
+  /** Injected for tests; defaults to global fetch. Used for Telegram, an address we choose. */
   fetchImpl?: typeof fetch | undefined;
+  /** The request of a webhook delivery (pinned to the checked address); injected for tests. */
+  postPinned?: PinnedPost | undefined;
   /** The operator's Telegram bot; without it Telegram deliveries fail with a clear error. */
   telegramBotToken?: string | undefined;
   urlPolicy?: UrlPolicyOptions | undefined;
@@ -413,9 +416,6 @@ async function send(
     }
     if (channel === 'webhook') {
       if (!preference?.webhookUrl) return { ok: false, error: 'webhook URL is not set' };
-      // A customer-entered URL: https and public addresses only in production, no redirects.
-      const allowed = await checkOutboundUrl(preference.webhookUrl, deps.urlPolicy);
-      if (!allowed.ok) return { ok: false, error: allowed.error };
       const body = JSON.stringify({
         type: 'notification',
         notification: {
@@ -427,12 +427,21 @@ async function send(
           createdAt: row.createdAt.toISOString(),
         },
       });
-      return await post(
+      // A customer-entered URL: https and public addresses only in production, the connection
+      // goes to the address that was checked (not to a second DNS answer), and no redirects.
+      return await safePost(
         preference.webhookUrl,
-        body,
-        preference.webhookSecret
-          ? { 'x-dirouter-signature': signWebhook(body, preference.webhookSecret) }
-          : {},
+        {
+          headers: {
+            'content-type': 'application/json',
+            ...(preference.webhookSecret
+              ? { 'x-dirouter-signature': signWebhook(body, preference.webhookSecret) }
+              : {}),
+          },
+          body,
+          timeoutMs: deps.timeoutMs ?? 10_000,
+        },
+        { ...deps.urlPolicy, post: deps.postPinned },
       );
     }
     if (channel === 'telegram') {

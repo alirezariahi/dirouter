@@ -20,7 +20,13 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { DiRouterError, type Logger, prefixedId, RateLimitError } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
-import { checkOutboundUrl, checkUrlSyntax } from '../alerts/alert-url.js';
+import {
+  checkOutboundUrl,
+  checkUrlSyntax,
+  type PinnedPost,
+  postPinned,
+  safePost,
+} from '../alerts/alert-url.js';
 import { ENV, type Env } from '../env.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import { LOGGER } from '../infra/tokens.js';
@@ -130,8 +136,8 @@ export class StatusPageService {
   readonly #pending = new Set<Promise<unknown>>();
   /** The DNS part of the outbound URL policy; replaced in tests to see when it is asked. */
   outboundCheck: typeof checkOutboundUrl = checkOutboundUrl;
-  /** Replaced in tests so no delivery leaves the process. */
-  fetchImpl: typeof fetch = (...args) => fetch(...args);
+  /** The request of a delivery; replaced in tests so none leaves the process. */
+  post: PinnedPost = postPinned;
 
   constructor(
     @Inject(ENV) private readonly env: Env,
@@ -443,31 +449,26 @@ export class StatusPageService {
     );
   }
 
-  /** One signed POST; redirects are not followed. Returns the error, or undefined on success. */
+  /**
+   * One signed POST. The URL was entered by an anonymous visitor, so it is checked again at every
+   * delivery and the connection goes to the address that was checked (a name that resolves
+   * differently the second time gets nowhere); a redirect is a failed delivery. Returns the
+   * error, or undefined on success.
+   */
   async #post(url: string, secret: string, body: string): Promise<string | undefined> {
-    const allowed = await checkOutboundUrl(url, { production: this.env.NODE_ENV === 'production' });
-    if (!allowed.ok) return allowed.error;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      controller.abort();
-    }, 10_000);
-    try {
-      const response = await this.fetchImpl(url, {
-        method: 'POST',
+    const sent = await safePost(
+      url,
+      {
         headers: {
           'content-type': 'application/json',
           'x-dirouter-signature': `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`,
         },
         body,
-        signal: controller.signal,
-        redirect: 'manual',
-      });
-      return response.ok ? undefined : `HTTP ${String(response.status)}`;
-    } catch (error) {
-      return error instanceof Error ? error.message : 'delivery failed';
-    } finally {
-      clearTimeout(timer);
-    }
+        timeoutMs: 10_000,
+      },
+      { production: this.env.NODE_ENV === 'production', post: this.post },
+    );
+    return sent.ok ? undefined : sent.error;
   }
 
   // ───────────── incidents (operator) ─────────────

@@ -127,14 +127,14 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('status page over HTTP', () => {
     );
     db = app.get(PrismaService).client;
     service = app.get(StatusPageService);
-    service.fetchImpl = (input, init) => {
-      const url = input as string;
+    service.post = (target, _addresses, init) => {
+      const url = target.href;
       delivered.push({
         url,
-        body: init?.body as string,
-        signature: new Headers(init?.headers).get('x-dirouter-signature'),
+        body: init.body,
+        signature: init.headers['x-dirouter-signature'] ?? null,
       });
-      return Promise.resolve(new Response('', { status: broken.has(url) ? 500 : 200 }));
+      return Promise.resolve({ status: broken.has(url) ? 500 : 200 });
     };
     await db.$executeRawUnsafe(
       'TRUNCATE refresh_tokens, memberships, audit_logs, users, api_keys, projects, models, providers, provider_health_samples, provider_slos, status_incidents, status_subscriptions, organizations CASCADE',

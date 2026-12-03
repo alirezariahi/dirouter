@@ -22,7 +22,9 @@
  */
 import { createHmac } from 'node:crypto';
 import { lookup as dnsLookup } from 'node:dns/promises';
-import { BlockList, isIP } from 'node:net';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { BlockList, isIP, type LookupFunction } from 'node:net';
 
 import { BREAKER_STATE_KEY, BreakerStateEntry } from '@dirouter/contracts';
 import { type Logger, prefixedId } from '@dirouter/shared';
@@ -536,6 +538,19 @@ export async function checkOutboundUrl(
   raw: string,
   options: UrlPolicyOptions = {},
 ): Promise<{ ok: true } | { ok: false; error: string }> {
+  const target = await resolveOutboundUrl(raw, options);
+  return target.ok ? { ok: true } : target;
+}
+
+/**
+ * The same check, handing back what it looked at: the parsed URL and, in production, the
+ * addresses that passed. A caller that connects to exactly those (`postPinned`) cannot be sent
+ * elsewhere by a second DNS answer.
+ */
+export async function resolveOutboundUrl(
+  raw: string,
+  options: UrlPolicyOptions = {},
+): Promise<OutboundTarget> {
   const production = options.production ?? process.env.NODE_ENV === 'production';
   let url: URL;
   try {
@@ -546,7 +561,7 @@ export async function checkOutboundUrl(
   if (url.protocol !== 'http:' && url.protocol !== 'https:')
     return { ok: false, error: 'url must use http or https' };
   if (url.username || url.password) return { ok: false, error: 'url must not contain credentials' };
-  if (!production) return { ok: true };
+  if (!production) return { ok: true, url, addresses: undefined };
   if (url.protocol !== 'https:') return { ok: false, error: 'url must use https' };
   // URL keeps brackets around IPv6 literals.
   const host = url.hostname.replace(/^\[|\]$/g, '');
@@ -563,7 +578,101 @@ export async function checkOutboundUrl(
   if (addresses.length === 0) return { ok: false, error: 'url host could not be resolved' };
   if (addresses.some(isBlockedAddress))
     return { ok: false, error: 'url host resolves to a private or reserved address' };
-  return { ok: true };
+  return {
+    ok: true,
+    url,
+    addresses: addresses.map((address) => ({ address, family: isIP(address) === 6 ? 6 : 4 })),
+  };
+}
+
+/** An address that passed the policy; the request may connect to these and to nothing else. */
+export interface CheckedAddress {
+  address: string;
+  family: 4 | 6;
+}
+
+export type OutboundTarget =
+  { ok: true; url: URL; addresses: CheckedAddress[] | undefined } | { ok: false; error: string };
+
+/**
+ * `net` lookup that answers with the checked addresses instead of asking DNS again. Checking a
+ * name and then letting the HTTP client resolve it a second time is a race the owner of the name
+ * wins (DNS rebinding): the first answer is public, the second is 127.0.0.1 or the metadata
+ * address. With this the connection can only go where the check looked.
+ */
+export function pinnedLookup(addresses: CheckedAddress[]): LookupFunction {
+  return (_hostname, options, callback) => {
+    const family = typeof options === 'object' ? options.family : options;
+    const wanted = addresses.filter((entry) =>
+      family !== 4 && family !== 6 ? true : entry.family === family,
+    );
+    const list = wanted.length > 0 ? wanted : addresses;
+    const first = list[0];
+    if (!first) callback(new Error('no checked address to connect to'), []);
+    else if (typeof options === 'object' && options.all) callback(null, list);
+    else callback(null, first.address, first.family);
+  };
+}
+
+export interface PinnedPostInit {
+  headers: Record<string, string>;
+  body: string;
+  timeoutMs?: number | undefined;
+}
+export type PinnedPost = (
+  url: URL,
+  addresses: CheckedAddress[] | undefined,
+  init: PinnedPostInit,
+) => Promise<{ status: number }>;
+
+/**
+ * One POST over `node:http(s)` whose connection goes to `addresses` (undefined in development,
+ * where nothing was checked and the system resolver is used). The TLS name and the Host header
+ * stay the URL's host. No connection is reused, the answer's body is not read, and a redirect is
+ * only ever a status code here: nothing follows it.
+ */
+export const postPinned: PinnedPost = (url, addresses, init) =>
+  new Promise((resolve, reject) => {
+    const request = (url.protocol === 'https:' ? httpsRequest : httpRequest)(
+      url,
+      {
+        method: 'POST',
+        headers: { ...init.headers, 'content-length': String(Buffer.byteLength(init.body)) },
+        // A pooled connection could have been opened to an address nobody checked this time.
+        agent: false,
+        signal: AbortSignal.timeout(init.timeoutMs ?? 10_000),
+        ...(addresses ? { lookup: pinnedLookup(addresses) } : {}),
+      },
+      (response) => {
+        response.destroy();
+        resolve({ status: response.statusCode ?? 0 });
+      },
+    );
+    request.on('error', reject);
+    request.end(init.body);
+  });
+
+/**
+ * A POST to a URL somebody outside entered (a customer's or a visitor's webhook): the policy is
+ * applied, the connection is pinned to the addresses it accepted, and a redirect is a failure.
+ */
+export async function safePost(
+  raw: string,
+  init: PinnedPostInit,
+  options: UrlPolicyOptions & { post?: PinnedPost | undefined } = {},
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const target = await resolveOutboundUrl(raw, options);
+  if (!target.ok) return target;
+  try {
+    const { status } = await (options.post ?? postPinned)(target.url, target.addresses, init);
+    if (status >= 300 && status < 400)
+      return { ok: false, error: `redirects are not followed (HTTP ${String(status)})` };
+    return status >= 200 && status < 300
+      ? { ok: true }
+      : { ok: false, error: `HTTP ${String(status)}` };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'delivery failed' };
+  }
 }
 
 export interface DeliveryOptions {

@@ -56,6 +56,14 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('customer notifications on real Po
         new Response('', { status: broken.has(new URL(url).host) ? 500 : 200 }),
       );
     },
+    postPinned: (url, _addresses, init) => {
+      posts.push({
+        url: url.href,
+        body: init.body,
+        signature: init.headers['x-dirouter-signature'] ?? null,
+      });
+      return Promise.resolve({ status: broken.has(url.host) ? 500 : 200 });
+    },
   };
   const PLATFORM = 'org_ntf_platform';
   const PROVIDER = 'prv_ntf';
@@ -376,5 +384,55 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('customer notifications on real Po
       body: 'A monthly budget (organization) reached 80%: $8.1 of $10 spent.',
     });
     expect(await notified('budget_threshold')).toEqual(['org_bob']);
+  });
+
+  it('a webhook is sent to the address that was checked, not to what the name resolves to next', async () => {
+    await customer('org_pin', { webhookUrl: 'https://rebind.example.test/hook' });
+    const pending = (id: string) =>
+      db.customerNotification.create({
+        data: {
+          id,
+          organizationId: 'org_pin',
+          type: 'new_model',
+          title: 'New model',
+          body: 'b',
+          dedupKey: id,
+          pendingChannels: ['webhook'],
+        },
+      });
+    // A rebinding name: a public address when it is checked, loopback for whoever asks again.
+    let lookups = 0;
+    const requests: { url: string; addresses: unknown }[] = [];
+    const production: NotificationDeps = {
+      ...deps,
+      urlPolicy: {
+        production: true,
+        lookup: () =>
+          Promise.resolve([{ address: lookups++ === 0 ? '93.184.216.34' : '127.0.0.1' }]),
+      },
+      postPinned: (url, addresses) => {
+        requests.push({ url: url.href, addresses });
+        return Promise.resolve({ status: 200 });
+      },
+    };
+    await pending('ntf_pin_1');
+    expect(await deliverPending(production)).toEqual({ delivered: 1, failed: 0 });
+    expect(lookups).toBe(1);
+    expect(requests).toEqual([
+      {
+        url: 'https://rebind.example.test/hook',
+        addresses: [{ address: '93.184.216.34', family: 4 }],
+      },
+    ]);
+    // By the next delivery the name points inward: it is refused and nothing is sent.
+    await pending('ntf_pin_2');
+    expect(await deliverPending(production)).toEqual({ delivered: 0, failed: 1 });
+    expect(requests).toHaveLength(1);
+    expect(
+      (await db.customerNotification.findUniqueOrThrow({ where: { id: 'ntf_pin_2' } })).deliveries,
+    ).toMatchObject({
+      webhook: { ok: false, error: 'url host resolves to a private or reserved address' },
+    });
+    await db.customerNotification.deleteMany({ where: { organizationId: 'org_pin' } });
   });
 });
