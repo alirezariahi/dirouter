@@ -204,6 +204,7 @@ describe('context overflow through the gateway', () => {
   const TRUNCATE_KEY = 'dr-overflow-truncate-key-001';
   const SUMMARY_KEY = 'dr-overflow-summary-key-0001';
   const BROKEN_SUMMARY_KEY = 'dr-overflow-broken-summary-1';
+  const ZDR_SUMMARY_KEY = 'dr-overflow-zdr-summary-0001';
   const SUMMARY_TEXT = 'SUMMARY: the agent read the build files and found a typo in main.ts';
   const mock = buildMock();
   let mockRoot = '';
@@ -216,8 +217,14 @@ describe('context overflow through the gateway', () => {
     await mock.listen({ port: 0, host: '127.0.0.1' });
     const ma = mock.server.address();
     mockRoot = `http://127.0.0.1:${String(typeof ma === 'object' && ma ? ma.port : 0)}`;
-    const provider = (id: string, type: 'anthropic' | 'openai-compatible', secret: string) => ({
+    const provider = (
+      id: string,
+      type: 'anthropic' | 'openai-compatible',
+      secret: string,
+      dataPolicy?: { zdr: boolean },
+    ) => ({
       id,
+      ...(dataPolicy ? { dataPolicy } : {}),
       organizationId: 'org',
       slug: id,
       type,
@@ -261,11 +268,18 @@ describe('context overflow through the gateway', () => {
       version: 1,
       generatedAt: new Date().toISOString(),
       providers: [
-        provider('an', 'anthropic', 'sk-ant'),
+        // The conversation's own provider keeps no data (zero data retention).
+        provider('an', 'anthropic', 'sk-ant', { zdr: true }),
         provider(
           'sum',
           'openai-compatible',
           `mock:text_b64=${Buffer.from(SUMMARY_TEXT).toString('base64url')}`,
+        ),
+        provider(
+          'sumzdr',
+          'openai-compatible',
+          `mock:text_b64=${Buffer.from(SUMMARY_TEXT).toString('base64url')}`,
+          { zdr: true },
         ),
         provider('broken', 'openai-compatible', 'mock:status=500'),
       ],
@@ -274,6 +288,7 @@ describe('context overflow through the gateway', () => {
         model('small-claude', 'an', 'claude-haiku-4-5', 6_000),
         model('summarizer', 'sum', 'mock-small', 100_000),
         model('broken-summarizer', 'broken', 'mock-small', 100_000),
+        model('zdr-summarizer', 'sumzdr', 'mock-small', 100_000),
       ],
       combos: [],
       aliases: [],
@@ -285,6 +300,9 @@ describe('context overflow through the gateway', () => {
         }),
         key('vk-broken', BROKEN_SUMMARY_KEY, {
           contextOverflow: { mode: 'summarize', summaryModel: 'broken-summarizer' },
+        }),
+        key('vk-zdr', ZDR_SUMMARY_KEY, {
+          contextOverflow: { mode: 'summarize', summaryModel: 'zdr-summarizer' },
         }),
       ],
       settings: { defaultRetry: { maxAttempts: 1, baseDelayMs: 1, maxDelayMs: 5 } },
@@ -362,11 +380,15 @@ describe('context overflow through the gateway', () => {
       messages,
     };
   };
-  const chat = (key: string, headers: Record<string, string> = {}) =>
+  const chat = (
+    key: string,
+    headers: Record<string, string> = {},
+    extra: Record<string, unknown> = {},
+  ) =>
     fetch(`${base}/v1/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${key}`, ...headers },
-      body: JSON.stringify(longChat()),
+      body: JSON.stringify({ ...longChat(), ...extra }),
     });
   const upstream = async () =>
     (
@@ -441,5 +463,41 @@ describe('context overflow through the gateway', () => {
     expect(
       logLines.some((l) => l.msg === 'context summary failed; dropping the turns instead'),
     ).toBe(true);
+  });
+
+  it('the summary call keeps the request’s data restrictions: a non-ZDR summarizer is never used', async () => {
+    // The request allows zero-data-retention providers only; the organization’s summary model
+    // runs on a provider that keeps data, so the dropped turns must not go there.
+    const res = await chat(SUMMARY_KEY, {}, { provider: { zdr: true } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-dirouter-context-truncated')).toMatch(/^truncate; removed=\d+$/);
+    const calls = await upstream();
+    expect(calls).toHaveLength(1);
+    expect(JSON.stringify(calls[0])).not.toContain('You summarize the earlier part');
+    expect(events.some((e) => e.requestedModel === 'summarizer' && e.httpStatus === 200)).toBe(
+      false,
+    );
+  });
+
+  it('the summary call keeps the request’s ignore list', async () => {
+    const res = await chat(SUMMARY_KEY, {}, { provider: { ignore: ['sum'] } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-dirouter-context-truncated')).toMatch(/^truncate; removed=\d+$/);
+    expect(await upstream()).toHaveLength(1);
+  });
+
+  it('a summarizer that meets the restrictions is used, for the same end user, tags and cost center', async () => {
+    const res = await chat(
+      ZDR_SUMMARY_KEY,
+      { 'x-dirouter-tags': 'team-x', 'x-dirouter-cost-center': 'cc-42' },
+      { provider: { zdr: true }, user: 'alice' },
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-dirouter-context-truncated')).toMatch(/^summarize; removed=\d+$/);
+    expect(await upstream()).toHaveLength(2);
+    const summary = events.find((e) => e.requestedModel === 'zdr-summarizer');
+    const main = events.find((e) => e.requestedModel === 'small-claude');
+    expect(summary).toMatchObject({ endUser: 'alice', tags: ['team-x'], costCenter: 'cc-42' });
+    expect(main).toMatchObject({ endUser: 'alice', tags: ['team-x'], costCenter: 'cc-42' });
   });
 });

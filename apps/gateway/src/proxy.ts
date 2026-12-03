@@ -232,12 +232,14 @@ export interface ProxyDeps {
   web?: WebServices;
   /**
    * Writes the summary of the oldest turns of a conversation too long for every candidate
-   * (card 43.3), with the organization's summary model through the gateway itself.
+   * (card 43.3), with the organization's summary model through the gateway itself. The summary
+   * call carries the request's own routing restrictions and attribution (`SummaryCarry`).
    */
   summarizeWithModel?: (
     model: string,
     transcript: string,
     req: FastifyRequest,
+    carry: SummaryCarry,
   ) => Promise<string | undefined>;
   /** Asks a small model for the task type when the rules are unsure (card 20.4). */
   classifyWithModel?: (
@@ -245,6 +247,18 @@ export interface ProxyDeps {
     request: CanonicalRequest,
     req: FastifyRequest,
   ) => Promise<TaskType | undefined>;
+}
+
+/**
+ * What the summary call of a too-long conversation (card 43.3) takes over from the request it
+ * shortens: the dropped turns are request data, so they may only go where the request itself may
+ * go, and the call is charged to the same end user.
+ */
+export interface SummaryCarry {
+  /** The request's own `provider` object (only/ignore, zdr, data_collection, regions, …). */
+  provider?: unknown;
+  /** The end user the request is attributed to (header or body `user`). */
+  endUser?: string | undefined;
 }
 
 interface StreamOutcome {
@@ -896,13 +910,20 @@ async function proxyRequest(
   let contextOverflow: RouteDecision['contextOverflow'];
   const overflowPolicy = overflowPolicyFor(key, req.headers);
   if (overflowPolicy) {
+    // The summary call goes only where this request may go, for the same end user (tags and the
+    // cost center follow from the same key and headers).
+    const carry: SummaryCarry = {
+      provider: (req.body as { provider?: unknown } | undefined)?.provider ?? undefined,
+      endUser: requestAttribution(req.headers, canonical.user, key).endUser,
+    };
     const shortened = await shortenForContext(canonical, overflowPolicy, {
       models: [routing?.target ?? routeName, ...(requestRouting.fallbackModels ?? [])].flatMap(
         (name) => config.router.modelsFor(key, name) ?? [],
       ),
       estimate: (request) => estimateRequestTokens(request, roughTokens),
       summarize: (summaryModel, transcript) =>
-        deps.summarizeWithModel?.(summaryModel, transcript, req) ?? Promise.resolve(undefined),
+        deps.summarizeWithModel?.(summaryModel, transcript, req, carry) ??
+        Promise.resolve(undefined),
     });
     if (shortened) {
       canonical = shortened.request;

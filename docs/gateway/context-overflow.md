@@ -23,6 +23,13 @@ The target is the largest window among the enabled models the request names (the
 
 In `summarize` mode the removed messages are turned into a plain-text transcript (each text, tool call and tool result clipped to 2000 characters, the whole to its most recent 48000 characters) and sent to the organization's summary model through the gateway's own `/v1/chat/completions`, with the caller's key and `x-dirouter-context-overflow: error`. The summary is therefore routed, rate limited, budgeted and billed like any other request of that key, and logged as its own request; the key must be allowed to use the summary model. The call has 30 seconds and up to 1024 output tokens. A failure, a timeout, or a summary too long to fit falls back to `truncate`, with a `context summary failed; dropping the turns instead` warning.
 
+The removed messages are the request's own data, so the summary call carries the request's restrictions and attribution:
+
+- the request body's `provider` object (`only`, `ignore`, `zdr`, `data_collection`, `regions`, `countries`, and the rest of it); the key's own routing and data policy apply to it anyway, since it uses the same key;
+- the end user (from `x-dirouter-end-user` or the body's `user`), and the `x-dirouter-tags` and `x-dirouter-cost-center` headers, so it is counted against the same end-user, tag and cost-center limits and reports.
+
+When those restrictions leave the summary model no provider (a `zdr: true` request and a summary model on a provider that keeps data, say), the summary call fails and the turns are dropped instead (`truncate`), exactly as on any other summary failure.
+
 ## How it is marked
 
 - Response header: `x-dirouter-context-truncated: truncate; removed=12` (or `summarize; removed=12`).
@@ -48,5 +55,6 @@ PUT /api/v1/orgs/:orgId/context/settings   { "overflow": "summarize", "summaryMo
 | The answer has the `x-dirouter-context-truncated` header and the log mark | `apps/gateway/src/context-overflow.test.ts` › "truncates: the answer says so in a header and the log, and tool pairs stay whole"                                                               |
 | The default is still the current error                                    | `apps/gateway/src/context-overflow.test.ts` › "the default is still the current error"                                                                                                         |
 | Summary through the gateway, and the fallback when it fails               | `apps/gateway/src/context-overflow.test.ts` › "summarizes the dropped turns …", "falls back to dropping the turns …"                                                                           |
+| The summary call keeps the request's restrictions and attribution         | `apps/gateway/src/context-overflow.test.ts` › "the summary call keeps the request’s data restrictions …", "… ignore list", "a summarizer that meets the restrictions is used …"                |
 | Settings API and the snapshot                                             | `apps/control-api/src/context-settings/context-settings.integration.test.ts`                                                                                                                   |
 | Dashboard form                                                            | `apps/dashboard/src/components/context-overflow-settings.test.tsx`                                                                                                                             |
