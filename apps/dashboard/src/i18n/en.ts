@@ -12,6 +12,7 @@ import { quotaEn } from './quota';
 import { statusPageEn } from './status-page';
 import { routingRequestsEn } from './routing-requests';
 import { billingEn } from './billing';
+import { mcpControlsEn } from './mcp-controls';
 import { mcpPageEn } from './mcp-page';
 import { scopeLimitsEn } from './scope-limits';
 import { upstreamServicesEn } from './upstream-services';
@@ -46,6 +47,8 @@ export const en: Widen<Messages> = {
     guides: 'Connect your tools',
     billing: 'Billing',
     mcp: 'MCP & agents',
+    mcpTools: 'MCP tool controls',
+    mcpApprovals: 'Approvals inbox',
     endUsers: 'End users',
     cache: 'Response cache',
   },
@@ -277,6 +280,7 @@ export const en: Widen<Messages> = {
   routingRequests: routingRequestsEn,
   billing: billingEn,
   mcpPage: mcpPageEn,
+  mcpControls: mcpControlsEn,
   scopeLimits: scopeLimitsEn,
   upstreamServices: upstreamServicesEn,
   playgroundStream: playgroundStreamEn,

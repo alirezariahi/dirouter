@@ -23,6 +23,8 @@ import {
   UserRound,
   Wallet,
   Waypoints,
+  ListChecks,
+  Wrench,
 } from 'lucide-react';
 
 /** Sidebar order; `group` is what an operator is doing there. */
@@ -42,6 +44,8 @@ export const NAV = [
   { to: '/simulator', key: 'simulator', icon: Waypoints, group: 'routing' },
   { to: '/playground', key: 'playground', icon: FlaskConical, group: 'routing' },
   { to: '/mcp', key: 'mcp', icon: Cable, group: 'routing' },
+  { to: '/mcp-tools', key: 'mcpTools', icon: Wrench, group: 'routing' },
+  { to: '/mcp-approvals', key: 'mcpApprovals', icon: ListChecks, group: 'govern' },
   { to: '/guardrails', key: 'guardrails', icon: ShieldCheck, group: 'govern' },
   { to: '/alerts', key: 'alerts', icon: Bell, group: 'govern' },
   { to: '/security', key: 'security', icon: Shield, group: 'govern' },

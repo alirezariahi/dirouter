@@ -11,6 +11,7 @@ import { quotaFa } from './quota';
 import { statusPageFa } from './status-page';
 import { routingRequestsFa } from './routing-requests';
 import { billingFa } from './billing';
+import { mcpControlsFa } from './mcp-controls';
 import { mcpPageFa } from './mcp-page';
 import { scopeLimitsFa } from './scope-limits';
 import { upstreamServicesFa } from './upstream-services';
@@ -42,6 +43,8 @@ export const fa = {
     guides: 'راهنمای اتصال',
     billing: 'صورت‌حساب',
     mcp: 'MCP و ایجنت‌ها',
+    mcpTools: 'کنترل ابزارهای MCP',
+    mcpApprovals: 'صندوق تأیید',
     endUsers: 'کاربران نهایی',
     cache: 'کش پاسخ',
   },
@@ -274,6 +277,7 @@ export const fa = {
   routingRequests: routingRequestsFa,
   billing: billingFa,
   mcpPage: mcpPageFa,
+  mcpControls: mcpControlsFa,
   scopeLimits: scopeLimitsFa,
   upstreamServices: upstreamServicesFa,
   playgroundStream: playgroundStreamFa,

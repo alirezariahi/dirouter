@@ -128,6 +128,8 @@ const SPRINT2_PAGES = [
   { path: '/playground', load: () => import('./pages/playground') },
   { path: '/config', load: () => import('./pages/config') },
   { path: '/mcp', load: () => import('./pages/mcp') },
+  { path: '/mcp-tools', load: () => import('./pages/mcp-tools') },
+  { path: '/mcp-approvals', load: () => import('./pages/mcp-approvals') },
   { path: '/end-users', load: () => import('./pages/end-users') },
   { path: '/cache', load: () => import('./pages/cache') },
   // sprint2-pages

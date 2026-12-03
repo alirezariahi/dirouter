@@ -17,6 +17,7 @@ import { Button } from '../components/ui/button';
 import { ErrorState, Loading } from '../components/ui/states';
 import { api } from '../lib/api';
 import { AttributionUsage } from '../components/attribution-usage';
+import { ToolCostsSection } from '../components/mcp/tool-costs';
 import { downloadCsv } from '../lib/csv';
 import { useFormat } from '../lib/s2-format';
 import { formatDate, formatTick } from '../lib/date';
@@ -275,6 +276,8 @@ export default function AnalyticsPage() {
           </div>
         )}
       </Section>
+      {/* What priced MCP tools cost (card 38.6). */}
+      <ToolCostsSection />
     </section>
   );
 }
