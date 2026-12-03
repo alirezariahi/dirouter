@@ -1,6 +1,6 @@
 # MCP gateway
 
-Cards 20.1 and 28.1 · code: `apps/gateway/src/mcp`, `apps/control-api/src/mcp`, `apps/worker/src/mcp-calls.ts`, `packages/shared/src/oauth-client.ts`, `scripts/mcp/stdio-bridge.mjs`
+Cards 20.1, 28.1, 38.1 and 38.3 · code: `apps/gateway/src/mcp`, `apps/control-api/src/mcp`, `apps/worker/src/mcp-calls.ts`, `packages/shared/src/oauth-client.ts`, `scripts/mcp/stdio-bridge.mjs`
 
 ## What it does
 
@@ -27,7 +27,8 @@ claude mcp add --transport http dirouter https://api.example.com/mcp \
 - **Key allowlist** (`mcpTools`): `server__tool`, `server__*` or `*`; empty means everything. Tools and prompts are matched by name: an item outside the allowlist is neither listed nor callable and is answered exactly like a missing one (`-32602 Unknown tool` / `Unknown prompt`). Resources and templates have no stable name to match, so they need the whole server (`server__*`, `*` or an empty list); otherwise `resources/read` answers `-32002 Resource not found`.
 - **Log of every call:** organization, project, key, server, tool, masked arguments, outcome (`success`, `error`, `denied`) and latency. `resources/read` is logged as tool `resource:<uri>` and `prompts/get` as `prompt:<name>`. Masking happens in the gateway: keys such as password, token, secret, api_key, authorization and cookie become `***`, and long strings (over 200 characters), arrays and deep values are cut. Records go to the `mcp-calls` queue and the worker writes them to `mcp_tool_calls` (idempotent). Retention is `MCP_CALL_RETENTION_DAYS` days (default 90).
 - **Identity forwarding:** with `forwardIdentity`, the headers `X-DiRouter-Organization-Id`, `X-DiRouter-Project-Id`, `X-DiRouter-Key-Id` and, when present, `X-DiRouter-User` (from the client request) go to the MCP server. They are not signed, so the MCP server should trust them only if nothing but the gateway can reach it.
-- The endpoint is stateless: no session is issued, and `GET` and `DELETE` get 405.
+- The endpoint is stateless, and `GET` and `DELETE` get 405. Clients on every MCP revision from `2024-11-05` to `2026-07-28` connect; a legacy client's `Mcp-Session-Id` only carries what its `initialize` negotiated, sealed. Elicitation and sampling requests of upstream servers reach the client in whichever form it speaks: see [protocol versions, elicitation and sampling](protocol-versions.md) (card 38.3).
+- **Per-user connections** (card 38.1): a server can be reached with each caller's own account instead of a shared credential; see [per-user connections](user-connections.md).
 - **Tool controls** (epic 38): virtual servers with curated toolsets at `/mcp/v/<slug>`, tool access policies with a log-only mode, human approval of sensitive calls, and per-tool limits and prices. See [MCP tool controls](tool-controls.md).
 
 ## Upstream servers
@@ -67,9 +68,9 @@ curl -X POST …/orgs/$ORG/mcp/servers/$ID/oauth/callback -d '{"code":"…","sta
 
 The callback refuses a state minted for another server, organization or older than 10 minutes, and an authorization server that issues no refresh token. Replacing the credential with the same client and authorization server (for example a new client secret) keeps the connection; `oauth: null` removes it.
 
-Per-user OAuth (each end user's own token in a token vault) is not part of this card.
+Per-user OAuth (each user's own token in a token vault, card 38.1) is described in [per-user connections](user-connections.md).
 
-The authorization-code connection is **API-only** in v1.1: the dashboard's MCP page has no OAuth form or connect button, so store the credential and run the three calls above with a management token or an administrator's session.
+The shared authorization-code connection is **API-only**: the dashboard's MCP page only sets up per-user OAuth, so store a shared credential and run the three calls above with a management token or an administrator's session.
 
 ## Decision: stdio servers
 

@@ -69,6 +69,12 @@ export const McpOAuthConfig = z.object({
   tokenEndpointAuthMethod: z.enum(['client_secret_basic', 'client_secret_post', 'none']).optional(),
   /** Set by the authorization code exchange; the gateway may rotate it afterwards. */
   refreshToken: z.string().max(8192).optional(),
+  /**
+   * Card 38.1: every user connects with their own account (authorization code grant only). The
+   * client above is then the organization's registration at the authorization server; each user's
+   * tokens live in the token vault, never here.
+   */
+  perUser: z.boolean().optional(),
 });
 export type McpOAuthConfig = z.infer<typeof McpOAuthConfig>;
 

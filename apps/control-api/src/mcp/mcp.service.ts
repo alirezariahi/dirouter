@@ -57,9 +57,24 @@ function oauthView(config: McpOAuthConfig | undefined) {
     tokenEndpoint: config.tokenEndpoint ?? null,
     authorizationEndpoint: config.authorizationEndpoint ?? null,
     tokenEndpointAuthMethod: config.tokenEndpointAuthMethod ?? null,
-    /** Authorization code: whether the server has been connected (a refresh token is stored). */
-    connected: config.grantType === 'client_credentials' || Boolean(config.refreshToken),
+    /** Card 38.1: every user connects their own account ("My connections"). */
+    perUser: config.perUser === true,
+    /**
+     * Authorization code: whether the server has been connected (a refresh token is stored). A
+     * per-user server is never connected as a whole: each user is.
+     */
+    connected:
+      !config.perUser &&
+      (config.grantType === 'client_credentials' || Boolean(config.refreshToken)),
   };
+}
+
+/** Per-user OAuth needs the authorization code grant: each user consents in a browser. */
+function checkPerUser(config: McpOAuthConfig | null | undefined): void {
+  if (config?.perUser && config.grantType !== 'authorization_code')
+    throw new DiRouterError('validation_failed', {
+      message: 'per-user OAuth needs the authorization code grant',
+    });
 }
 
 export function mcpServerView(s: Row, oauth?: McpOAuthConfig) {
@@ -203,6 +218,7 @@ export class McpService {
   }
 
   async create(ctx: OrgContext, input: McpServerInput) {
+    checkPerUser(input.oauth);
     await this.#checkUrl(ctx, input.url);
     await this.#slugFree(ctx, input.slug);
     const id = prefixedId('mcp');
@@ -228,6 +244,7 @@ export class McpService {
   }
 
   async update(ctx: OrgContext, id: string, input: Partial<McpServerInput>) {
+    checkPerUser(input.oauth);
     const row = await this.#load(ctx, id);
     if (input.url !== undefined) await this.#checkUrl(ctx, input.url);
     if (input.slug !== undefined && input.slug !== row.slug)
@@ -277,6 +294,10 @@ export class McpService {
     if (config?.grantType !== 'authorization_code')
       throw new DiRouterError('validation_failed', {
         message: 'the server has no OAuth credential with the authorization code grant',
+      });
+    if (config.perUser)
+      throw new DiRouterError('validation_failed', {
+        message: 'every user connects this server with their own account (My connections)',
       });
     const { resource, server } = await this.#discover(row, config);
     if (!server.authorization_endpoint)
