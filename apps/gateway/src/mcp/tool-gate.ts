@@ -72,6 +72,8 @@ export interface ToolCall {
   vs: McpVirtualServerConfig | undefined;
   target: ToolTarget<McpServerConfig> & { server: McpServerConfig };
   args: Record<string, unknown>;
+  /** The member the call is made for: the key's user, or the one X-DiRouter-User-Token named. */
+  userId?: string | undefined;
 }
 
 export interface ToolGateOptions extends Omit<ToolMeterDeps, 'emitUsage'> {
@@ -160,6 +162,7 @@ export class ToolGate {
             policyName: policy.name,
             channelIds: policy.approvalChannelIds ?? [],
             ...(typeof endUser === 'string' ? { endUser: endUser.slice(0, 200) } : {}),
+            ...(call.userId ? { userId: call.userId } : {}),
             timeoutSeconds: policy.approvalTimeoutSeconds ?? MCP_APPROVAL_DEFAULT_TIMEOUT_SECONDS,
           },
           gone.signal,

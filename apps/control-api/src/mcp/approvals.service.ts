@@ -8,7 +8,7 @@
  */
 import { MCP_APPROVAL_DECIDE_LUA, McpApprovalEvent, mcpApprovalKey } from '@dirouter/contracts';
 import type { Prisma } from '@dirouter/db';
-import { DiRouterError, prefixedId } from '@dirouter/shared';
+import { DiRouterError, ForbiddenError, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
 import { PrismaService } from '../infra/prisma.service.js';
@@ -98,6 +98,24 @@ export class McpApprovalsService {
     return { pending };
   }
 
+  /**
+   * The member a waiting call is made for: as the gateway names it, or (a request from a gateway
+   * that did not) the member who created the key.
+   */
+  async #requester(
+    request: { userId?: string | undefined; virtualKeyId?: string; apiKeyId?: string } | null,
+  ): Promise<string | undefined> {
+    if (!request) return undefined;
+    if (request.userId) return request.userId;
+    const keyId = request.virtualKeyId ?? request.apiKeyId;
+    if (!keyId) return undefined;
+    const key = await this.db.apiKey.findUnique({
+      where: { id: keyId },
+      select: { createdById: true },
+    });
+    return key?.createdById ?? undefined;
+  }
+
   async decide(
     ctx: OrgContext,
     id: string,
@@ -115,6 +133,12 @@ export class McpApprovalsService {
         throw new DiRouterError('conflict', { message: `The request is already ${statusOf(row)}` });
       throw new DiRouterError('not_found', { message: 'Approval request not found' });
     }
+    const request = McpApprovalEvent.safeParse(JSON.parse(stored[1] ?? 'null'));
+    // Four eyes: the member a call is made for never decides it, another approver must.
+    if ((await this.#requester(request.success ? request.data : row)) === ctx.userId)
+      throw new ForbiddenError('forbidden', {
+        message: 'A tool call made for you must be decided by another approver',
+      });
     const result = (await this.valkey.client.eval(
       MCP_APPROVAL_DECIDE_LUA,
       1,
@@ -137,7 +161,6 @@ export class McpApprovalsService {
       comment: comment ?? null,
     };
     // The worker may not have stored the request yet: the request in Valkey has everything.
-    const request = McpApprovalEvent.safeParse(JSON.parse(stored[1] ?? 'null'));
     if (!row && request.success) {
       const e = request.data;
       await this.db.mcpToolApproval.createMany({

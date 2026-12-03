@@ -8,6 +8,7 @@ import { generateKey } from '@dirouter/shared';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { TokenService } from '../auth/crypto.js';
 import { createApp } from '../bootstrap.js';
 import { envSchema } from '../env.js';
 import { PrismaService } from '../infra/prisma.service.js';
@@ -297,15 +298,25 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('MCP tool controls over HTTP', () 
 
   describe('approval of sensitive calls (card 38.5)', () => {
     const channel = 'nch_tools_tg';
+    /** A member whose key makes the sensitive calls (the approver is somebody else). */
+    const requester = { user: 'usr_tools_requester', key: 'key_tools_requester' };
     /** A waiting call, as the gateway stores it in Valkey and the worker in the inbox. */
-    const waiting = async (id: string, deadlineInMs: number, organizationId = org) => {
+    const waiting = async (
+      id: string,
+      deadlineInMs: number,
+      organizationId = org,
+      madeFor: { virtualKeyId: string; userId?: string } = {
+        virtualKeyId: requester.key,
+        userId: requester.user,
+      },
+    ) => {
       const now = Date.now();
       const event: McpApprovalEvent = {
         type: 'requested',
         id,
         organizationId,
         projectId: ids.project,
-        virtualKeyId: ids.key,
+        ...madeFor,
         serverId: ids.github,
         tool: 'delete_repo',
         toolName: 'github__delete_repo',
@@ -327,6 +338,28 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('MCP tool controls over HTTP', () 
     const status = (id: string) => app.get(ValkeyService).client.hget(mcpApprovalKey(id), 'status');
 
     beforeAll(async () => {
+      await db().user.create({
+        data: { id: requester.user, email: 'requester@example.com', name: 'R', passwordHash: 'x' },
+      });
+      await db().membership.create({
+        data: {
+          id: 'mem_tools_requester',
+          userId: requester.user,
+          organizationId: org,
+          role: 'ADMIN',
+        },
+      });
+      await db().apiKey.create({
+        data: {
+          id: requester.key,
+          organizationId: org,
+          projectId: ids.project,
+          name: 'requester',
+          prefix: 'dr-req',
+          hash: 'r'.repeat(64),
+          createdById: requester.user,
+        },
+      });
       await db().notificationChannel.create({
         data: {
           id: channel,
@@ -443,6 +476,56 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('MCP tool controls over HTTP', () 
       await waiting('mca_foreign', 60_000, 'org_somebody_else');
       expect((await call('POST', 'mcp/approvals/mca_foreign/approve', {})).statusCode).toBe(404);
       expect(await status('mca_foreign')).toBe('pending');
+    });
+
+    it('a management token cannot decide, and nobody decides a call made for themselves', async () => {
+      // A service account with every MCP scope is still not a person.
+      const account = await call('POST', 'service-accounts', { name: 'robot', role: 'ADMIN' });
+      expect(account.statusCode).toBe(201);
+      const issued = await call(
+        'POST',
+        `service-accounts/${account.json<{ id: string }>().id}/tokens`,
+        { name: 'ci', scopes: ['mcp:read', 'mcp:write'] },
+      );
+      expect(issued.statusCode, issued.body).toBe(201);
+      const robot = issued.json<{ token: string }>().token;
+      await waiting('mca_tools_robot', 60_000);
+      expect((await call('GET', 'mcp/approvals', undefined, robot)).statusCode).toBe(200);
+      for (const decision of ['approve', 'reject']) {
+        const res = await call('POST', `mcp/approvals/mca_tools_robot/${decision}`, {}, robot);
+        expect(res.statusCode).toBe(403);
+      }
+      expect(await status('mca_tools_robot')).toBe('pending');
+
+      // The call is made for the approver (named by the gateway, or the creator of the key).
+      await waiting('mca_tools_self', 60_000, org, { virtualKeyId: ids.key, userId });
+      await waiting('mca_tools_own_key', 60_000, org, { virtualKeyId: ids.key });
+      for (const id of ['mca_tools_self', 'mca_tools_own_key'])
+        for (const decision of ['approve', 'reject']) {
+          const res = await call('POST', `mcp/approvals/${id}/${decision}`, {});
+          expect(res.statusCode, `${id} ${decision}`).toBe(403);
+          expect(res.json<{ detail: string }>().detail).toMatch(/another approver/);
+          expect(await status(id)).toBe('pending');
+        }
+      // Another approver may: the requester decides the call made for the operator.
+      const other = await new TokenService('j'.repeat(32)).signAccess({
+        sub: requester.user,
+        email: 'requester@example.com',
+      });
+      const approved = await call('POST', 'mcp/approvals/mca_tools_self/approve', {}, other);
+      expect(approved.statusCode).toBe(200);
+      expect(approved.json()).toMatchObject({
+        status: 'approved',
+        decidedBy: { id: requester.user },
+      });
+      // …while a call made for the requester stays the operator's to decide.
+      await waiting('mca_tools_theirs', 60_000);
+      expect(
+        (await call('POST', 'mcp/approvals/mca_tools_theirs/reject', {}, other)).statusCode,
+      ).toBe(403);
+      expect((await call('POST', 'mcp/approvals/mca_tools_theirs/reject', {})).statusCode).toBe(
+        200,
+      );
     });
   });
 

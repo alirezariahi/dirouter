@@ -21,7 +21,7 @@ import {
   JsonObjectSchema,
   ZodPipe,
 } from '../common/zod.js';
-import { Org, OrgGuard, type OrgContext, RequirePermission } from '../rbac/org.guard.js';
+import { HumanOnly, Org, OrgGuard, type OrgContext, RequirePermission } from '../rbac/org.guard.js';
 import { McpApprovalsService } from './approvals.service.js';
 
 const ListQuery = z.object({
@@ -33,7 +33,8 @@ const PendingCount = z.object({ pending: z.int() });
 
 /**
  * Approvals inbox for sensitive MCP tool calls (card 38.5). Approvers are the members who may
- * manage MCP (`mcp:write`: owners, admins and custom roles that add it).
+ * manage MCP (`mcp:write`: owners, admins and custom roles that add it), deciding in person: a
+ * management token cannot decide, and nobody decides a call made for themselves (four eyes).
  */
 @ApiTags('mcp')
 @ApiBearerAuth()
@@ -60,6 +61,7 @@ export class McpApprovalsController {
   @Post(':id/approve')
   @HttpCode(200)
   @RequirePermission('mcp:write')
+  @HumanOnly()
   @ApiZodBody(DecisionBody)
   @ApiZodOk(JsonObjectSchema)
   approve(
@@ -73,6 +75,7 @@ export class McpApprovalsController {
   @Post(':id/reject')
   @HttpCode(200)
   @RequirePermission('mcp:write')
+  @HumanOnly()
   @ApiZodBody(DecisionBody)
   @ApiZodOk(JsonObjectSchema)
   reject(

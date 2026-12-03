@@ -151,6 +151,11 @@ export const McpApprovalEvent = z.object({
   policyName: z.string(),
   channelIds: z.array(z.string()).default([]),
   endUser: z.string().optional(),
+  /**
+   * The member the call is made for: the key's user, or the user of the per-user connection it
+   * runs with. The four-eyes rule: they may not decide it themselves.
+   */
+  userId: z.string().optional(),
   requestedAt: IsoDateTime,
   deadline: IsoDateTime,
 });

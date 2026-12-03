@@ -950,6 +950,7 @@ export class McpGateway {
       vs,
       target: { ...target, server },
       args,
+      userId: currentCall()?.user?.id,
     });
     Object.assign(gated, pass.fields);
     if (!pass.ok) {

@@ -86,6 +86,8 @@ describe.skipIf(!VALKEY_URL)('approval of sensitive tool calls (card 38.5)', () 
     expect(event).toMatchObject({
       organizationId: ORG,
       virtualKeyId: 'vk-ops',
+      // The member the call is made for: control-api does not let them approve it themselves.
+      userId: 'u-member',
       toolName: 'github__echo',
       arguments: { text: 'deploy prod' },
       policyId: 'pol-prod',
