@@ -69,7 +69,7 @@ The payment keeps what was charged and the rate of that moment (`amountMinor`, `
 
 ## On the invoice
 
-A monthly invoice lists the period's online top-ups (`topups` in the API, **شارژهای این دوره** in the PDF): date, gateway, the amount paid in tomans, the rate recorded when that top-up was made, and the USD credit. **Verify** compares the list with the ledger like every other figure. The invoice's own rial totals keep using the rate recorded when the invoice was issued (card 26.1), which is now the rate in force described above.
+A monthly invoice lists the period's online top-ups (`topups` in the API, **شارژهای این دوره** in the PDF): date, gateway, the amount paid in tomans, the rate recorded when that top-up was made, and the USD amount paid. Every figure on the line describes the payment, so it matches the payment and its [official top-up invoice](official-invoices.md). A coupon's discount or a credit package's bonus, credited together with the payment but not paid, is a separate figure (`extraCreditUsd` and `extraCreditSource` = `coupon` or `package` in the API, its own line under the top-up in the PDF); the wallet received `amountUsd + extraCreditUsd`. Invoices issued before this split have no `extraCreditUsd` and list the whole credit as `amountUsd`. **Verify** compares the list with the ledger like every other figure. The invoice's own rial totals keep using the rate recorded when the invoice was issued (card 26.1), which is now the rate in force described above.
 
 ## Operator API
 

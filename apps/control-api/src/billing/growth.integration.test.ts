@@ -2,7 +2,7 @@
  * Coupons and referral rewards over HTTP against real Postgres and Valkey, paying through the
  * mock provider's fake Stripe (card 35.5).
  */
-import { chargeUsage, SYSTEM_WALLETS } from '@dirouter/db';
+import { chargeUsage, computeInvoice, credited, SYSTEM_WALLETS } from '@dirouter/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { type BillingTestApp, startBillingApp } from './billing-test-app.js';
@@ -165,6 +165,51 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)(
         expect(
           (await t.db.coupon.findUniqueOrThrow({ where: { code: 'WELCOME25' } })).redemptions,
         ).toBe(1);
+      });
+
+      it('the monthly invoice lists what was paid for a coupon or package top-up, the extra credit beside it', async () => {
+        expect(
+          (await admin('POST', 'coupons', { code: 'FIRSTBUY', kind: 'percent', percent: '25' }))
+            .status,
+        ).toBe(201);
+        const c = await org();
+        const coupon = await pay(c, { amountUsd: '8', couponCode: 'FIRSTBUY' });
+        expect(coupon.status).toBe('succeeded');
+        const pkg = await admin<{ id: string }>('POST', 'packages', {
+          name: 'Invoice line',
+          priceUsd: '10',
+          bonusPercent: '20',
+          validityDays: 30,
+        });
+        expect(pkg.status).toBe(201);
+        const bought = await pay(c, { packageId: pkg.body.id });
+        expect(bought.status).toBe('succeeded');
+        expect(await t.balance(c.id)).toBe('20.00000000');
+
+        const invoice = await computeInvoice(t.db, c.id, new Date().toISOString().slice(0, 7));
+        const byPayment = new Map(invoice.topups.map((line) => [line.paymentId, line]));
+        // The coupon took 2 off 8: 6 were paid, 2 came as credit.
+        expect(byPayment.get(coupon.paymentId)).toMatchObject({
+          amountUsd: '6.00000000',
+          extraCreditUsd: '2.00000000',
+          extraCreditSource: 'coupon',
+          amountMinor: '600',
+        });
+        expect(byPayment.get(bought.paymentId)).toMatchObject({
+          amountUsd: '10.00000000',
+          extraCreditUsd: '2.00000000',
+          extraCreditSource: 'package',
+          amountMinor: '1000',
+        });
+        // Each line is the payment as it was charged, and the wallet got paid plus extra.
+        for (const line of invoice.topups) {
+          const payment = await t.db.payment.findUniqueOrThrow({ where: { id: line.paymentId } });
+          expect(line.amountUsd).toBe(payment.amountUsd.toFixed(8));
+          expect(line.amountMinor).toBe(payment.amountMinor.toString());
+        }
+        expect(invoice.topups.map(credited)).toEqual(['8.00000000', '12.00000000']);
+        expect(invoice.totals.topup).toBe('20.00000000');
+        expect((await ledgerOk()).ok).toBe(true);
       });
 
       it('the cap on uses holds when several customers pay at the same time', async () => {

@@ -251,4 +251,22 @@ describe('top-ups on the invoice (card 35.3)', () => {
     const none = readPdf(await renderInvoicePdf({ ...input, topups: [] })).lines;
     expect(none.some((l) => rtlReading(l).includes(noSpace('شارژهای این دوره')))).toBe(false);
   });
+
+  it('prints what was paid on the top-up row and a coupon discount on its own line', async () => {
+    const discounted: InvoiceTopup = {
+      ...card,
+      paymentId: 'pay_3',
+      amountUsd: '6.00000000',
+      amountMinor: '600',
+      extraCreditUsd: '2.00000000',
+      extraCreditSource: 'coupon',
+    };
+    const { lines } = readPdf(await renderInvoicePdf({ ...input, topups: [discounted] }));
+    const noSpace = (text: string) => text.replace(/\s/g, '');
+    const row = lines.find((l) => visualText(l).includes('stripe')) ?? [];
+    expect(visualText(row)).toContain(faDecimal('6.00'));
+    expect(visualText(row)).not.toContain(faDecimal('8.00'));
+    const extra = lines.find((l) => rtlReading(l).includes(noSpace('تخفیف کوپن'))) ?? [];
+    expect(visualText(extra)).toContain(faDecimal('2.00'));
+  });
 });

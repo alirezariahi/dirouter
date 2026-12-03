@@ -59,13 +59,23 @@ export type InvoiceLine = {
 /**
  * One online top-up of the period (card 35.3): what the gateway charged, in its own currency, and
  * the exchange rate recorded when the top-up was made.
+ *
+ * `amountUsd` is what was paid, so the line agrees with the payment and its official top-up
+ * invoice. A coupon's discount or a package's bonus credited with it is `extraCreditUsd`; the
+ * wallet received the two together. (Invoices issued before the split have no `extraCreditUsd`,
+ * and their `amountUsd` is the whole credit.)
  */
 export type InvoiceTopup = {
   paymentId: string;
   /** ISO time the credit was posted. */
   at: string;
   provider: string;
+  /** USD paid at the gateway. */
   amountUsd: string;
+  /** Credit given on top of the payment; `"0.00000000"` when there was none. */
+  extraCreditUsd?: string;
+  /** Where the extra credit came from: a coupon's discount or a credit package's bonus. */
+  extraCreditSource?: 'coupon' | 'package' | null;
   currency: string;
   /** Integer minor units of `currency` (rials, cents). */
   amountMinor: string;
@@ -197,6 +207,11 @@ export function invoiceLegs(
   return legs;
 }
 
+/** What a top-up put in the wallet: the payment and any coupon discount or package bonus. */
+export function credited(t: InvoiceTopup): string {
+  return fromUnits(toUnits(t.amountUsd) + toUnits(t.extraCreditUsd ?? '0'));
+}
+
 const sum = (rows: { amount: string }[]) => rows.reduce((s, r) => s + toUnits(r.amount), 0n);
 
 /** Computes an organization's invoice figures for a month without storing anything. */
@@ -245,16 +260,24 @@ export async function computeInvoice(
         requests: Number(l.requests),
         amountUsd: fromUnits(toUnits(l.amount)),
       })),
-      topups: topups.map((t) => ({
-        paymentId: text(t.metadata?.paymentId) ?? '',
-        at: t.at.toISOString(),
-        provider: text(t.metadata?.provider) ?? '',
-        amountUsd: fromUnits(toUnits(t.amount)),
-        currency: text(t.metadata?.currency) ?? 'USD',
-        amountMinor: text(t.metadata?.amountMinor) ?? '0',
-        exchangeRate: text(t.metadata?.exchangeRate),
-        rateSource: text(t.metadata?.rateSource),
-      })),
+      topups: topups.map((t) => {
+        // The wallet entry is the payment plus a coupon's discount or a package's bonus.
+        const discount = text(t.metadata?.discountUsd);
+        const bonus = text(t.metadata?.bonusUsd);
+        const extra = toUnits(discount ?? bonus ?? '0');
+        return {
+          paymentId: text(t.metadata?.paymentId) ?? '',
+          at: t.at.toISOString(),
+          provider: text(t.metadata?.provider) ?? '',
+          amountUsd: fromUnits(toUnits(t.amount) - extra),
+          extraCreditUsd: fromUnits(extra),
+          extraCreditSource: extra > 0n ? (discount !== null ? 'coupon' : 'package') : null,
+          currency: text(t.metadata?.currency) ?? 'USD',
+          amountMinor: text(t.metadata?.amountMinor) ?? '0',
+          exchangeRate: text(t.metadata?.exchangeRate),
+          rateSource: text(t.metadata?.rateSource),
+        };
+      }),
     };
   }
   const byModel = await db.$queryRaw<{ model: string; requests: bigint; amount: string }[]>`
@@ -389,14 +412,21 @@ export async function verifyInvoice(db: PrismaClient, invoiceId: string) {
     problems.push('lines');
   // Top-ups (card 35.3); invoices issued before it did not list them.
   if (invoice.topups !== null) {
+    const stored = invoice.topups as InvoiceTopup[];
+    // Invoices issued before the paid amount was split from the extra credit list the sum.
+    const split = stored.every((t) => t.extraCreditUsd !== undefined);
     const topup = (t: InvoiceTopup) =>
-      [t.paymentId, t.amountUsd, t.currency, t.amountMinor, t.exchangeRate ?? ''].join('|');
-    if (
-      fresh.topups.map(topup).join('\n') !==
-      (invoice.topups as InvoiceTopup[]).map(topup).join('\n')
-    )
+      [
+        t.paymentId,
+        split ? t.amountUsd : credited(t),
+        split ? (t.extraCreditUsd ?? '') : '',
+        t.currency,
+        t.amountMinor,
+        t.exchangeRate ?? '',
+      ].join('|');
+    if (fresh.topups.map(topup).join('\n') !== stored.map(topup).join('\n'))
       problems.push('top-ups');
-    const topupSum = fresh.topups.reduce((s, t) => s + toUnits(t.amountUsd), 0n);
+    const topupSum = fresh.topups.reduce((s, t) => s + toUnits(credited(t)), 0n);
     if (topupSum > toUnits(fresh.totals.topup ?? '0'))
       problems.push('top-ups exceed the top-up total');
   }

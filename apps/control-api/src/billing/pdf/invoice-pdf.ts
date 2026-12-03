@@ -431,7 +431,7 @@ export async function renderInvoicePdf(input: InvoicePdfInput): Promise<Buffer> 
       page.line('درگاه', xPaid, xGateway, 'center', o, y + 1);
       page.line('مبلغ پرداختی', xRate, xPaid, 'center', o, y + 1);
       page.line('نرخ هر دلار در لحظهٔ شارژ', xCredit, xRate, 'center', o, y + 1);
-      page.line('اعتبار (دلار)', MARGIN, xCredit, 'center', o, y + 1);
+      page.line('پرداخت (دلار)', MARGIN, xCredit, 'center', o, y + 1);
       page.y += 24;
     };
     head();
@@ -449,6 +449,23 @@ export async function renderInvoicePdf(input: InvoicePdfInput): Promise<Buffer> 
       );
       page.line(usd(t.amountUsd), MARGIN + 8, xCredit - 6, 'left', { base: 'ltr' });
       page.y += 15;
+      // A coupon's discount or a package's bonus was credited with the payment but not paid: it
+      // is shown on its own line, so the row above matches the payment and its official invoice.
+      const extra = t.extraCreditUsd ?? '0';
+      if (toUnits(extra) > 0n) {
+        if (page.ensure(20)) head();
+        page.line(
+          t.extraCreditSource === 'coupon'
+            ? 'اعتبار اضافه بر پرداخت: تخفیف کوپن'
+            : 'اعتبار اضافه بر پرداخت: هدیهٔ بسته',
+          xCredit,
+          xGateway,
+          'right',
+          { size: 8.5 },
+        );
+        page.line(`+${usd(extra)}`, MARGIN + 8, xCredit - 6, 'left', { base: 'ltr', size: 8.5 });
+        page.y += 15;
+      }
       page.rule(page.y - 3, MARGIN, RIGHT, BAND);
     }
   }
