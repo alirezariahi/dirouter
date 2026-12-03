@@ -197,6 +197,90 @@ describe('policy and window', () => {
   });
 });
 
+describe('cautious fit for JSON- and code-heavy conversations', () => {
+  /** Tool results full of JSON and code, which tokenize at about 3 characters per token. */
+  function jsonHeavy(rounds: number): CanonicalMessage[] {
+    const messages: CanonicalMessage[] = [text('user', 'Refactor the payment module.')];
+    for (let i = 0; i < rounds; i++) {
+      const id = `call_${String(i)}`;
+      messages.push({
+        role: 'assistant',
+        content: [
+          { type: 'tool_call', id, name: 'Read', arguments: `{"path":"src/p${String(i)}.ts"}` },
+        ],
+      });
+      const rows = Array.from({ length: 12 }, (_, j) => ({
+        id: j,
+        amount: { value: i * 100 + j, currency: 'EUR' },
+        tags: ['a', 'b'],
+        ok: j % 2 === 0,
+      }));
+      messages.push({
+        role: 'tool',
+        content: [
+          {
+            type: 'tool_result',
+            toolCallId: id,
+            content: [
+              {
+                type: 'text',
+                text: `${JSON.stringify(rows)}\nexport function f${String(i)}(x){return x?.a?.[0]??{b:[1,2]};}`,
+              },
+            ],
+          },
+        ],
+      });
+    }
+    messages.push(text('user', 'Now run the tests.'));
+    return messages;
+  }
+  /** What a tokenizer that sees 3 characters per token would count. */
+  const dense = (r: CanonicalRequest) => estimateRequestTokens(r, (t) => Math.ceil(t.length / 3));
+
+  it('a truncated request fits the window even at 3 characters per token', async () => {
+    const window = 8_000;
+    const original = request(jsonHeavy(40), { maxOutputTokens: 512 });
+    expect(estimate(original) + 512).toBeGreaterThan(window);
+    const out = await shortenForContext(
+      original,
+      { mode: 'truncate' },
+      {
+        models: [{ enabled: true, contextWindow: window } as never],
+        estimate,
+        summarize: () => Promise.resolve(undefined),
+      },
+    );
+    expect(out?.mode).toBe('truncate');
+    if (!out) return;
+    expect(dense(out.request) + 512).toBeLessThanOrEqual(window);
+    // What is reported is still the router's own estimate.
+    expect(out.inputTokensAfter).toBe(estimate(out.request));
+    expect(out.inputTokensBefore).toBe(estimate(original));
+  });
+
+  it('so does a summarized one', async () => {
+    const window = 8_000;
+    const original = request(jsonHeavy(40), { maxOutputTokens: 512 });
+    const out = await shortenForContext(
+      original,
+      { mode: 'summarize', summaryModel: 's' },
+      {
+        models: [{ enabled: true, contextWindow: window } as never],
+        estimate,
+        // A long summary, JSON too: it takes the room the cut left for it.
+        summarize: () =>
+          Promise.resolve(
+            JSON.stringify(
+              Array.from({ length: 120 }, (_, i) => ({ file: `src/p${String(i)}.ts`, ok: true })),
+            ).slice(0, 5_800),
+          ),
+      },
+    );
+    expect(out?.mode).toBe('summarize');
+    expect(dense(out?.request ?? original) + 512).toBeLessThanOrEqual(window);
+  });
+});
+
 describe('context overflow through the gateway', () => {
   const keyring = parseKeyring(generateKey());
   const pepper = 'p'.repeat(32);
@@ -282,6 +366,8 @@ describe('context overflow through the gateway', () => {
           { zdr: true },
         ),
         provider('broken', 'openai-compatible', 'mock:status=500'),
+        // Refuses every prompt as too long, like a provider whose tokenizer counts more.
+        provider('tight', 'openai-compatible', 'mock:context_length'),
       ],
       models: [
         // A small window: the conversation below is several times larger.
@@ -289,6 +375,7 @@ describe('context overflow through the gateway', () => {
         model('summarizer', 'sum', 'mock-small', 100_000),
         model('broken-summarizer', 'broken', 'mock-small', 100_000),
         model('zdr-summarizer', 'sumzdr', 'mock-small', 100_000),
+        model('tight-model', 'tight', 'mock-small', 6_000),
       ],
       combos: [],
       aliases: [],
@@ -499,5 +586,16 @@ describe('context overflow through the gateway', () => {
     const main = events.find((e) => e.requestedModel === 'small-claude');
     expect(summary).toMatchObject({ endUser: 'alice', tags: ['team-x'], costCenter: 'cc-42' });
     expect(main).toMatchObject({ endUser: 'alice', tags: ['team-x'], costCenter: 'cc-42' });
+  });
+
+  it('a provider that still refuses the shortened prompt: one call, its error, and the header', async () => {
+    const res = await chat(TRUNCATE_KEY, {}, { model: 'tight-model' });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
+      'context_length_exceeded',
+    );
+    expect(res.headers.get('x-dirouter-context-truncated')).toMatch(/^truncate; removed=\d+$/);
+    // Shortened once and sent once: no second round of truncation, no retry of the refusal.
+    expect(await upstream()).toHaveLength(1);
   });
 });

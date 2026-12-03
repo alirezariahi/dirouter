@@ -60,6 +60,23 @@ export function largestContextWindow(models: readonly ModelConfig[]): number | u
   return largest > 0 ? largest : undefined;
 }
 
+/**
+ * The router's estimate counts about 4 characters per token, which holds for prose; JSON, code and
+ * tool output tokenize nearer 3. A shortened request is cut to fit by this more cautious count, so
+ * a request the gateway made fit does not still overflow at the provider (after paying for a
+ * summary, say). Requests are still only shortened when the router's own estimate does not fit.
+ */
+export const CAUTIOUS_CHARS_PER_TOKEN = 3;
+const ESTIMATE_CHARS_PER_TOKEN = 4;
+
+/** The estimate as if every token were `CAUTIOUS_CHARS_PER_TOKEN` characters. */
+export function cautiousEstimate(
+  estimate: (request: CanonicalRequest) => number,
+): (request: CanonicalRequest) => number {
+  return (request) =>
+    Math.ceil((estimate(request) * ESTIMATE_CHARS_PER_TOKEN) / CAUTIOUS_CHARS_PER_TOKEN);
+}
+
 /** Room for the prompt in a window: the window less the output cap and a safety margin. */
 export function promptBudget(contextWindow: number, maxOutputTokens: number | undefined): number {
   const margin = Math.max(256, Math.ceil(contextWindow * 0.02));
@@ -238,12 +255,21 @@ export async function shortenForContext(
   if (options.estimate(request) + (request.maxOutputTokens ?? 0) <= window) return undefined;
   const budget = promptBudget(window, request.maxOutputTokens);
   if (budget <= 0) return undefined;
+  // The cut is chosen by the cautious count; what is reported (and routed on) is the estimate.
+  const fit = cautiousEstimate(options.estimate);
   const summaryModel = policy.summaryModel;
-  if (policy.mode === 'summarize' && summaryModel)
-    return summarizeToFit(request, budget, options.estimate, (transcript) =>
-      options.summarize(summaryModel, transcript),
-    );
-  return truncateToFit(request, budget, options.estimate);
+  const shortened =
+    policy.mode === 'summarize' && summaryModel
+      ? await summarizeToFit(request, budget, fit, (transcript) =>
+          options.summarize(summaryModel, transcript),
+        )
+      : truncateToFit(request, budget, fit);
+  if (!shortened) return undefined;
+  return {
+    ...shortened,
+    inputTokensBefore: options.estimate(request),
+    inputTokensAfter: options.estimate(shortened.request),
+  };
 }
 
 export const SUMMARY_SYSTEM_PROMPT =
