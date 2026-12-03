@@ -286,6 +286,13 @@ export function prepareImport(
     const { secret, ...rest } = guardrail;
     if (secret !== undefined && secret !== SECRET_PLACEHOLDER && secret !== stored?.secret)
       problem(`${path}.secret`, 'secrets cannot be changed through import');
+    // A webhook is always signed (card 39.2), and a document cannot bring a secret: a new webhook,
+    // or a policy turned into one, is created through the guardrails API, which generates it.
+    else if (guardrail.type === 'webhook' && stored?.secret === undefined)
+      problem(
+        `${path}.secret`,
+        'a webhook guardrail needs a signing secret; create it through the guardrails API',
+      );
     return [{ ...rest, ...(stored?.secret !== undefined ? { secret: stored.secret } : {}) }];
   });
   guardrails.push(...(mine.guardrails as Json[]).filter((g) => g.baselineOf !== undefined));
@@ -294,6 +301,28 @@ export function prepareImport(
   const slice: Json = { ...document, providers, virtualKeys, guardrails };
   for (const key of ORG_ARRAYS) slice[key] = items(slice, key);
   return { slice, problems };
+}
+
+/**
+ * An organization's stricter copies of baseline guardrails (card 39.4) are never taken from an
+ * older image or a document: they are managed through the guardrails API only, so a rollback (like
+ * an import) keeps the copies published now. An old copy could be weaker than the baseline is now,
+ * or belong to a baseline the operator has changed or removed since.
+ */
+export function withCurrentBaselineCopies(
+  slice: Json,
+  current: unknown,
+  organizationId: string,
+): Json {
+  return {
+    ...slice,
+    guardrails: [
+      ...items(slice, 'guardrails').filter((g) => g.baselineOf === undefined),
+      ...items(current, 'guardrails').filter(
+        (g) => g.baselineOf !== undefined && g.organizationId === organizationId,
+      ),
+    ],
+  };
 }
 
 /**

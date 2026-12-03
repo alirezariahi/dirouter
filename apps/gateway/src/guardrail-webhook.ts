@@ -22,9 +22,9 @@ import { createHmac, randomUUID } from 'node:crypto';
 
 import type { ExternalVerdict, GuardrailEvalStage, WebhookConfig } from '@dirouter/contracts';
 
-import { type FetchLike, GuardrailServiceError } from './guardrail-external.js';
+import { type FetchLike, GuardrailServiceError, readCapped } from './guardrail-external.js';
 
-/** Largest answer read from a webhook. */
+/** Largest answer read from a webhook; the connection is dropped once an answer is larger. */
 const MAX_ANSWER = 1_048_576;
 
 export interface WebhookCall {
@@ -40,6 +40,8 @@ export interface WebhookCall {
     virtualKeyId?: string | undefined;
     /** The tool a `tool_call` or `tool_result` text belongs to. */
     tool?: string | undefined;
+    /** On `tool_call`: each call's name and whole arguments (JSON text), text or not. */
+    toolCalls?: readonly { name: string; arguments: string }[] | undefined;
   };
   fetch: FetchLike;
   signal: AbortSignal;
@@ -112,6 +114,9 @@ export function webhookVerdict(answer: unknown, segments: readonly string[]): Ex
 }
 
 export async function callWebhook(call: WebhookCall): Promise<ExternalVerdict> {
+  // A webhook is always signed (the control plane gives every one a secret): one without a
+  // secret is never called unsigned, it is a failure settled by the fail mode.
+  if (!call.secret) throw new GuardrailServiceError('webhook: the policy has no signing secret');
   const deliveryId = randomUUID();
   const body = JSON.stringify({
     id: deliveryId,
@@ -123,6 +128,11 @@ export async function callWebhook(call: WebhookCall): Promise<ExternalVerdict> {
     ...(call.context.projectId ? { projectId: call.context.projectId } : {}),
     ...(call.context.virtualKeyId ? { virtualKeyId: call.context.virtualKeyId } : {}),
     ...(call.context.tool ? { tool: call.context.tool } : {}),
+    ...(call.context.toolCalls?.length
+      ? {
+          toolCalls: call.context.toolCalls.map((c) => ({ name: c.name, arguments: c.arguments })),
+        }
+      : {}),
     segments: call.segments.map((text) => ({ text })),
     text: call.segments.filter((s) => s !== '').join('\n'),
   });
@@ -132,10 +142,11 @@ export async function callWebhook(call: WebhookCall): Promise<ExternalVerdict> {
     body,
     signal: call.signal,
   });
-  const text = await response.text();
-  if (!response.ok)
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
     throw new GuardrailServiceError(`webhook answered ${String(response.status)}`, response.status);
-  if (text.length > MAX_ANSWER) throw new GuardrailServiceError('webhook: the answer is too large');
+  }
+  const text = await readCapped(response, 'webhook', MAX_ANSWER);
   let answer: unknown;
   try {
     answer = JSON.parse(text);

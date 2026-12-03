@@ -38,6 +38,47 @@ const edit = (over: Record<string, unknown> = {}) => ({
 });
 
 describe('applyContextManagement', () => {
+  it('clear_thinking_20251015 drops the thinking of earlier turns (Claude Code)', () => {
+    const turn = (i: number) => ({
+      role: 'assistant',
+      content: [
+        { type: 'thinking', thinking: 'deep '.repeat(200), signature: `s${String(i)}` },
+        { type: 'text', text: `turn ${String(i)}` },
+      ],
+    });
+    const body = {
+      messages: [
+        { role: 'user', content: 'go' },
+        turn(1),
+        { role: 'user', content: 'on' },
+        turn(2),
+      ],
+      context_management: {
+        edits: [{ type: 'clear_thinking_20251015', keep: { type: 'thinking_turns', value: 1 } }],
+      },
+    };
+    expect(applyContextManagement(body, undefined, tokens)).toHaveProperty('error');
+    const out = applyContextManagement(body, BETA, tokens);
+    if ('error' in out) throw new Error(out.error);
+    const kinds = (out.body.messages as { content: unknown }[]).map((m) =>
+      Array.isArray(m.content) ? (m.content as { type: string }[]).map((b) => b.type) : 'text',
+    );
+    expect(kinds).toEqual(['text', ['text'], 'text', ['thinking', 'text']]);
+    expect(out.applied).toMatchObject([
+      { type: 'clear_thinking_20251015', cleared_thinking_turns: 1 },
+    ]);
+    // `keep: 'all'` leaves every turn's thinking.
+    const all = applyContextManagement(
+      {
+        ...body,
+        context_management: { edits: [{ type: 'clear_thinking_20251015', keep: 'all' }] },
+      },
+      BETA,
+      tokens,
+    );
+    expect('error' in all ? [] : all.applied).toEqual([]);
+  });
+
   it('needs the beta header, and can refuse the field like an endpoint without it', () => {
     const body = { messages: conversation(2), context_management: edit() };
     expect(applyContextManagement(body, undefined, tokens)).toMatchObject({

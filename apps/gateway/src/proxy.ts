@@ -14,6 +14,7 @@ import {
   type GuardrailHit,
   type GuardrailPolicy,
   type InboundApi,
+  type ModelConfig,
   type RouteDecision,
   OpenAIChatCompletionRequest,
   USAGE_EVENT_SCHEMA_VERSION,
@@ -48,6 +49,7 @@ import {
   explainPlan,
   isPlanError,
   parseModelSuffixes,
+  type PlanInput,
   planRoute,
   type ResolvedRoute,
   type RoutePlan,
@@ -135,7 +137,7 @@ import {
   readsCache,
 } from './cache-control.js';
 import { compressRequest } from './compress.js';
-import { withBeta, withContextEditing } from './context-editing.js';
+import { refusesContextEditing, withBeta, withContextEditing } from './context-editing.js';
 import { overflowPolicyFor, shortenForContext, TRUNCATION_HEADER } from './context-overflow.js';
 import {
   aliasPolicyFor,
@@ -232,12 +234,14 @@ export interface ProxyDeps {
   web?: WebServices;
   /**
    * Writes the summary of the oldest turns of a conversation too long for every candidate
-   * (card 43.3), with the organization's summary model through the gateway itself.
+   * (card 43.3), with the organization's summary model through the gateway itself. The summary
+   * call carries the request's own routing restrictions and attribution (`SummaryCarry`).
    */
   summarizeWithModel?: (
     model: string,
     transcript: string,
     req: FastifyRequest,
+    carry: SummaryCarry,
   ) => Promise<string | undefined>;
   /** Asks a small model for the task type when the rules are unsure (card 20.4). */
   classifyWithModel?: (
@@ -245,6 +249,18 @@ export interface ProxyDeps {
     request: CanonicalRequest,
     req: FastifyRequest,
   ) => Promise<TaskType | undefined>;
+}
+
+/**
+ * What the summary call of a too-long conversation (card 43.3) takes over from the request it
+ * shortens: the dropped turns are request data, so they may only go where the request itself may
+ * go, and the call is charged to the same end user.
+ */
+export interface SummaryCarry {
+  /** The request's own `provider` object (only/ignore, zdr, data_collection, regions, …). */
+  provider?: unknown;
+  /** The end user the request is attributed to (header or body `user`). */
+  endUser?: string | undefined;
 }
 
 interface StreamOutcome {
@@ -735,6 +751,8 @@ async function proxyRequest(
     }
     if (guard.redactions > 0)
       deps.logger.info({ requestId, redactions: guard.redactions }, 'guardrail redactions applied');
+    // A service or a webhook rewrote text (card 39.1, 39.2): the stored body is rewritten alike.
+    if (guard.replaced) capture?.replaced(guard.replaced);
   }
 
   // Context compression (card 13.3) shrinks the prompt before estimation and routing.
@@ -896,13 +914,25 @@ async function proxyRequest(
   let contextOverflow: RouteDecision['contextOverflow'];
   const overflowPolicy = overflowPolicyFor(key, req.headers);
   if (overflowPolicy) {
+    // The summary call goes only where this request may go, for the same end user (tags and the
+    // cost center follow from the same key and headers).
+    const carry: SummaryCarry = {
+      provider: (req.body as { provider?: unknown } | undefined)?.provider ?? undefined,
+      endUser: requestAttribution(req.headers, canonical.user, key).endUser,
+    };
     const shortened = await shortenForContext(canonical, overflowPolicy, {
-      models: [routing?.target ?? routeName, ...(requestRouting.fallbackModels ?? [])].flatMap(
-        (name) => config.router.modelsFor(key, name) ?? [],
-      ),
+      models: servableModels(config, key, {
+        model: routing?.target ?? routeName,
+        organizationTarget: Boolean(routing) || ruleRouted,
+        fallbackModels: requestRouting.fallbackModels,
+        preferences: requestRouting.preferences,
+        dataPolicy: requestRouting.dataPolicy,
+        freeOnly: suffix.freeOnly,
+      }),
       estimate: (request) => estimateRequestTokens(request, roughTokens),
       summarize: (summaryModel, transcript) =>
-        deps.summarizeWithModel?.(summaryModel, transcript, req) ?? Promise.resolve(undefined),
+        deps.summarizeWithModel?.(summaryModel, transcript, req, carry) ??
+        Promise.resolve(undefined),
     });
     if (shortened) {
       canonical = shortened.request;
@@ -1266,6 +1296,9 @@ async function proxyRequest(
     return;
   }
   const cacheBypass = cacheDirectives.mode === 'bypass';
+  // The purges this replica knows of before the provider is called: an answer whose call started
+  // before a purge that covers it is not stored afterwards (card 43.1).
+  const cachePurgeSeq = deps.cache?.purgeSeq();
   if (cacheDirectives.mode === 'refresh') void reply.header('x-dirouter-cache', 'refresh');
   const firstCandidate = route.candidates[0] ?? byok?.candidates[0];
   // A cached answer is sold at the platform's price (× sale.cacheMultiplier). With BYOK and no
@@ -1471,6 +1504,7 @@ async function proxyRequest(
         queueOverrides,
         ...(cacheBypass ? { cacheBypass: true } : {}),
         cacheDirectives,
+        ...(cachePurgeSeq !== undefined ? { cachePurgeSeq } : {}),
         ...(sessionKey ? { sessionKey } : {}),
         ...(savedCompressedChars > 0
           ? { savedInputTokens: Math.round(savedCompressedChars / 4) }
@@ -1542,6 +1576,33 @@ function routeDecisionOf(e: RouteExplanation): RouteDecision {
 /** Response header with the routing explanation (card 32.7). */
 const EXPLAIN_HEADER = 'x-dirouter-routing';
 
+/**
+ * The models that could actually serve the request, whatever its size (card 43.3): the same plan
+ * the request will route on (enabled models and providers, closed breakers, usable credentials,
+ * data policy and provider preferences), without the context filter and without moving a
+ * round-robin combo on. With customer keys (BYOK) their targets count as well, whatever the
+ * platform's own health. Duplicates are fine: only the largest window matters.
+ */
+function servableModels(
+  config: LoadedConfig,
+  key: VirtualKeyConfig,
+  input: Omit<PlanInput, 'key' | 'resolve'>,
+): ModelConfig[] {
+  const models: ModelConfig[] = [];
+  const planned = planRoute(config.router, { ...input, key, resolve: { peek: true } });
+  if (!isPlanError(planned)) models.push(...planned.candidates.map((c) => c.model));
+  if (hasCustomerKeys(config.snapshot, key)) {
+    const own = planRoute(config.router, {
+      ...input,
+      key,
+      resolve: { peek: true, ignoreHealth: true },
+    });
+    const byok = isPlanError(own) ? undefined : byokPlan(config.snapshot, key, own.candidates);
+    if (byok) models.push(...byok.candidates.map((c) => c.model));
+  }
+  return models;
+}
+
 /** The client asks for the explanation with `x-dirouter-explain: 1` (or `true`). */
 function wantsExplanation(headers: FastifyRequest['headers']): boolean {
   const value = headers['x-dirouter-explain'];
@@ -1596,6 +1657,8 @@ async function runRoute(
     cacheBypass?: boolean;
     /** The client's cache directives (card 43.1). */
     cacheDirectives?: CacheDirectives;
+    /** The purge sequence noted before the provider call (card 43.1). */
+    cachePurgeSeq?: number;
     /** How an `auto*` alias was resolved (card 20.4). */
     routing?: UsageEvent['routing'];
     /** End user and cost attribution (cards 33.2 and 33.4). */
@@ -1616,6 +1679,8 @@ async function runRoute(
   const { config, key, canonical, route, requestId, started, clientGone } = ctx;
   // Namespace and TTL of the answer in the exact cache (card 43.1).
   const cacheNamespace = ctx.cacheDirectives?.namespace ?? '';
+  // A forced refresh replaces an entry other replicas may hold in memory (card 43.1).
+  const refresh = ctx.cacheDirectives?.mode === 'refresh';
   const cacheTtl = { ttlSeconds: ctx.cacheDirectives?.ttlSeconds };
 
   const settings = config.snapshot.settings;
@@ -1825,12 +1890,22 @@ async function runRoute(
     try {
       call = await send(up);
       // The provider refused the context editing the gateway added (card 43.2): the request is
-      // sent once more without it, exactly as it would have gone otherwise.
+      // sent once more without it, exactly as it would have gone otherwise. A 400 about anything
+      // else is the request's own error and is returned as it is.
       if (uneditedRequest && call.response.status === 400) {
-        const refusal = await readErrorBody(call.response, 500);
+        const refusal = await readErrorBody(call.response);
         call.done();
+        if (!refusesContextEditing(refusal))
+          return {
+            ok: false,
+            error: adapter.classifyError({
+              status: 400,
+              headers: call.response.headers,
+              body: refusal,
+            }),
+          };
         deps.logger.info(
-          { requestId, provider: candidate.provider.slug, refusal },
+          { requestId, provider: candidate.provider.slug, refusal: refusal.slice(0, 500) },
           'provider refused context editing; retrying without it',
         );
         call = await send(buildUpstream(uneditedRequest));
@@ -2116,7 +2191,11 @@ async function runRoute(
         ) {
           const cacheKey = cacheKeyFor(key, canonical, result.candidate.model.id, cacheNamespace);
           const ttl = effectiveTtlSeconds(cacheSettings.exact.ttlSeconds, cacheTtl, key);
-          if (ttl > 0) void deps.cache.set(cacheKey, outcome.response, ttl);
+          if (ttl > 0)
+            void deps.cache.set(cacheKey, outcome.response, ttl, {
+              refresh,
+              purgeSeq: ctx.cachePurgeSeq,
+            });
         }
         const semantic = semanticSettingsFor(cacheSettings, key.projectId);
         if (
@@ -2188,6 +2267,7 @@ async function runRoute(
           cacheKeyFor(key, canonical, result.candidate.model.id, cacheNamespace),
           outcome.result.response,
           effectiveTtlSeconds(streamCache.exact.ttlSeconds, cacheTtl, key),
+          { refresh, purgeSeq: ctx.cachePurgeSeq },
         );
       }
       ctx.finishSpan('ok', {
@@ -2457,6 +2537,7 @@ async function pipeStream(
     if (tail.blocked) await blockStream(tail.blocked);
     if (tail.text === '') return;
     if (!state.committed) commit();
+    streamGuard.observe(tail.text);
     await write(encoder.push({ type: 'text_delta', index: lastTextIndex, text: tail.text }));
   };
   // A blocking policy that judges the whole answer (json_schema, moderation, a classifier):
@@ -2469,10 +2550,36 @@ async function pipeStream(
   const emit = async (ev: CanonicalStreamEvent) => {
     if (!state.committed) commit();
     collect(ev);
+    if (ev.type === 'text_delta') streamGuard.observe(ev.text);
     await write(encoder.push(ev));
   };
   const replayHeld = async () => {
-    const text = held.map((ev) => (ev.type === 'text_delta' ? ev.text : '')).join('');
+    // The chunk policies (redaction, secrets) run first, one text block at a time, so the calls
+    // below (webhooks, services, judges) only ever see the text they left (cards 39.1 to 39.5).
+    const guarded: CanonicalStreamEvent[] = [];
+    for (let i = 0; i < held.length;) {
+      const ev = held[i];
+      if (!ev) break;
+      if (ev.type !== 'text_delta') {
+        guarded.push(ev);
+        i++;
+        continue;
+      }
+      let block = '';
+      let j = i;
+      for (
+        let next = held[j];
+        next?.type === 'text_delta' && next.index === ev.index;
+        next = held[++j]
+      )
+        block += next.text;
+      const checked = streamGuard.guardBlock(block);
+      if (checked.blocked) await blockStream(checked.blocked);
+      guarded.push({ type: 'text_delta', index: ev.index, text: checked.text });
+      i = j;
+    }
+    held.length = 0;
+    const text = guarded.map((ev) => (ev.type === 'text_delta' ? ev.text : '')).join('');
     const external = streamGuard.externalPolicies;
     if (external.length > 0 && opts.judge && text.length <= MAX_HELD_ANSWER)
       streamGuard.setVerdicts(await opts.judge(external, text));
@@ -2482,43 +2589,19 @@ async function pipeStream(
       // A webhook or a service rewrote the answer (cards 39.1 and 39.2): its text goes out once,
       // in place of the first text block, and the other events keep their order.
       let sent = false;
-      for (const ev of held) {
+      for (const ev of guarded) {
         if (ev.type !== 'text_delta') await emit(ev);
         else if (!sent) {
           sent = true;
-          const guarded = streamGuard.guardBlock(verdict.replaced);
-          if (guarded.blocked) await blockStream(guarded.blocked);
-          if (guarded.text !== '')
-            await emit({ type: 'text_delta', index: ev.index, text: guarded.text });
+          const replaced = streamGuard.guardBlock(verdict.replaced);
+          if (replaced.blocked) await blockStream(replaced.blocked);
+          if (replaced.text !== '')
+            await emit({ type: 'text_delta', index: ev.index, text: replaced.text });
         }
       }
-      held.length = 0;
       return;
     }
-    for (let i = 0; i < held.length;) {
-      const ev = held[i];
-      if (!ev) break;
-      if (ev.type !== 'text_delta') {
-        await emit(ev);
-        i++;
-        continue;
-      }
-      // One text block at a time through the chunk policies (redaction, secrets).
-      let block = '';
-      let j = i;
-      for (
-        let next = held[j];
-        next?.type === 'text_delta' && next.index === ev.index;
-        next = held[++j]
-      )
-        block += next.text;
-      const guarded = streamGuard.guardBlock(block);
-      if (guarded.blocked) await blockStream(guarded.blocked);
-      if (guarded.text !== '')
-        await emit({ type: 'text_delta', index: ev.index, text: guarded.text });
-      i = j;
-    }
-    held.length = 0;
+    for (const ev of guarded) if (ev.type !== 'text_delta' || ev.text !== '') await emit(ev);
   };
   /**
    * Forwards one canonical event; returns the error when upstream failed before any byte was sent.
@@ -2577,12 +2660,16 @@ async function pipeStream(
       const guarded = streamGuard.push(ev.text);
       if (guarded.blocked) await blockStream(guarded.blocked);
       if (!state.committed) commit();
-      if (guarded.text !== '') await write(encoder.push({ ...ev, text: guarded.text }));
+      if (guarded.text !== '') {
+        streamGuard.observe(guarded.text);
+        await write(encoder.push({ ...ev, text: guarded.text }));
+      }
       return undefined;
     }
     if (ev.type !== 'usage') await releaseHeld();
     if (!state.committed) commit();
     collect(ev);
+    if (ev.type === 'text_delta') streamGuard.observe(ev.text);
     await write(encoder.push(ev));
     return undefined;
   };
@@ -2620,6 +2707,16 @@ async function pipeStream(
     else await releaseHeld(true);
     if (streamGuard.active)
       opts.onGuardrails?.({ hits: streamGuard.hits, unknown: streamGuard.unknown });
+    // Monitored policies (card 39.4) judge the answer as the client received it, on the side:
+    // their calls never delay the end of the stream.
+    if (streamGuard.observing) {
+      const monitor = streamGuard.monitorJudgement();
+      const judge = opts.judge;
+      void (async () => {
+        const verdicts = monitor && judge ? await judge(monitor.policies, monitor.text) : undefined;
+        opts.onGuardrails?.(streamGuard.finishMonitor(verdicts));
+      })().catch(() => undefined);
+    }
     if (!state.committed) commit();
     const usageEstimated = encoder.usage === undefined;
     const usage = encoder.usage ?? estimateUsage(canonical, output.join(''));

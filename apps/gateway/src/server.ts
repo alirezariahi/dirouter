@@ -8,9 +8,12 @@ import { hostname } from 'node:os';
 
 import {
   type CanonicalRequest,
+  COST_CENTER_HEADER,
+  END_USER_HEADER,
   GeminiGenerateContentRequest,
   type McpApprovalEvent,
   type McpCallRecord,
+  TAGS_HEADER,
   type UsageEvent,
   type VirtualKeyConfig,
 } from '@dirouter/contracts';
@@ -46,7 +49,7 @@ import {
   withSuffixes,
 } from './route-request.js';
 import { balanceForProbe } from './balance.js';
-import { handleCountTokens, handleProxy } from './proxy.js';
+import { handleCountTokens, handleProxy, type SummaryCarry } from './proxy.js';
 import { RecentRequests, requestDetails, RequestLogClient } from './request-cost.js';
 import {
   clientRequestIdOf,
@@ -320,9 +323,21 @@ export function buildGateway(opts: GatewayOptions) {
     },
     // Summary of the turns a too-long conversation drops (card 43.3): through the gateway's own
     // endpoint with the caller's key, so it is routed, limited and billed like any request. The
-    // call itself never shortens anything (`x-dirouter-context-overflow: error`). Slow (over
-    // 30 s) or failed means the turns are dropped without a summary.
-    summarizeWithModel: async (model: string, transcript: string, req: FastifyRequest) => {
+    // call itself never shortens anything (`x-dirouter-context-overflow: error`). The dropped
+    // turns are the request's data: the call carries the request's own `provider` restrictions
+    // (only/ignore, zdr, data collection, regions; the key's policy applies by itself) and its end
+    // user, tags and cost center. Slow (over 30 s) or failed, including when those restrictions
+    // leave the summary model no provider, means the turns are dropped without a summary.
+    summarizeWithModel: async (
+      model: string,
+      transcript: string,
+      req: FastifyRequest,
+      carry: SummaryCarry,
+    ) => {
+      const forwarded = (name: string) => {
+        const value = req.headers[name];
+        return typeof value === 'string' || Array.isArray(value) ? { [name]: value } : {};
+      };
       const call = app.inject({
         method: 'POST',
         url: '/v1/chat/completions',
@@ -330,11 +345,17 @@ export function buildGateway(opts: GatewayOptions) {
           authorization: req.headers.authorization ?? `Bearer ${extractApiKey(req.headers) ?? ''}`,
           'content-type': 'application/json',
           [OVERFLOW_HEADER]: 'error',
+          ...forwarded(TAGS_HEADER),
+          ...forwarded(COST_CENTER_HEADER),
+          ...(carry.endUser ? { [END_USER_HEADER]: carry.endUser } : {}),
         },
         payload: {
           model,
           temperature: 0,
           max_tokens: 1_024,
+          ...(carry.provider !== undefined && carry.provider !== null
+            ? { provider: carry.provider }
+            : {}),
           messages: [
             { role: 'system', content: SUMMARY_SYSTEM_PROMPT },
             { role: 'user', content: transcript },

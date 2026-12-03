@@ -471,3 +471,51 @@ describe('whole-answer hold (review fix)', () => {
     expect(buffer.hits).toEqual([]);
   });
 });
+
+describe('monitor-only policies in a stream (review fix)', () => {
+  it('never hold the stream back; their hits are recorded on the whole answer at the end', () => {
+    const watch = policy({
+      id: 'watch',
+      type: 'keyword',
+      action: 'block',
+      mode: 'monitor',
+      stage: 'response',
+      config: { terms: ['refund'] },
+    });
+    const buffer = new StreamGuardrailBuffer([watch]);
+    expect(buffer.active).toBe(false);
+    expect(buffer.observing).toBe(true);
+    // Text flows at once: nothing is buffered for a policy that changes nothing.
+    expect(buffer.push('a full ref')).toEqual({ text: 'a full ref' });
+    buffer.observe('a full ref');
+    buffer.observe('und, today');
+    expect(buffer.monitorJudgement()).toBeUndefined();
+    const { hits } = buffer.finishMonitor();
+    expect(hits).toEqual([expect.objectContaining({ policyId: 'watch', monitor: true })]);
+  });
+});
+
+describe('what a whole-answer call reads (review fix)', () => {
+  const leaked = 'sk-proj-AbCdEfGhIjKlMnOpQrStUvWx0123456789';
+  const redactKeys = policy({ id: 's', type: 'secret', action: 'redact', stage: 'response' });
+  const flagHook = policy({
+    id: 'w',
+    type: 'webhook',
+    action: 'flag',
+    stage: 'response',
+    config: { url: 'https://hooks.example.com/check' },
+  });
+
+  it('the text still held at the end is redacted before a call sees it', () => {
+    const buffer = new StreamGuardrailBuffer([redactKeys, flagHook]);
+    buffer.push('Use the key ');
+    buffer.push(leaked);
+    const pending = buffer.pendingJudgement(true);
+    expect(pending?.text).toContain('[REDACTED]');
+    expect(pending?.text).not.toContain(leaked);
+    // Reading it recorded nothing: the hit is counted once, when the text is released.
+    expect(buffer.hits).toHaveLength(0);
+    expect(buffer.finish(true).text).not.toContain(leaked);
+    expect(buffer.hits.map((h) => h.policyId)).toEqual(['s']);
+  });
+});

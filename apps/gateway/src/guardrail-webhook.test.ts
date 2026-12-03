@@ -11,6 +11,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { webhookVerdict } from './guardrail-webhook.js';
 import {
+  b64,
   type GuardrailGateway,
   guardrailGateway,
   PLATFORM,
@@ -19,6 +20,8 @@ import {
 } from './testing/guardrail-kit.js';
 
 const SECRET = 'whsec_test_secret';
+/** An API key a model leaks in its answer. */
+const LEAKED = 'sk-proj-AbCdEfGhIjKlMnOpQrStUvWx0123456789';
 
 interface Delivery {
   headers: IncomingMessage['headers'];
@@ -28,6 +31,7 @@ interface Delivery {
     text: string;
     organizationId?: string;
     tool?: string;
+    toolCalls?: { name: string; arguments: string }[];
   };
   verified: boolean;
 }
@@ -54,6 +58,18 @@ function startHook(): Promise<void> {
       };
       if (!verified) {
         send(401, { error: 'bad signature' });
+        return;
+      }
+      // A rule on the call itself: no payment over 10,000, whatever the arguments' text.
+      const amounts = (body.toolCalls ?? []).map((c) => {
+        try {
+          return Number((JSON.parse(c.arguments) as { amount?: unknown }).amount ?? 0);
+        } catch {
+          return 0;
+        }
+      });
+      if (amounts.some((a) => a > 10_000)) {
+        send(200, { decision: 'block', message: 'Amount over the limit' });
         return;
       }
       const text = body.text;
@@ -102,7 +118,13 @@ let kit: GuardrailGateway;
 
 beforeAll(async () => {
   await startHook();
-  kit = await guardrailGateway();
+  kit = await guardrailGateway({
+    answers: {
+      leaky: `text_b64=${b64(`Use the key ${LEAKED} to call it.`)}`,
+      // The key is the last word: still held, not yet checked, when the stream ends.
+      'leaky-end': `text_b64=${b64(`Use the key ${LEAKED}`)}`,
+    },
+  });
 });
 
 afterAll(async () => {
@@ -183,6 +205,26 @@ describe('webhook decisions (card 39.2)', () => {
     expect(blocked.result?.isError).toBe(true);
   });
 
+  it('a tool call reaches the webhook with its name and whole arguments, text or not', async () => {
+    kit.setPolicies([webhook({ stage: 'tool_call' })]);
+    const big = await kit.mcp('k', 'demo__echo', { amount: 1e6 });
+    expect(big.result?.isError).toBe(true);
+    expect(big.result?.content?.[0]?.text).toBe('Amount over the limit');
+    expect(deliveries[0]?.body).toMatchObject({
+      stage: 'tool_call',
+      tool: 'demo__echo',
+      toolCalls: [{ name: 'demo__echo', arguments: '{"amount":1000000}' }],
+    });
+    // Arguments with nothing in them at all still go to the webhook, which decides by tool.
+    deliveries.length = 0;
+    await kit.mcp('k', 'demo__echo', {});
+    expect(deliveries).toHaveLength(1);
+    expect(deliveries[0]?.body).toMatchObject({
+      tool: 'demo__echo',
+      toolCalls: [{ name: 'demo__echo', arguments: '{}' }],
+    });
+  });
+
   it('a slow webhook is cut at its timeout and settled by the fail mode', async () => {
     kit.setPolicies([webhook({}, { timeoutMs: 300 })]);
     const open = await ask('hi [[slow]]');
@@ -195,6 +237,14 @@ describe('webhook decisions (card 39.2)', () => {
     expect(closed.ms).toBeLessThan(300 + 1_500);
   });
 
+  it('a webhook without a signing secret is never called unsigned', async () => {
+    kit.setPolicies([webhook({ secret: undefined }, { failMode: 'closed' })]);
+    const res = await ask('hello');
+    expect(res.status).toBe(400);
+    expect(res.text).toMatch(/webhook is unavailable/);
+    expect(deliveries).toHaveLength(0);
+  });
+
   it('an error status, an unknown decision or a bad signature is a failure', async () => {
     kit.setPolicies([webhook({}, { failMode: 'closed' })]);
     expect((await ask('[[crash]]')).status).toBe(400);
@@ -204,6 +254,85 @@ describe('webhook decisions (card 39.2)', () => {
     ]);
     expect((await ask('hello')).status).toBe(400);
     expect(deliveries.at(-1)?.verified).toBe(false);
+  });
+});
+
+describe('what a webhook sees has been through the local policies first', () => {
+  const redactKeys = policy({ id: 'l-secret', type: 'secret', stage: 'all', action: 'redact' });
+  const leak = (extra: Record<string, unknown> = {}) =>
+    kit.chat('k', { model: 'leaky', messages: [{ role: 'user', content: 'how?' }], ...extra });
+  const seen = () => deliveries.map((d) => d.body.text).join('\n');
+
+  it('a streamed answer held for a webhook is redacted before the webhook gets it', async () => {
+    kit.setPolicies([redactKeys, webhook({ stage: 'response' })]);
+    const res = await leak({ stream: true });
+    expect(res.text).not.toContain(LEAKED);
+    expect(deliveries).toHaveLength(1);
+    expect(seen()).toContain('[REDACTED]');
+    expect(seen()).not.toContain(LEAKED);
+  });
+
+  it('a flagging webhook on a flowing stream gets the redacted answer at the end', async () => {
+    kit.setPolicies([redactKeys, webhook({ stage: 'response', action: 'flag' })]);
+    const res = await leak({ stream: true, model: 'leaky-end' });
+    expect(res.text).not.toContain(LEAKED);
+    expect(deliveries).toHaveLength(1);
+    expect(seen()).toContain('[REDACTED]');
+    expect(seen()).not.toContain(LEAKED);
+  });
+
+  it('a plain answer and a request reach the webhook redacted', async () => {
+    kit.setPolicies([redactKeys, webhook({ stage: 'both' })]);
+    await kit.chat('k', {
+      model: 'leaky',
+      messages: [{ role: 'user', content: `mine is ${LEAKED}` }],
+    });
+    expect(deliveries.map((d) => d.body.stage)).toEqual(['request', 'response']);
+    expect(seen()).not.toContain(LEAKED);
+  });
+});
+
+describe('monitor-only policies on a stream (review fix)', () => {
+  it('watch the streamed answer on the side: nothing is held and the answer is still cached', async () => {
+    kit.update((s) => ({
+      ...s,
+      settings: { ...s.settings, cache: { exact: { enabled: true, ttlSeconds: 60 } } },
+    }));
+    kit.setPolicies([
+      webhook({ stage: 'response', mode: 'monitor' }),
+      policy({
+        id: 'watch',
+        type: 'keyword',
+        stage: 'response',
+        mode: 'monitor',
+        config: { terms: 'mock' },
+      }),
+    ]);
+    const stream = () =>
+      fetch(`${kit.base}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer dr-guard-k-0001', 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: 'chat',
+          stream: true,
+          temperature: 0,
+          messages: [{ role: 'user', content: 'monitor me' }],
+        }),
+      });
+    try {
+      const first = await stream();
+      expect(first.headers.get('x-dirouter-cache')).toBeNull();
+      expect(await first.text()).toContain('[DONE]');
+      // The monitored webhook still sees the whole answer, after the stream ended.
+      await expect.poll(() => deliveries.length).toBe(1);
+      expect(deliveries[0]?.body).toMatchObject({ stage: 'response' });
+      expect(deliveries[0]?.body.text).toContain('Hello from the DiRouter mock provider.');
+      const second = await stream();
+      expect(second.headers.get('x-dirouter-cache')).toBe('exact');
+      await second.text();
+    } finally {
+      kit.update((s) => ({ ...s, settings: { ...s.settings, cache: undefined } }));
+    }
   });
 });
 

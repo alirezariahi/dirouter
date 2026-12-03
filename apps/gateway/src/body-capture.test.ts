@@ -17,7 +17,7 @@ import { buildServer as buildMock } from '@dirouter/mock-provider/server';
 import { createLogger, encrypt, generateKey, hashApiKey, parseKeyring } from '@dirouter/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { capBytes, replayDraft } from './body-capture.js';
+import { applyReplacements, capBytes, replayDraft } from './body-capture.js';
 import { buildGateway } from './server.js';
 
 const request = (over: Partial<CanonicalRequest> = {}): CanonicalRequest => ({
@@ -42,6 +42,19 @@ describe('capBytes', () => {
     expect(cut.truncated).toBe(true);
     expect(Buffer.byteLength(cut.text)).toBeLessThanOrEqual(5);
     expect(cut.text).not.toContain('�');
+  });
+});
+
+describe('applyReplacements', () => {
+  it('rewrites every string, and says when a replaced text is nowhere in the body', () => {
+    const pairs = [{ from: 'mail a@b.io', to: 'mail <EMAIL_ADDRESS>' }];
+    expect(
+      applyReplacements({ messages: [{ content: 'mail a@b.io' }, { content: 'x' }] }, pairs),
+    ).toEqual({
+      value: { messages: [{ content: 'mail <EMAIL_ADDRESS>' }, { content: 'x' }] },
+      complete: true,
+    });
+    expect(applyReplacements({ prompt: 'something else' }, pairs).complete).toBe(false);
   });
 });
 
@@ -92,6 +105,7 @@ describe('body capture through the gateway', () => {
     meta: 'dr-body-test-key-meta',
     full: 'dr-body-test-key-full',
     orgFull: 'dr-body-test-key-org2',
+    masked: 'dr-body-test-key-mask',
   };
   const mock = buildMock();
   const bodies: RequestBodyRecord[] = [];
@@ -155,6 +169,7 @@ describe('body capture through the gateway', () => {
         virtualKey('vk-meta', KEYS.meta, 'project-meta'),
         virtualKey('vk-full', KEYS.full, 'project-meta'),
         virtualKey('vk-org2', KEYS.orgFull, 'project-2', 'org2'),
+        virtualKey('vk-masked', KEYS.masked, 'project-masked'),
       ],
       guardrails: [
         {
@@ -178,10 +193,23 @@ describe('body capture through the gateway', () => {
           config: { pattern: '\\b[\\w.]+@example\\.com\\b', flags: 'g' },
           action: 'redact',
         },
+        // A service that masks (card 39.1): what it masked must not be stored either.
+        {
+          id: 'g-presidio',
+          organizationId: 'org',
+          virtualKeyId: 'vk-masked',
+          name: 'presidio',
+          enabled: true,
+          stage: 'request',
+          type: 'external',
+          config: { provider: 'presidio', endpoint: `${mockRoot}/presidio`, cacheTtlSeconds: 0 },
+          action: 'redact',
+        },
       ],
       bodyCapture: [
         { organizationId: 'org', scope: 'project', scopeId: 'project-meta', level: 'metadata' },
         { organizationId: 'org', scope: 'key', scopeId: 'vk-full', level: 'full' },
+        { organizationId: 'org', scope: 'key', scopeId: 'vk-masked', level: 'full' },
         { organizationId: 'org2', scope: 'organization', scopeId: 'org2', level: 'full' },
       ],
       settings: { bodyCapture: { maxBytes: 2_048 } },
@@ -298,6 +326,19 @@ describe('body capture through the gateway', () => {
     });
     expect(record?.replay?.prompt).not.toContain('jane@example.com');
     expect(record?.createdAt).toBe(usage[0]?.occurredAt);
+  });
+
+  it('never stores text a guardrail service masked', async () => {
+    const res = await chat(KEYS.masked, 'call me at +98 912 345 6789 today');
+    expect(res.status).toBe(200);
+    await settle(1);
+    const record = bodies[0];
+    expect(record?.request).toBeDefined();
+    expect(record?.request).not.toContain('912 345 6789');
+    expect(record?.request).toContain('call me at <PHONE_NUMBER> today');
+    // Still the client's own body, rewritten.
+    expect(JSON.parse(record?.request ?? '{}')).toMatchObject({ model: 'gpt-x', temperature: 0.5 });
+    expect(record?.replay?.prompt).not.toContain('912 345 6789');
   });
 
   it('applies an organization-wide level to every key of that organization only', async () => {

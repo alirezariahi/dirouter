@@ -271,4 +271,30 @@ describe('guardrails in an import (cards 39.1, 39.2 and 39.4)', () => {
     );
     expect(secret.problems.map((p) => p.path)).toEqual(['guardrails.1.secret']);
   });
+
+  it('cannot bring a webhook without a stored signing secret', () => {
+    const doc = orgView(withGuardrails(), 'org_a');
+    const guardrails = doc.guardrails as Record<string, unknown>[];
+    const unsigned = prepareImport(
+      {
+        ...doc,
+        guardrails: [
+          ...guardrails,
+          {
+            id: 'grd_new_hook',
+            organizationId: 'org_a',
+            type: 'webhook',
+            config: { url: 'https://hooks.example.com/check' },
+          },
+        ],
+      },
+      withGuardrails(),
+      'org_a',
+      owned,
+    );
+    expect(unsigned.problems.map((p) => p.path)).toEqual(['guardrails.2.secret']);
+    expect(unsigned.problems[0]?.message).toMatch(/signing secret/);
+    // The stored webhook keeps its secret and imports as before.
+    expect(prepareImport(doc, withGuardrails(), 'org_a', owned).problems).toEqual([]);
+  });
 });

@@ -20,6 +20,7 @@ import {
   offersContextEditing,
   withBeta,
   withContextEditing,
+  refusesContextEditing,
 } from './context-editing.js';
 import { buildGateway } from './server.js';
 import { sessionRequests } from './testing/claude-code-session.js';
@@ -158,6 +159,26 @@ describe('withContextEditing', () => {
   });
 });
 
+describe('refusesContextEditing', () => {
+  it('recognises a 400 about context management or its beta, and nothing else', () => {
+    for (const body of [
+      '{"type":"error","error":{"type":"invalid_request_error","message":"context_management: Extra inputs are not permitted"}}',
+      '{"type":"error","error":{"type":"invalid_request_error","message":"Unexpected value(s) `context-management-2025-06-27` for the `anthropic-beta` header. Please consult our documentation at docs.anthropic.com or try again without the header."}}',
+      '{"error":{"message":"context_management.edits.0.type: Input tag \'clear_tool_uses_20250919\' found using \'type\' does not match any of the expected tags"}}',
+      'context management is not supported on this endpoint',
+    ])
+      expect(refusesContextEditing(body)).toBe(true);
+    for (const body of [
+      '{"type":"error","error":{"type":"invalid_request_error","message":"messages.3: tool_use ids were found without tool_result blocks immediately after"}}',
+      '{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: 64000 > 32000, which is the maximum allowed"}}',
+      '{"type":"error","error":{"type":"invalid_request_error","message":"Unexpected value(s) `foo-2025-01-01` for the `anthropic-beta` header"}}',
+      'Bad request',
+      '',
+    ])
+      expect(refusesContextEditing(body)).toBe(false);
+  });
+});
+
 describe('context editing through the gateway (mock provider)', () => {
   const keyring = parseKeyring(generateKey());
   const pepper = 'p'.repeat(32);
@@ -172,7 +193,12 @@ describe('context editing through the gateway (mock provider)', () => {
     await mock.listen({ port: 0, host: '127.0.0.1' });
     const ma = mock.server.address();
     mockRoot = `http://127.0.0.1:${String(typeof ma === 'object' && ma ? ma.port : 0)}`;
-    const provider = (id: string, secret: string) => ({
+    const provider = (
+      id: string,
+      secret: string,
+      // Clients' own beta flags pass through.
+      options: Record<string, unknown> = { allowedBetas: ['*'] },
+    ) => ({
       id,
       organizationId: 'org',
       slug: id,
@@ -180,8 +206,7 @@ describe('context editing through the gateway (mock provider)', () => {
       name: id,
       baseUrl: mockRoot,
       enabled: true,
-      // Clients' own beta flags pass through (needed for their own context_management).
-      options: { allowedBetas: ['*'] },
+      options,
       credentials: [
         { id: `${id}-k`, name: 'k', secret: encrypt(keyring, secret, `${id}-k`), enabled: true },
       ],
@@ -216,8 +241,17 @@ describe('context editing through the gateway (mock provider)', () => {
         provider('an', 'sk-ant-mock'),
         // An endpoint that refuses context_management with a 400.
         provider('an-old', 'mock:no_context_management'),
+        // An endpoint that answers 400 to every request, for a reason of its own.
+        provider('an-bad', 'mock:status=400'),
+        // An operator who never listed any client beta flag.
+        provider('an-strict', 'sk-ant-mock', {}),
       ],
-      models: [model('claude', 'an'), model('claude-old', 'an-old')],
+      models: [
+        model('claude', 'an'),
+        model('claude-old', 'an-old'),
+        model('claude-bad', 'an-bad'),
+        model('claude-strict', 'an-strict'),
+      ],
       combos: [],
       aliases: [],
       virtualKeys: [
@@ -382,5 +416,80 @@ describe('context editing through the gateway (mock provider)', () => {
       400,
     );
     expect((await mockStats()).requests).toBe(1);
+  });
+
+  it('a 400 about something else is returned as it is, without a retry', async () => {
+    const request = sessionRequests(8, 'claude-bad').at(-1) ?? {};
+    const res = await messages(EDITING, request);
+    expect(res.status).toBe(400);
+    const stats = await mockStats();
+    // One call, with the configuration: the refusal was not about it, so nothing is resent.
+    expect(stats.requests).toBe(1);
+    expect(stats.byStatus).toEqual({ '400': 1 });
+    expect(stats.last[0]?.context_management).toBeDefined();
+  });
+
+  /**
+   * What Claude Code 2.1 sends: extended thinking, its own `context_management` with
+   * `clear_thinking_20251015`, and the context-management beta next to other flags.
+   */
+  const claudeCodeRequest = (model: string) => {
+    const session = sessionRequests(8, model).at(-1) ?? {};
+    const messages = (session.messages as { role: string; content: unknown }[]).map((m, i) =>
+      m.role === 'assistant' && Array.isArray(m.content)
+        ? {
+            ...m,
+            content: [
+              {
+                type: 'thinking',
+                thinking: `Thinking about step ${String(i)}.`,
+                signature: `sig-${String(i)}`,
+              },
+              ...(m.content as unknown[]),
+            ],
+          }
+        : m,
+    );
+    return {
+      ...session,
+      max_tokens: 8_192,
+      thinking: { type: 'enabled', budget_tokens: 4_096 },
+      messages,
+      context_management: {
+        edits: [{ type: 'clear_thinking_20251015', keep: { type: 'thinking_turns', value: 1 } }],
+      },
+    };
+  };
+  const CLAUDE_CODE_BETAS = {
+    'anthropic-beta':
+      'claude-code-20250219,interleaved-thinking-2025-05-14,context-management-2025-06-27',
+  };
+
+  it('Claude Code’s own context_management works on a provider without allowedBetas', async () => {
+    const request = claudeCodeRequest('claude-strict');
+    const res = await messages(PLAIN, request, CLAUDE_CODE_BETAS);
+    // The mock, like Anthropic, refuses context_management without its beta flag.
+    expect(res.status).toBe(200);
+    const sent = (await mockStats()).last.at(-1) ?? {};
+    expect(sent.context_management).toEqual(request.context_management);
+  });
+
+  it('the gateway never changes a client’s clear_thinking configuration, even for a profile key', async () => {
+    const request = claudeCodeRequest('claude-strict');
+    // Above the profile’s keepToolUses, so the gateway would add its own edit to a bare request.
+    expect((await messages(EDITING, request, CLAUDE_CODE_BETAS)).status).toBe(200);
+    expect((await messages(PLAIN, request, CLAUDE_CODE_BETAS)).status).toBe(200);
+    const [withProfile, without] = (await mockStats()).last.slice(-2);
+    expect(withProfile).toEqual(without);
+    expect(withProfile?.context_management).toEqual(request.context_management);
+  });
+
+  it('the gateway’s own edit reaches a provider without allowedBetas with its beta', async () => {
+    const request = sessionRequests(8, 'claude-strict').at(-1) ?? {};
+    const res = await messages(EDITING, request);
+    expect(res.status).toBe(200);
+    const stats = await mockStats();
+    expect(stats.requests).toBe(1);
+    expect(stats.last[0]?.context_management).toBeDefined();
   });
 });

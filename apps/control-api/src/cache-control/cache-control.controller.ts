@@ -43,7 +43,10 @@ const PurgeResult = z.object({
     modelId: z.string().optional(),
     namespace: z.string().optional(),
   }),
-  deletedEntries: z.int(),
+  deletedEntries: z.int().describe('exact-cache entries deleted from Valkey'),
+  deletedSemanticEntries: z
+    .int()
+    .describe('semantic-cache entries deleted (always 0 for a namespace purge)'),
   seq: z.int(),
 });
 

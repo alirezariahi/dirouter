@@ -291,6 +291,26 @@ export class SemanticCacheService {
     return result;
   }
 
+  /**
+   * Deletes the organization's entries, narrowed by project and by the model that answered them
+   * (`model_id`, the same model id the exact cache keys on), for a cache purge (card 43.1).
+   * Semantic entries have no namespace. Returns how many were deleted; 0 without the table.
+   */
+  async purgeScope(scope: {
+    organizationId: string;
+    projectId?: string | undefined;
+    modelId?: string | undefined;
+  }): Promise<number> {
+    if (!(await this.available())) return 0;
+    const projectId = scope.projectId ?? null;
+    const modelId = scope.modelId ?? null;
+    return this.prisma.client.$executeRaw`
+      DELETE FROM semantic_cache_entries
+      WHERE organization_id = ${scope.organizationId}
+        AND (${projectId}::text IS NULL OR project_id = ${projectId}::text)
+        AND (${modelId}::text IS NULL OR model_id = ${modelId}::text)`;
+  }
+
   /** Prompt excerpts of other users: only for callers who may administer the cache. */
   async sample(org: OrgContext, limit: number) {
     if (!(await this.available())) return [];

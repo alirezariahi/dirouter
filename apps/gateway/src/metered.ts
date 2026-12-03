@@ -11,6 +11,7 @@ import type {
   MediaUsage,
   UpstreamErrorClass,
   UsageEvent,
+  VirtualKeyConfig,
 } from '@dirouter/contracts';
 import { USAGE_EVENT_SCHEMA_VERSION } from '@dirouter/contracts';
 import { computeCostUsd } from '@dirouter/model-catalog';
@@ -93,6 +94,15 @@ export interface MeteredRequest<T> {
   nested?: { requestId: string };
   /** Aborts the upstream call (the guardrail's timeout). */
   signal?: AbortSignal;
+  /**
+   * A guardrail's own check (moderation, classifier, judge, topic): routed with the organization's
+   * routing for the check model, not the caller's. The client's `provider` object and the key's
+   * model allowlist and per-model limits do not apply (a caller could otherwise switch a fail-open
+   * check off); the data policy the administrator set for the organization, project and key still
+   * does. When the check model cannot be served at all under that policy (or does not exist), the
+   * result says so (`configuration`), so the guardrail can report a configuration error.
+   */
+  guardrailCheck?: boolean;
 }
 
 export type MeteredResult<T> =
@@ -103,7 +113,13 @@ export type MeteredResult<T> =
       metering: Metering;
       headers?: Record<string, string>;
     }
-  | { ok: false; error: DiRouterError; headers?: Record<string, string> };
+  | {
+      ok: false;
+      error: DiRouterError;
+      headers?: Record<string, string>;
+      /** A guardrail check that its configuration makes impossible (see `guardrailCheck`). */
+      configuration?: true;
+    };
 
 const fullUsage = (u: Partial<CanonicalUsage>): CanonicalUsage => ({
   inputTokens: u.inputTokens ?? 0,
@@ -146,7 +162,7 @@ export async function runMetered<T>(
       }),
     };
 
-  let key;
+  let key: VirtualKeyConfig;
   try {
     key = authenticate(
       config,
@@ -161,11 +177,22 @@ export async function runMetered<T>(
     };
   }
 
+  // A guardrail's check runs on the organization's terms, not the caller's: the key's model
+  // allowlist and per-model limits are for the caller's own requests.
+  if (input.guardrailCheck) {
+    const { modelLimits: _limits, ...rest } = key;
+    key = { ...rest, allowedModels: [] };
+  }
   // The data policy (card 32.5) holds for every call that carries the caller's data: embeddings,
-  // media, moderation and classifier calls are filtered like chat requests.
+  // media, moderation and classifier calls are filtered like chat requests. A guardrail check
+  // takes only the administrator's policy, not the client's `provider` object.
   let dataPolicy;
   try {
-    dataPolicy = routingFromRequest(config.snapshot.routingPolicies, key, req.body).dataPolicy;
+    dataPolicy = routingFromRequest(
+      config.snapshot.routingPolicies,
+      key,
+      input.guardrailCheck ? undefined : req.body,
+    ).dataPolicy;
   } catch (error) {
     return { ok: false, error: error as DiRouterError };
   }
@@ -193,13 +220,31 @@ export async function runMetered<T>(
     const fits = input.select(route.candidates);
     if (!(fits instanceof DiRouterError)) selected = fits;
     else if (targets) selected = [];
-    else return { ok: false, error: fits };
+    else
+      return {
+        ok: false,
+        error: fits,
+        ...(input.guardrailCheck ? { configuration: true as const } : {}),
+      };
     fallbackOn = route.fallbackOn;
   }
   // The platform has nothing to serve the request with, the customer's own keys do.
   else if (targets) selected = [];
   else if (route.error === 'no_provider_matches_data_policy')
-    return { ok: false, error: planErrorToClient(route, input.model) };
+    return {
+      ok: false,
+      error: planErrorToClient(route, input.model),
+      ...(input.guardrailCheck ? { configuration: true as const } : {}),
+    };
+  else if (input.guardrailCheck && route.error === 'model_not_found')
+    return {
+      ok: false,
+      configuration: true,
+      error: new NotFoundError('model_not_found', {
+        message: `Model '${input.model}' not found`,
+        param: 'model',
+      }),
+    };
   else
     return {
       ok: false,

@@ -13,9 +13,11 @@
  *   or rollback whose settings differ from the current ones) requires the OWNER role.
  */
 import { ConfigSnapshot, GatewaySettings } from '@dirouter/contracts';
-import { DiRouterError, ForbiddenError, prefixedId } from '@dirouter/shared';
+import { DiRouterError, ForbiddenError, prefixedId, ssrfGuardEnforced } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { ENV, type Env } from '../env.js';
+import { assertGuardrailUrls } from '../guardrails/guardrails.service.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
 import { diff, parseConfigText } from './config.diff.js';
@@ -25,6 +27,7 @@ import {
   orgView,
   prepareImport,
   sliceForOrg,
+  withCurrentBaselineCopies,
 } from './config.scope.js';
 import { SnapshotService } from '../snapshot/snapshot.service.js';
 
@@ -33,6 +36,7 @@ export class ConfigService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(SnapshotService) private readonly snapshots: SnapshotService,
+    @Inject(ENV) private readonly env: Env,
   ) {}
 
   list() {
@@ -133,6 +137,45 @@ export class ConfigService {
     });
   }
 
+  /**
+   * The addresses the imported service and webhook guardrails call pass the outbound address
+   * policy exactly as when a policy is saved through the guardrails API (SSRF, cards 39.1 and
+   * 39.2): an import is no way around it.
+   */
+  async #checkGuardrailUrls(org: OrgContext, slice: Record<string, unknown>): Promise<void> {
+    const guardrails = Array.isArray(slice.guardrails)
+      ? (slice.guardrails as Record<string, unknown>[])
+      : [];
+    const platform =
+      (
+        await this.prisma.client.organization.findUnique({
+          where: { id: org.organizationId },
+          select: { isPlatform: true },
+        })
+      )?.isPlatform === true;
+    const issues: { path: string; message: string }[] = [];
+    for (const [index, guardrail] of guardrails.entries()) {
+      if (guardrail.baselineOf !== undefined) continue;
+      const config =
+        guardrail.config && typeof guardrail.config === 'object'
+          ? (guardrail.config as Record<string, unknown>)
+          : {};
+      try {
+        await assertGuardrailUrls(String(guardrail.type), config, {
+          production: ssrfGuardEnforced(this.env.NODE_ENV) && !platform,
+        });
+      } catch (error) {
+        issues.push({
+          path: `guardrails.${String(index)}.config`,
+          message: (error as Error).message,
+        });
+      }
+    }
+    const [first] = issues;
+    if (first)
+      this.#invalid(`invalid guardrail address at ${first.path}: ${first.message}`, issues);
+  }
+
   async #audit(org: OrgContext, action: string, targetId: string, diff: object) {
     await this.prisma.client.auditLog.create({
       data: {
@@ -156,7 +199,13 @@ export class ConfigService {
     await this.#authorizeImageWrite(org, settingsChange);
     // Only the caller organization's slice goes back in time. A key that was revoked or has
     // expired since that version stays out: rollback must not bring a revoked key back to life.
-    const slice = sliceForOrg(target.snapshot, org.organizationId);
+    // Stricter copies of baseline guardrails stay as they are now (an old one may be weaker than
+    // the baseline is now), as on import.
+    const slice = withCurrentBaselineCopies(
+      sliceForOrg(target.snapshot, org.organizationId),
+      latest.snapshot,
+      org.organizationId,
+    );
     const { keyIds } = await this.#ownedIds(org);
     slice.virtualKeys = (slice.virtualKeys as { id?: unknown }[]).filter((key) =>
       keyIds.has(String(key.id)),
@@ -247,6 +296,7 @@ export class ConfigService {
       await this.#ownedIds(org),
     );
     if (!prepared.slice) this.#invalid('invalid config snapshot', prepared.problems);
+    await this.#checkGuardrailUrls(org, prepared.slice);
     const parsed = ConfigSnapshot.safeParse(
       mergeOrgSlice(latest.snapshot, prepared.slice, org.organizationId, settings),
     );

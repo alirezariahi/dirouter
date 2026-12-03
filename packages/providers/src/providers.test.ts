@@ -10,6 +10,7 @@ import { SseParser } from '@dirouter/translator';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
+  CONTEXT_MANAGEMENT_BETA,
   PRESETS,
   adapterFor,
   classifyHttpError,
@@ -185,6 +186,36 @@ describe('contract: Anthropic', () => {
       'anthropic-version': '2023-06-01',
       'anthropic-beta': 'fixed-beta,prompt-caching-2024-07-31',
     });
+  });
+
+  it('a body with context_management always carries its beta, whatever allowedBetas says', () => {
+    const editing = {
+      edits: [{ type: 'clear_thinking_20251015', keep: { type: 'thinking_turns', value: 1 } }],
+    };
+    const build = (req: Partial<CanonicalRequest>, beta?: string) =>
+      adapterFor('anthropic').buildRequest({
+        // No allowedBetas at all: an operator who never listed context management.
+        provider: provider('anthropic', { baseUrl: base }),
+        model,
+        apiKey: 'k',
+        request: request({ inboundApi: 'anthropic.messages', ...req }),
+        ...(beta ? { clientHeaders: { 'anthropic-beta': beta } } : {}),
+      }).headers['anthropic-beta'];
+    // Claude Code: its own context_management and flag; another unlisted flag is still dropped.
+    expect(
+      build(
+        { passthrough: { context_management: editing } },
+        'interleaved-thinking-2025-05-14,context-management-2025-06-27',
+      ),
+    ).toBe('context-management-2025-06-27');
+    // The field without the flag (or the gateway's own edit as an upstream default): the
+    // documented flag is added.
+    expect(build({ passthrough: { context_management: editing } })).toBe(CONTEXT_MANAGEMENT_BETA);
+    expect(
+      build({ upstreamFields: { defaults: { context_management: editing } } }, 'other-beta'),
+    ).toBe(CONTEXT_MANAGEMENT_BETA);
+    // No context_management: the flag is not forwarded on its own.
+    expect(build({}, 'context-management-2025-06-27')).toBeUndefined();
   });
 
   it('does not forward betas from OpenAI clients', () => {

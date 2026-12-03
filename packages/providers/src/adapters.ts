@@ -480,7 +480,7 @@ class AnthropicAdapter implements ProviderAdapter {
       'anthropic-version': version,
       ...ctx.credentialHeaders,
     };
-    const beta = allowedBetas(ctx);
+    const beta = allowedBetas(ctx, body);
     if (beta) headers['anthropic-beta'] = beta;
     return {
       url: `${trimSlash(ctx.provider.baseUrl)}/v1/messages`,
@@ -516,11 +516,18 @@ class AnthropicAdapter implements ProviderAdapter {
   parseModelList = parseOpenAIModels;
 }
 
+/** The beta flag Anthropic requires for a body with `context_management` (context editing). */
+export const CONTEXT_MANAGEMENT_BETA = 'context-management-2025-06-27';
+
 /**
  * Controlled pass-through of anthropic-beta: only when the client is Anthropic, and only
- * betas listed in `options.allowedBetas` (or `*` for all).
+ * betas listed in `options.allowedBetas` (or `*` for all). A body that carries
+ * `context_management` (the client's own, as Claude Code sends, or the one the gateway adds for
+ * an agent profile) always gets its context-management beta: the client's own
+ * `context-management-…` flag when it sent one, else `CONTEXT_MANAGEMENT_BETA`. Without it
+ * Anthropic refuses the request, so the field and its flag travel together.
  */
-function allowedBetas(ctx: BuildContext): string | undefined {
+function allowedBetas(ctx: BuildContext, body: Record<string, unknown>): string | undefined {
   const configured = ctx.provider.options.betas;
   const fixed = Array.isArray(configured)
     ? configured.filter((b): b is string => typeof b === 'string')
@@ -550,6 +557,10 @@ function allowedBetas(ctx: BuildContext): string | undefined {
               ? ['web-fetch-2025-09-10']
               : [],
         );
+  if (body.context_management !== undefined && body.context_management !== null) {
+    const own = requested.filter((b) => b.startsWith('context-management-'));
+    needed.push(...(own.length > 0 ? own : [CONTEXT_MANAGEMENT_BETA]));
+  }
   const all = [...new Set([...fixed, ...passed, ...needed])];
   return all.length ? all.join(',') : undefined;
 }

@@ -2,8 +2,9 @@
  * Cache purges across replicas (card 43.1). control-api deletes the purged entries from Valkey and
  * appends the purge to a log with a sequence number (`purgeExactCache` in @dirouter/shared). Each
  * replica polls the sequence and drops the matching entries of its in-memory cache; if it fell
- * further behind than the log reaches, it drops its whole in-memory cache (Valkey still has every
- * entry that was not purged). Nothing here runs on the request path.
+ * further behind than the log reaches, or the sequence went backwards (Valkey lost its data), it
+ * drops its whole in-memory cache (Valkey still has every entry that was not purged). Nothing here
+ * runs on the request path.
  */
 import { purgesSince } from '@dirouter/shared';
 import type { Logger } from '@dirouter/shared';
@@ -39,15 +40,26 @@ export class CachePurgeSync {
       if (this.#seen === undefined) {
         // At start the in-memory cache is empty: nothing older than now can be in it.
         this.#seen = log.seq;
+        this.options.cache.notePurgeSeq(log.seq);
         return;
       }
-      if (log.seq <= since) {
-        // The sequence went backwards (Valkey was flushed): start counting again.
+      if (log.seq < since) {
+        // The sequence went backwards: Valkey was flushed or restarted without its data, so the
+        // log of the purges in between is gone too. Whatever this replica holds may have been
+        // purged meanwhile; drop it all and start counting again.
+        this.options.cache.clearLocal(log.seq);
+        this.stats.cleared++;
+        this.options.logger.info(
+          { since, seq: log.seq },
+          'cache purge sequence went backwards; in-memory cache cleared',
+        );
         this.#seen = log.seq;
+        this.options.cache.notePurgeSeq(log.seq);
         return;
       }
+      if (log.seq === since) return;
       if (!log.complete) {
-        this.options.cache.clearLocal();
+        this.options.cache.clearLocal(log.seq);
         this.stats.cleared++;
         this.options.logger.info(
           { since, seq: log.seq },
@@ -60,6 +72,7 @@ export class CachePurgeSync {
           this.options.logger.debug({ purge, dropped }, 'cache purge applied');
         }
       this.#seen = log.seq;
+      this.options.cache.notePurgeSeq(log.seq);
     } catch (error) {
       this.stats.errors++;
       this.options.logger.debug({ err: error }, 'cache purge log unavailable');

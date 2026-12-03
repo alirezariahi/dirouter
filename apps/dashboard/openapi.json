@@ -37008,7 +37008,14 @@
                     "deletedEntries": {
                       "type": "integer",
                       "minimum": -9007199254740991,
-                      "maximum": 9007199254740991
+                      "maximum": 9007199254740991,
+                      "description": "exact-cache entries deleted from Valkey"
+                    },
+                    "deletedSemanticEntries": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "semantic-cache entries deleted (always 0 for a namespace purge)"
                     },
                     "seq": {
                       "type": "integer",
@@ -37019,6 +37026,7 @@
                   "required": [
                     "purged",
                     "deletedEntries",
+                    "deletedSemanticEntries",
                     "seq"
                   ]
                 }

@@ -164,6 +164,11 @@ export interface ResolveOptions {
    * credential of a target is listed; a round-robin combo is read without being advanced.
    */
   ignoreHealth?: boolean;
+  /**
+   * A look at the route that is not the request's own attempt (the context-overflow check, card
+   * 43.3): a round-robin combo is read without being advanced.
+   */
+  peek?: boolean;
 }
 
 export interface RouterOptions {
@@ -264,7 +269,7 @@ export class Router {
         const rrKey = `${c.id}:${key.id}`;
         const n = this.#rr.get(rrKey) ?? 0;
         // A second view of the same request (`ignoreHealth`) must not move the rotation on.
-        if (!options.ignoreHealth) this.#rr.set(rrKey, n + 1);
+        if (!options.ignoreHealth && !options.peek) this.#rr.set(rrKey, n + 1);
         const start = byOrder.length ? n % byOrder.length : 0;
         models = [...byOrder.slice(start), ...byOrder.slice(0, start)].map((x) => x.model);
       } else if (c.strategy === 'latency') {

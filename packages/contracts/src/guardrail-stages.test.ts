@@ -82,7 +82,7 @@ describe('stages (card 39.3)', () => {
     expect(stageCovers(undefined, 'response')).toBe(true);
   });
 
-  it('tool_call reads every string of the arguments and redacts in place as valid JSON', () => {
+  it('tool_call reads every string, number and key of the arguments, redacting as valid JSON', () => {
     const response = answer(JSON.stringify({ q: 'x', auth: { token: SECRET }, list: [SECRET] }));
     const result = evaluateGuardrails(
       [p({ id: 's', type: 'secret', stage: 'tool_call', action: 'redact' })],
@@ -100,10 +100,67 @@ describe('stages (card 39.3)', () => {
     });
     // The text of the answer is not the tool_call stage's business.
     expect(guardrailSegments({ stage: 'tool_call', response })).toEqual([
+      'q',
       'x',
+      'auth',
+      'token',
       '[REDACTED]',
+      'list',
       '[REDACTED]',
     ]);
+  });
+
+  it('numbers and keys are text to the guardrails too', () => {
+    const card = p({
+      id: 'cc',
+      type: 'pii',
+      stage: 'tool_call',
+      action: 'redact',
+      config: { type: 'credit_card' },
+    });
+    const args = (response: CanonicalResponse) => {
+      const call = response.content[1];
+      return call?.type === 'tool_call' ? (JSON.parse(call.arguments) as unknown) : undefined;
+    };
+    // A card number as a JSON number.
+    const asNumber = answer('{"card":4111111111111111,"amount":12}');
+    expect(evaluateGuardrails([card], { stage: 'tool_call', response: asNumber }).redactions).toBe(
+      1,
+    );
+    expect(args(asNumber)).toEqual({ card: '[REDACTED]', amount: 12 });
+    // A card number as a key: renamed, its value kept; two of them stay two keys.
+    const asKey = answer('{"4111111111111111":"visa","5500005555555559":{"n":1}}');
+    evaluateGuardrails([card], { stage: 'tool_call', response: asKey });
+    expect(args(asKey)).toEqual({ '[REDACTED]': 'visa', '[REDACTED]_2': { n: 1 } });
+    // A block sees them too.
+    const block = { ...card, action: 'block' as const };
+    expect(
+      evaluateGuardrails([block], {
+        stage: 'tool_call',
+        response: answer('{"x":4111111111111111}'),
+      }).blocked,
+    ).toBeDefined();
+    expect(
+      evaluateGuardrails([block], {
+        stage: 'tool_call',
+        response: answer('{"4111111111111111":0}'),
+      }).blocked,
+    ).toBeDefined();
+    const keyword = p({
+      id: 'k',
+      type: 'keyword',
+      stage: 'tool_call',
+      config: { terms: 'drop_all' },
+    });
+    expect(
+      evaluateGuardrails([keyword], { stage: 'tool_call', response: answer('{"drop_all":true}') })
+        .blocked,
+    ).toBeDefined();
+    // A key named __proto__ stays an own key.
+    const proto = answer('{"__proto__":{"4111111111111111":1}}');
+    evaluateGuardrails([card], { stage: 'tool_call', response: proto });
+    const call = proto.content[1];
+    expect(call?.type === 'tool_call' && call.arguments).toBe('{"__proto__":{"[REDACTED]":1}}');
   });
 
   it('arguments that are not JSON are checked as one string', () => {
@@ -201,6 +258,39 @@ describe('verdict replacements (cards 39.1 and 39.2)', () => {
     expect(blocked.blocked?.message).toBe('No thanks');
   });
 
+  it("a masking service honours the policy's action: block blocks, redact masks, flag records", () => {
+    const service = p({
+      id: 's',
+      type: 'external',
+      config: { provider: 'presidio', endpoint: 'https://presidio.example.com' },
+    });
+    const verdict = new Map([
+      [
+        's',
+        { flagged: true, categories: ['EMAIL_ADDRESS'], replacements: ['mail <EMAIL_ADDRESS>'] },
+      ],
+    ]);
+    const run = (action: 'block' | 'redact' | 'flag', mode?: 'monitor') => {
+      const req = request('mail a@b.io');
+      const result = evaluateGuardrails([{ ...service, action, ...(mode ? { mode } : {}) }], {
+        stage: 'request',
+        request: req,
+        external: verdict,
+      });
+      return { result, text: guardrailSegments({ stage: 'request', request: req })[0] };
+    };
+    const blocked = run('block');
+    expect(blocked.result.blocked?.policy.id).toBe('s');
+    expect(blocked.result.blocked?.message).toMatch(/guardrail service/);
+    expect(run('redact')).toMatchObject({ text: 'mail <EMAIL_ADDRESS>' });
+    expect(run('redact').result.blocked).toBeUndefined();
+    expect(run('flag')).toMatchObject({ text: 'mail a@b.io' });
+    // Monitored, a block only records.
+    const monitored = run('block', 'monitor');
+    expect(monitored.result.blocked).toBeUndefined();
+    expect(monitored.result.hits[0]).toMatchObject({ policyId: 's', monitor: true });
+  });
+
   it('the new types need a call when configured', () => {
     const policies = [
       hook,
@@ -234,8 +324,57 @@ describe('platform baseline (card 39.4)', () => {
       organizationId: 'org',
       action: 'block' as const,
     };
-    expect(policiesFor([baseline, copy], key)).toEqual([copy]);
+    const { baseline: _baseline, ...applied } = copy;
+    expect(policiesFor([baseline, copy], key)).toEqual([applied]);
     expect(policiesFor([baseline, copy], { ...key, organizationId: 'org-2' })).toEqual([baseline]);
+  });
+
+  it('a stale copy (a config rollback) never applies less than the baseline says now', () => {
+    // The operator has since made the baseline block, on a stricter pattern, and enforce it.
+    const now = p({
+      id: 'base',
+      type: 'regex',
+      organizationId: 'platform',
+      baseline: true,
+      action: 'block',
+      config: { pattern: 'secret-[0-9]+' },
+    });
+    // The organization's copy from an older version: redact, monitor, the old pattern.
+    const stale: GuardrailPolicy = {
+      ...now,
+      baseline: undefined,
+      baselineOf: 'base',
+      organizationId: 'org',
+      action: 'redact',
+      mode: 'monitor',
+      config: { pattern: 'never-matches' },
+    };
+    const [applied] = policiesFor([now, stale], key);
+    expect(applied).toMatchObject({
+      id: 'base',
+      baselineOf: 'base',
+      organizationId: 'org',
+      action: 'block',
+      config: { pattern: 'secret-[0-9]+' },
+    });
+    expect(applied?.mode).toBeUndefined();
+    const request: CanonicalRequest = {
+      inboundApi: 'openai.chat',
+      model: 'm',
+      system: [],
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'my secret-42' }] }],
+      stream: false,
+    };
+    expect(
+      evaluateGuardrails(policiesFor([now, stale], key), { stage: 'request', request }).blocked,
+    ).toBeDefined();
+    // A stricter copy still raises a monitored, flagging baseline.
+    const loose = { ...now, action: 'flag' as const, mode: 'monitor' as const };
+    const strict = { ...stale, action: 'block' as const, mode: undefined };
+    expect(policiesFor([loose, strict], key)[0]).toMatchObject({ action: 'block' });
+    expect(policiesFor([loose, strict], key)[0]?.mode).toBeUndefined();
+    // A copy of a baseline that is gone applies nothing.
+    expect(policiesFor([stale], key)).toEqual([]);
   });
 });
 

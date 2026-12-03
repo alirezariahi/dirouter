@@ -14,6 +14,9 @@ All documentation is in English. Detailed guides live in `code/docs/`. See the [
 - Sprint 7 guardrails: [external services, custom webhook, tool-call and tool-result stages, platform baseline and monitor mode, hit statistics, judge and topic policies](concepts/guardrails-advanced.md)
 - Sprint 7 cache and context: [cache control and purge](gateway/cache-control.md), [provider-side context editing](gateway/context-editing.md), [context overflow: truncation and summary](gateway/context-overflow.md)
 - Sprint 7 MCP: [MCP tool controls](mcp/tool-controls.md) — virtual servers and toolsets, tool access policies with a log-only mode, human approval of sensitive calls, per-tool limits and prices
+- Sprint 7 MCP protocol and connections: [protocol versions, elicitation and sampling](mcp/protocol-versions.md) (with the [conformance suite run](mcp/conformance-2026-07-28.md)), [per-user connections and the token vault](mcp/user-connections.md)
+- [Agent governance guide](agent-governance.md) — governing agents with the MCP gateway, per-user connections, toolsets, policies, approvals, limits and prices, guardrails on tool calls, the baseline and the audit trail; the sprint 7 end-to-end flows (with Claude Code) are in `scripts/e2e/sprint-7.mjs`
+- Security: [enterprise security](security.md), [threat model](security/threat-model.md), [penetration test checklist](security/pentest-checklist.md), [OWASP Top 10 for LLM Applications mapping](security/owasp-llm-top-10.md)
 - [Sales operator guide](sales-operator-guide.md) — packages, coupons, referral terms, refunds, the exchange rate, gateways, official invoices and the BYOK fee; the sprint 6 end-to-end flows are in `scripts/e2e/sprint-6.mjs`
 - [Operational runbook](runbook.md) — symptoms, diagnosis, action, and verification for service incidents
 - [Contribution guide](../CONTRIBUTING.md)

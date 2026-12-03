@@ -319,6 +319,13 @@ export class GuardrailsService {
         message: 'A webhook guardrail needs a signing secret',
         status: 400,
       });
+    // A webhook is always signed: a policy that becomes one without a secret of its own gets one,
+    // shown once in this answer, as on create.
+    const generated =
+      type === 'webhook' && !patch.secret && stored.secretEnc === null
+        ? `whsec_${randomBytes(24).toString('base64url')}`
+        : undefined;
+    const secret = patch.secret ?? generated;
     const row = await this.db.client.guardrailPolicy.update({
       where: { id },
       data: {
@@ -333,8 +340,8 @@ export class GuardrailsService {
         ...(patch.message !== undefined ? { message: patch.message } : {}),
         ...(patch.virtualKeyId !== undefined ? { virtualKeyId: patch.virtualKeyId || null } : {}),
         ...(patch.projectId !== undefined ? { projectId: patch.projectId || null } : {}),
-        ...(patch.secret !== undefined
-          ? { secretEnc: patch.secret === '' ? null : this.#seal(id, patch.secret) }
+        ...(secret !== undefined
+          ? { secretEnc: secret === '' ? null : this.#seal(id, secret) }
           : {}),
       },
     });
@@ -342,10 +349,14 @@ export class GuardrailsService {
     await this.audit(org, 'guardrail.updated', id, {
       fields: Object.keys(patch),
       ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
-      ...(Object.keys(fields).length < Object.keys(patch).length ? { secret: 'changed' } : {}),
+      ...(Object.keys(fields).length < Object.keys(patch).length
+        ? { secret: 'changed' }
+        : generated
+          ? { secret: 'generated' }
+          : {}),
     });
     void this.snapshots.rebuild('guardrail updated').catch(() => undefined);
-    return view(row);
+    return view(row, generated ? { secret: generated } : {});
   }
 
   async remove(org: OrgContext, id: string) {
@@ -476,7 +487,7 @@ export class GuardrailsService {
   private async owned(org: OrgContext, id: string) {
     const row = await this.db.client.guardrailPolicy.findFirst({
       where: { id, organizationId: org.organizationId },
-      select: { id: true, type: true, config: true },
+      select: { id: true, type: true, config: true, secretEnc: true },
     });
     if (row) return row;
     // Someone else's baseline: say why it cannot be changed instead of pretending it is absent.

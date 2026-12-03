@@ -13,8 +13,9 @@
  *   fills the field when the provider body has none.
  * - Nothing is added while the conversation has no more tool results than the profile keeps:
  *   there would be nothing to clear, and the prompt cache stays untouched.
- * - When the provider answers 400 to the edited request, the gateway sends it once more without
- *   the configuration (`withoutContextEditing`).
+ * - When the provider answers 400 to the edited request because of that configuration (an
+ *   unknown or unsupported `context_management`, strategy or beta flag: `refusesContextEditing`),
+ *   the gateway sends it once more without it. Any other 400 is returned as it is.
  */
 import type {
   CanonicalRequest,
@@ -118,4 +119,15 @@ export function withBeta(headers: Record<string, string>, beta: string): Record<
     ...Object.fromEntries(Object.entries(headers).filter(([h]) => h !== name)),
     'anthropic-beta': [...flags, beta].join(','),
   };
+}
+
+/**
+ * Whether a provider's 400 is about the context editing the gateway added: the error names the
+ * `context_management` field, its `context-management-…` beta flag or the clearing strategy, as
+ * Anthropic's do (`context_management: Extra inputs are not permitted`, `Unexpected value(s)
+ * \`context-management-2025-06-27\` for the \`anthropic-beta\` header`, an unknown strategy).
+ * Only then is the request worth sending again without it.
+ */
+export function refusesContextEditing(errorBody: string): boolean {
+  return /context[_ -]management|clear_tool_uses/i.test(errorBody);
 }

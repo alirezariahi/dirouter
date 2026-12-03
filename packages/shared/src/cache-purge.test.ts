@@ -6,6 +6,7 @@ import {
   type CachePurgeRedis,
   EXACT_CACHE_PREFIX,
   exactCacheEntryKey,
+  invalidateExactCacheEntry,
   parseExactCacheEntryKey,
   purgeExactCache,
   purgeMatches,
@@ -121,6 +122,25 @@ describe('purgeExactCache', () => {
     const log = await purgesSince(redis, 0);
     expect(log).toMatchObject({ seq: 1, complete: true });
     expect(log.purges[0]).toMatchObject({ seq: 1, organizationId: 'org', modelId: 'm1' });
+  });
+
+  it('logs a single refreshed entry for the replicas without deleting it from Valkey', async () => {
+    const redis = new FakeRedis();
+    const refreshed = key('p1', 'm1', '', 'fresh');
+    redis.strings.set(`${EXACT_CACHE_PREFIX}${refreshed}`, '{"fresh":true}');
+    expect(await invalidateExactCacheEntry(redis, refreshed)).toBe(1);
+    expect(await invalidateExactCacheEntry(redis, 'legacy-hash')).toBeUndefined();
+    expect(redis.strings.get(`${EXACT_CACHE_PREFIX}${refreshed}`)).toBe('{"fresh":true}');
+    const [record] = (await purgesSince(redis, 0)).purges;
+    expect(record).toMatchObject({ seq: 1, organizationId: 'org', key: refreshed });
+    // Only that entry matches: not its neighbours in the same project and model.
+    expect(purgeMatches(refreshed, record ?? { organizationId: '' })).toBe(true);
+    expect(purgeMatches(key('p1', 'm1', '', 'other'), record ?? { organizationId: '' })).toBe(
+      false,
+    );
+    expect(purgeScanPattern({ organizationId: 'org', key: 'org|p|m||h*' })).toBe(
+      `${EXACT_CACHE_PREFIX}org|p|m||h\\*`,
+    );
   });
 
   it('reports an incomplete log once more purges happened than it keeps', async () => {

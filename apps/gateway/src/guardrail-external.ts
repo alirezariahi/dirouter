@@ -40,6 +40,11 @@ export interface ExternalCheckInput {
   fetch: FetchLike;
   signal: AbortSignal;
   now?: () => number;
+  /**
+   * Whose credential this is: the policy id and its organization. Anything derived from the
+   * credential (a Google access token) is cached under this scope and never shared outside it.
+   */
+  scope?: string;
 }
 
 export interface ExternalGuardrailAdapter {
@@ -63,9 +68,42 @@ export class GuardrailServiceError extends Error {
   }
 }
 
+/**
+ * The body of a guardrail service's answer as text, read as a stream and abandoned (the connection
+ * cancelled) as soon as it is larger than `max` bytes: a service that answers with an endless or
+ * huge body costs at most `max` bytes of memory, never the whole body.
+ */
+export async function readCapped(
+  response: Response,
+  service: string,
+  max: number = MAX_BODY,
+): Promise<string> {
+  const tooLarge = () => new GuardrailServiceError(`${service}: response too large`);
+  const declared = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > max) {
+    await response.body?.cancel().catch(() => undefined);
+    throw tooLarge();
+  }
+  const body = response.body;
+  if (!body) return '';
+  const reader = (body as ReadableStream<Uint8Array>).getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => undefined);
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
 async function readJson(response: Response, service: string): Promise<unknown> {
-  const text = await response.text();
-  if (text.length > MAX_BODY) throw new GuardrailServiceError(`${service}: response too large`);
+  const text = await readCapped(response, service);
   if (!response.ok)
     throw new GuardrailServiceError(
       `${service} answered ${String(response.status)}: ${text.slice(0, 200)}`,
@@ -160,8 +198,14 @@ const b64url = (value: string | Buffer) => Buffer.from(value).toString('base64ur
  * The bearer token for Model Armor: the credential itself, or, for a service account key (JSON),
  * an access token from its `token_uri` with a signed JWT (OAuth 2.0 JWT bearer grant), reused
  * until a minute before it expires.
+ *
+ * A cached token is reused only by the same policy of the same organization, with exactly the same
+ * credential (private key included) and for the same Model Armor endpoint: the cache key is a hash
+ * of all of them. Anyone else who names the same service account (another tenant who knows the
+ * address, with a key of its own) gets a token of its own or none, never this one, and a token is
+ * only ever sent to the endpoint it was obtained for.
  */
-async function googleAccessToken(input: ExternalCheckInput): Promise<string> {
+async function googleAccessToken(input: ExternalCheckInput, endpoint: string): Promise<string> {
   const secret = need(input.secret, 'model_armor').trim();
   if (!secret.startsWith('{')) return secret;
   let account: ServiceAccount;
@@ -174,7 +218,9 @@ async function googleAccessToken(input: ExternalCheckInput): Promise<string> {
     throw new GuardrailServiceError('model_armor: the service account key is incomplete');
   const tokenUri = account.token_uri ?? 'https://oauth2.googleapis.com/token';
   const now = input.now?.() ?? Date.now();
-  const cacheKey = `${account.client_email}|${tokenUri}`;
+  const cacheKey = createHash('sha256')
+    .update(JSON.stringify([input.scope ?? '', secret, tokenUri, endpoint]))
+    .digest('hex');
   const cached = googleTokens.get(cacheKey);
   if (cached && cached.until > now) return cached.token;
   const iat = Math.floor(now / 1000);
@@ -235,8 +281,8 @@ export const modelArmor: ExternalGuardrailAdapter = {
     const { projectId, location, templateId } = input.config;
     if (!projectId || !location || !templateId)
       throw new GuardrailServiceError('model_armor: projectId, location and templateId are needed');
-    const token = await googleAccessToken(input);
     const base = input.config.endpoint ?? `https://modelarmor.${location}.rep.googleapis.com`;
+    const token = await googleAccessToken(input, base);
     const prompt = isInput(input.stage);
     const url = `${base}/v1/projects/${encodeURIComponent(projectId)}/locations/${encodeURIComponent(
       location,
@@ -324,8 +370,15 @@ export const bedrock: ExternalGuardrailAdapter = {
     const categories = names.length > 0 ? names : ['guardrail_intervened'];
     const outputs = Array.isArray(answer.outputs) ? answer.outputs.filter(isObject) : [];
     // Masking only (sensitive information anonymized, nothing blocked): the masked text replaces
-    // the original, block by block.
-    if (!actions.has('BLOCKED') && actions.size > 0 && outputs.length === indexes.length) {
+    // the original, block by block. Masked outputs that do not map onto the blocks sent cannot be
+    // applied: that is a failed check (settled by the fail mode), never the original text passed
+    // on as if nothing had been found.
+    const masked = !actions.has('BLOCKED') && actions.size > 0;
+    if (masked && outputs.length !== indexes.length)
+      throw new GuardrailServiceError(
+        `bedrock: ${String(outputs.length)} masked outputs for ${String(indexes.length)} text blocks`,
+      );
+    if (masked) {
       const replacements: (string | undefined)[] = input.segments.map(() => undefined);
       outputs.forEach((output, k) => {
         const at = indexes[k];

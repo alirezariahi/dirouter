@@ -19,6 +19,8 @@ beforeAll(async () => {
       // The model asks to run a tool whose arguments carry an API key.
       leaky: `tool=run_sql,tool_input_b64=${b64({ query: 'select 1', token: SECRET, n: 3 })}`,
       dropper: `tool=run_sql,tool_input_b64=${b64({ query: 'DROP TABLE users' })}`,
+      // A card number as a JSON number, not a string.
+      payer: `tool=pay,tool_input_b64=${b64({ card: 4111111111111111, amount: 12 })}`,
     },
   });
 });
@@ -89,6 +91,26 @@ describe('tool call arguments (card 39.3)', () => {
       n: 3,
     });
     expect(res.text).not.toContain(SECRET);
+  });
+
+  it('a card number that is a JSON number is redacted like a string', async () => {
+    kit.setPolicies([
+      policy({
+        id: 'g-card',
+        type: 'pii',
+        stage: 'tool_call',
+        action: 'redact',
+        config: { type: 'credit_card' },
+      }),
+    ]);
+    const res = await kit.chat('k', {
+      model: 'payer',
+      messages: [{ role: 'user', content: 'pay' }],
+    });
+    expect(res.status).toBe(200);
+    const [call] = toolCallsOf(res.body);
+    expect(JSON.parse(call?.function.arguments ?? '')).toEqual({ card: '[REDACTED]', amount: 12 });
+    expect(res.text).not.toContain('4111111111111111');
   });
 
   it('redacts a secret in a streamed tool call before any of it is sent', async () => {

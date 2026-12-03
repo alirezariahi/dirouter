@@ -197,6 +197,90 @@ describe('policy and window', () => {
   });
 });
 
+describe('cautious fit for JSON- and code-heavy conversations', () => {
+  /** Tool results full of JSON and code, which tokenize at about 3 characters per token. */
+  function jsonHeavy(rounds: number): CanonicalMessage[] {
+    const messages: CanonicalMessage[] = [text('user', 'Refactor the payment module.')];
+    for (let i = 0; i < rounds; i++) {
+      const id = `call_${String(i)}`;
+      messages.push({
+        role: 'assistant',
+        content: [
+          { type: 'tool_call', id, name: 'Read', arguments: `{"path":"src/p${String(i)}.ts"}` },
+        ],
+      });
+      const rows = Array.from({ length: 12 }, (_, j) => ({
+        id: j,
+        amount: { value: i * 100 + j, currency: 'EUR' },
+        tags: ['a', 'b'],
+        ok: j % 2 === 0,
+      }));
+      messages.push({
+        role: 'tool',
+        content: [
+          {
+            type: 'tool_result',
+            toolCallId: id,
+            content: [
+              {
+                type: 'text',
+                text: `${JSON.stringify(rows)}\nexport function f${String(i)}(x){return x?.a?.[0]??{b:[1,2]};}`,
+              },
+            ],
+          },
+        ],
+      });
+    }
+    messages.push(text('user', 'Now run the tests.'));
+    return messages;
+  }
+  /** What a tokenizer that sees 3 characters per token would count. */
+  const dense = (r: CanonicalRequest) => estimateRequestTokens(r, (t) => Math.ceil(t.length / 3));
+
+  it('a truncated request fits the window even at 3 characters per token', async () => {
+    const window = 8_000;
+    const original = request(jsonHeavy(40), { maxOutputTokens: 512 });
+    expect(estimate(original) + 512).toBeGreaterThan(window);
+    const out = await shortenForContext(
+      original,
+      { mode: 'truncate' },
+      {
+        models: [{ enabled: true, contextWindow: window } as never],
+        estimate,
+        summarize: () => Promise.resolve(undefined),
+      },
+    );
+    expect(out?.mode).toBe('truncate');
+    if (!out) return;
+    expect(dense(out.request) + 512).toBeLessThanOrEqual(window);
+    // What is reported is still the router's own estimate.
+    expect(out.inputTokensAfter).toBe(estimate(out.request));
+    expect(out.inputTokensBefore).toBe(estimate(original));
+  });
+
+  it('so does a summarized one', async () => {
+    const window = 8_000;
+    const original = request(jsonHeavy(40), { maxOutputTokens: 512 });
+    const out = await shortenForContext(
+      original,
+      { mode: 'summarize', summaryModel: 's' },
+      {
+        models: [{ enabled: true, contextWindow: window } as never],
+        estimate,
+        // A long summary, JSON too: it takes the room the cut left for it.
+        summarize: () =>
+          Promise.resolve(
+            JSON.stringify(
+              Array.from({ length: 120 }, (_, i) => ({ file: `src/p${String(i)}.ts`, ok: true })),
+            ).slice(0, 5_800),
+          ),
+      },
+    );
+    expect(out?.mode).toBe('summarize');
+    expect(dense(out?.request ?? original) + 512).toBeLessThanOrEqual(window);
+  });
+});
+
 describe('context overflow through the gateway', () => {
   const keyring = parseKeyring(generateKey());
   const pepper = 'p'.repeat(32);
@@ -204,6 +288,7 @@ describe('context overflow through the gateway', () => {
   const TRUNCATE_KEY = 'dr-overflow-truncate-key-001';
   const SUMMARY_KEY = 'dr-overflow-summary-key-0001';
   const BROKEN_SUMMARY_KEY = 'dr-overflow-broken-summary-1';
+  const ZDR_SUMMARY_KEY = 'dr-overflow-zdr-summary-0001';
   const SUMMARY_TEXT = 'SUMMARY: the agent read the build files and found a typo in main.ts';
   const mock = buildMock();
   let mockRoot = '';
@@ -216,8 +301,14 @@ describe('context overflow through the gateway', () => {
     await mock.listen({ port: 0, host: '127.0.0.1' });
     const ma = mock.server.address();
     mockRoot = `http://127.0.0.1:${String(typeof ma === 'object' && ma ? ma.port : 0)}`;
-    const provider = (id: string, type: 'anthropic' | 'openai-compatible', secret: string) => ({
+    const provider = (
+      id: string,
+      type: 'anthropic' | 'openai-compatible',
+      secret: string,
+      dataPolicy?: { zdr: boolean },
+    ) => ({
       id,
+      ...(dataPolicy ? { dataPolicy } : {}),
       organizationId: 'org',
       slug: id,
       type,
@@ -261,21 +352,47 @@ describe('context overflow through the gateway', () => {
       version: 1,
       generatedAt: new Date().toISOString(),
       providers: [
-        provider('an', 'anthropic', 'sk-ant'),
+        // The conversation's own provider keeps no data (zero data retention).
+        provider('an', 'anthropic', 'sk-ant', { zdr: true }),
         provider(
           'sum',
           'openai-compatible',
           `mock:text_b64=${Buffer.from(SUMMARY_TEXT).toString('base64url')}`,
         ),
+        provider(
+          'sumzdr',
+          'openai-compatible',
+          `mock:text_b64=${Buffer.from(SUMMARY_TEXT).toString('base64url')}`,
+          { zdr: true },
+        ),
         provider('broken', 'openai-compatible', 'mock:status=500'),
+        // Refuses every prompt as too long, like a provider whose tokenizer counts more.
+        provider('tight', 'openai-compatible', 'mock:context_length'),
+        // Large windows that cannot serve: a disabled provider, and a model whose breaker the
+        // test opens.
+        { ...provider('down', 'openai-compatible', 'sk-down'), enabled: false },
+        provider('wide', 'openai-compatible', 'sk-wide'),
       ],
       models: [
         // A small window: the conversation below is several times larger.
         model('small-claude', 'an', 'claude-haiku-4-5', 6_000),
         model('summarizer', 'sum', 'mock-small', 100_000),
         model('broken-summarizer', 'broken', 'mock-small', 100_000),
+        model('zdr-summarizer', 'sumzdr', 'mock-small', 100_000),
+        model('tight-model', 'tight', 'mock-small', 6_000),
+        model('big-down', 'down', 'mock-small', 200_000),
+        model('big-open', 'wide', 'mock-small', 200_000),
       ],
-      combos: [],
+      combos: ['big-down', 'big-open'].map((big) => ({
+        id: `cmb-${big}`,
+        organizationId: 'org',
+        slug: `with-${big}`,
+        strategy: 'priority' as const,
+        targets: [
+          { modelId: big, order: 0 },
+          { modelId: 'small-claude', order: 1 },
+        ],
+      })),
       aliases: [],
       virtualKeys: [
         key('vk-error', ERROR_KEY),
@@ -285,6 +402,9 @@ describe('context overflow through the gateway', () => {
         }),
         key('vk-broken', BROKEN_SUMMARY_KEY, {
           contextOverflow: { mode: 'summarize', summaryModel: 'broken-summarizer' },
+        }),
+        key('vk-zdr', ZDR_SUMMARY_KEY, {
+          contextOverflow: { mode: 'summarize', summaryModel: 'zdr-summarizer' },
         }),
       ],
       settings: { defaultRetry: { maxAttempts: 1, baseDelayMs: 1, maxDelayMs: 5 } },
@@ -362,11 +482,15 @@ describe('context overflow through the gateway', () => {
       messages,
     };
   };
-  const chat = (key: string, headers: Record<string, string> = {}) =>
+  const chat = (
+    key: string,
+    headers: Record<string, string> = {},
+    extra: Record<string, unknown> = {},
+  ) =>
     fetch(`${base}/v1/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${key}`, ...headers },
-      body: JSON.stringify(longChat()),
+      body: JSON.stringify({ ...longChat(), ...extra }),
     });
   const upstream = async () =>
     (
@@ -441,5 +565,88 @@ describe('context overflow through the gateway', () => {
     expect(
       logLines.some((l) => l.msg === 'context summary failed; dropping the turns instead'),
     ).toBe(true);
+  });
+
+  it('the summary call keeps the request’s data restrictions: a non-ZDR summarizer is never used', async () => {
+    // The request allows zero-data-retention providers only; the organization’s summary model
+    // runs on a provider that keeps data, so the dropped turns must not go there.
+    const res = await chat(SUMMARY_KEY, {}, { provider: { zdr: true } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-dirouter-context-truncated')).toMatch(/^truncate; removed=\d+$/);
+    const calls = await upstream();
+    expect(calls).toHaveLength(1);
+    expect(JSON.stringify(calls[0])).not.toContain('You summarize the earlier part');
+    expect(events.some((e) => e.requestedModel === 'summarizer' && e.httpStatus === 200)).toBe(
+      false,
+    );
+  });
+
+  it('the summary call keeps the request’s ignore list', async () => {
+    const res = await chat(SUMMARY_KEY, {}, { provider: { ignore: ['sum'] } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-dirouter-context-truncated')).toMatch(/^truncate; removed=\d+$/);
+    expect(await upstream()).toHaveLength(1);
+  });
+
+  it('a summarizer that meets the restrictions is used, for the same end user, tags and cost center', async () => {
+    const res = await chat(
+      ZDR_SUMMARY_KEY,
+      { 'x-dirouter-tags': 'team-x', 'x-dirouter-cost-center': 'cc-42' },
+      { provider: { zdr: true }, user: 'alice' },
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-dirouter-context-truncated')).toMatch(/^summarize; removed=\d+$/);
+    expect(await upstream()).toHaveLength(2);
+    const summary = events.find((e) => e.requestedModel === 'zdr-summarizer');
+    const main = events.find((e) => e.requestedModel === 'small-claude');
+    expect(summary).toMatchObject({ endUser: 'alice', tags: ['team-x'], costCenter: 'cc-42' });
+    expect(main).toMatchObject({ endUser: 'alice', tags: ['team-x'], costCenter: 'cc-42' });
+  });
+
+  it('a provider that still refuses the shortened prompt: one call, its error, and the header', async () => {
+    const res = await chat(TRUNCATE_KEY, {}, { model: 'tight-model' });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
+      'context_length_exceeded',
+    );
+    expect(res.headers.get('x-dirouter-context-truncated')).toMatch(/^truncate; removed=\d+$/);
+    // Shortened once and sent once: no second round of truncation, no retry of the refusal.
+    expect(await upstream()).toHaveLength(1);
+  });
+
+  it('the window that counts is the largest of the models that can serve: not a disabled provider', async () => {
+    // big-down has room for the whole conversation, but its provider is disabled.
+    const res = await chat(TRUNCATE_KEY, {}, { model: 'with-big-down' });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-dirouter-context-truncated')).toMatch(/^truncate; removed=\d+$/);
+    expect(res.headers.get('x-dirouter-model')).toBe('small-claude');
+  });
+
+  it('nor a model whose breaker is open', async () => {
+    gw.store.healthRegistry.modelBreaker('big-open').force('open', Date.now() + 60_000);
+    try {
+      const res = await chat(TRUNCATE_KEY, {}, { model: 'with-big-open' });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('x-dirouter-context-truncated')).toMatch(/^truncate; removed=\d+$/);
+      expect(res.headers.get('x-dirouter-model')).toBe('small-claude');
+    } finally {
+      gw.store.healthRegistry.modelBreaker('big-open').force('closed');
+    }
+    // With the breaker closed again the large window serves the whole conversation.
+    const whole = await chat(TRUNCATE_KEY, {}, { model: 'with-big-open' });
+    expect(whole.status).toBe(200);
+    expect(whole.headers.get('x-dirouter-context-truncated')).toBeNull();
+    expect(whole.headers.get('x-dirouter-model')).toBe('big-open');
+  });
+
+  it('nor a provider the request excludes', async () => {
+    const res = await chat(
+      TRUNCATE_KEY,
+      {},
+      { model: 'with-big-open', provider: { ignore: ['wide'] } },
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-dirouter-context-truncated')).toMatch(/^truncate; removed=\d+$/);
+    expect(res.headers.get('x-dirouter-model')).toBe('small-claude');
   });
 });

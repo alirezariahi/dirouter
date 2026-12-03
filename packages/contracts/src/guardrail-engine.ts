@@ -562,6 +562,22 @@ const VERDICT_TYPES: ReadonlySet<string> = new Set([
 /** Types whose verdict can carry replacement text (a webhook's answer, Presidio, Bedrock). */
 const REPLACING_TYPES: ReadonlySet<string> = new Set(['external', 'webhook']);
 
+/**
+ * Whether a check that gave no verdict blocks: its fail mode is `closed`, or it is a platform
+ * baseline policy (or an organization's copy of one) whose check its configuration makes
+ * impossible, which no organization may turn into a silent pass.
+ */
+function failsClosed(
+  failMode: FailMode | undefined,
+  policy: Pick<GuardrailPolicy, 'baseline' | 'baselineOf'>,
+  verdict: Pick<ExternalVerdict, 'misconfigured'>,
+): boolean {
+  if (failMode === 'closed') return true;
+  return (
+    verdict.misconfigured === true && (policy.baseline === true || policy.baselineOf !== undefined)
+  );
+}
+
 /** The action the engine carries out: a policy in monitor mode only ever records (card 39.4). */
 export function enforcedAction(policy: Pick<GuardrailPolicy, 'action' | 'mode'>) {
   return policy.mode === 'monitor' ? 'flag' : policy.action;
@@ -588,6 +604,12 @@ export interface ExternalVerdict {
   categories?: string[];
   /** The call failed or timed out; the policy's `failMode` decides what that means. */
   unavailable?: boolean;
+  /**
+   * The check cannot run because of its own configuration (the organization's data policy rules
+   * out every route to the check model, or the model does not exist). Unavailable as well; a
+   * platform baseline policy fails closed on it whatever its fail mode.
+   */
+  misconfigured?: boolean;
   /**
    * Replacement text by text segment (`guardrailSegments`), for the segments the service
    * rewrote: a webhook's `replace` decision or a service that masks (cards 39.1 and 39.2).
@@ -767,6 +789,11 @@ export interface GuardrailResult {
   matches?: string[];
   /** JSON Schema problems of the answer, for `json_schema` policies that failed. */
   schemaErrors?: string[];
+  /**
+   * Texts a verdict's replacement rewrote (a service that masks, a webhook's `replace`): what each
+   * was and what it became, so a stored copy of the request can be rewritten the same way.
+   */
+  replaced?: { from: string; to: string }[];
 }
 
 export interface GuardrailInput {
@@ -850,8 +877,33 @@ function toolResultTargets(request: CanonicalRequest): Target[] {
 /** Deepest nesting of tool arguments walked; anything deeper is checked as raw JSON. */
 const MAX_ARGUMENT_DEPTH = 32;
 
+/** Sets an own property, even one named `__proto__` (JSON can carry any key). */
+function defineOwn(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+}
+
 /**
- * Every string in the arguments of a tool call, keys excluded: redaction rewrites the value and
+ * Renames a key of `target` in place, keeping the order of its keys; a name that is taken gets a
+ * suffix (`_2`, `_3`, …), so two keys redacted alike stay two keys. Returns the name used.
+ */
+function renameKey(target: Record<string, unknown>, from: string, to: string): string {
+  let name = to;
+  for (let n = 2; Object.hasOwn(target, name); n++) name = `${to}_${String(n)}`;
+  const entries = Object.entries(target);
+  for (const [key] of entries) Reflect.deleteProperty(target, key);
+  for (const [key, value] of entries) defineOwn(target, key === from ? name : key, value);
+  return name;
+}
+
+/**
+ * What the guardrails of a tool stage see in tool arguments: every string, every number (as its
+ * JSON text, so `{"card": 4111111111111111}` is read like the string) and every object key. A
+ * redaction rewrites the value or renames the key (a redacted number becomes a string) and
  * serializes the arguments again, so they stay valid JSON. Arguments that are not JSON (a model
  * cut off mid-call) are one raw string.
  */
@@ -867,14 +919,33 @@ export function argumentTargets(
   }
   const out: Target[] = [];
   const state = { tooDeep: false };
-  const walk = (holder: Record<string | number, unknown>, at: string | number, depth: number) => {
-    const value = holder[at];
+  const root = { value: parsed };
+  const serialize = () => {
+    write(JSON.stringify(root.value));
+  };
+  const walk = (get: () => unknown, set: (value: unknown) => void, depth: number) => {
+    const value = get();
     if (typeof value === 'string') {
       out.push({
-        get: () => holder[at] as string,
+        get: () => get() as string,
         set: (next) => {
-          holder[at] = next;
-          write(JSON.stringify(root.value));
+          set(next);
+          serialize();
+        },
+      });
+      return;
+    }
+    if (typeof value === 'number') {
+      const text = JSON.stringify(value);
+      out.push({
+        get: () => {
+          const now = get();
+          return typeof now === 'number' ? JSON.stringify(now) : String(now);
+        },
+        set: (next) => {
+          if (next === text) return;
+          set(next);
+          serialize();
         },
       });
       return;
@@ -885,13 +956,42 @@ export function argumentTargets(
     }
     if (Array.isArray(value))
       value.forEach((_, i) => {
-        walk(value as never, i, depth + 1);
+        walk(
+          () => value[i] as unknown,
+          (next) => {
+            value[i] = next;
+          },
+          depth + 1,
+        );
       });
-    else if (value !== null && typeof value === 'object')
-      for (const k of Object.keys(value)) walk(value as Record<string, unknown>, k, depth + 1);
+    else if (isObject(value))
+      for (const key of Object.keys(value)) {
+        // The key itself, then its value; a renamed key keeps its value reachable.
+        const slot = { key };
+        out.push({
+          get: () => slot.key,
+          set: (next) => {
+            if (next === slot.key) return;
+            slot.key = renameKey(value, slot.key, next);
+            serialize();
+          },
+        });
+        walk(
+          () => value[slot.key],
+          (next) => {
+            defineOwn(value, slot.key, next);
+          },
+          depth + 1,
+        );
+      }
   };
-  const root = { value: parsed };
-  walk(root, 'value', 0);
+  walk(
+    () => root.value,
+    (next) => {
+      root.value = next;
+    },
+    0,
+  );
   if (state.tooDeep) return [{ get: read, set: write }];
   return out;
 }
@@ -1085,7 +1185,7 @@ export function evaluateGuardrails(
       if (verdict.unavailable) {
         // Fail-closed: no verdict means no pass. `flag` still only records it.
         if (
-          serviceFailMode(policy.type, policy.config) === 'closed' &&
+          failsClosed(serviceFailMode(policy.type, policy.config), policy, verdict) &&
           hit(policy, 1, UNAVAILABLE_MESSAGE[policy.type] ?? 'Blocked: a guardrail is unavailable')
         )
           return result;
@@ -1094,13 +1194,17 @@ export function evaluateGuardrails(
       if (!verdict.flagged) continue;
       if (result.matches && verdict.categories) result.matches.push(...verdict.categories);
       // A replacement (a webhook's answer, a masking service) rewrites the text it covers unless
-      // the policy only flags or monitors; it is not a block.
-      if (verdict.replacements && REPLACING_TYPES.has(policy.type)) {
+      // the policy only flags or monitors; it is not a block. A service policy set to `block`
+      // blocks on what the service found, masked or not: its action is honoured. (A webhook's
+      // `replace` is the customer's own decision, applied with `block` and `redact` alike.)
+      const blocksOnFinding = policy.type === 'external' && enforcedAction(policy) === 'block';
+      if (verdict.replacements && REPLACING_TYPES.has(policy.type) && !blocksOnFinding) {
         let replaced = 0;
         if (enforcedAction(policy) !== 'flag')
           verdict.replacements.forEach((value, i) => {
             const target = targets[i];
             if (value === undefined || !target || target.get() === value) return;
+            (result.replaced ??= []).push({ from: target.get(), to: value });
             target.set(value);
             replaced += 1;
           });
@@ -1142,7 +1246,7 @@ export function evaluateGuardrails(
         if (result.matches) result.matches.push('classifier');
       } else if (
         verdict?.unavailable &&
-        injectionClassifier(policy.config)?.failMode === 'closed'
+        failsClosed(injectionClassifier(policy.config)?.failMode, policy, verdict)
       ) {
         if (hit(policy, 1, 'Blocked: the prompt-injection check is unavailable, try again shortly'))
           return result;
@@ -1245,10 +1349,40 @@ export function redactForStorage(
   return { value: out, redactions };
 }
 
+const ACTION_RANK: Readonly<Record<GuardrailPolicy['action'], number>> = {
+  flag: 0,
+  redact: 1,
+  block: 2,
+};
+
+/**
+ * A baseline policy as an organization's stricter copy of it says (card 39.4): everything the
+ * baseline says now (type, configuration, stage, whether it is enabled, its secret), with the
+ * stronger of the two actions, enforced when either of the two enforces. The copy can only ever
+ * add strictness: a copy older than the baseline (one a config rollback brought back, or one made
+ * before the operator changed the baseline) never replaces what the baseline says now.
+ */
+export function tightenedBaseline(
+  baseline: GuardrailPolicy,
+  copy: Pick<GuardrailPolicy, 'organizationId' | 'action' | 'mode'>,
+): GuardrailPolicy {
+  const { baseline: _baseline, mode: _mode, ...fields } = baseline;
+  const enforced = baseline.mode !== 'monitor' || copy.mode !== 'monitor';
+  return {
+    ...fields,
+    organizationId: copy.organizationId,
+    baselineOf: baseline.id,
+    action: ACTION_RANK[copy.action] > ACTION_RANK[baseline.action] ? copy.action : baseline.action,
+    ...(enforced ? {} : { mode: 'monitor' as const }),
+  };
+}
+
 /**
  * Policies that apply to a request: the platform baseline (card 39.4) first, then those of the
  * key's organization, minus the ones narrowed to another project or another virtual key. An
- * organization's stricter copy of a baseline policy (`baselineOf`) takes the baseline's place.
+ * organization's stricter copy of a baseline policy (`baselineOf`) takes the baseline's place,
+ * merged with the baseline as it is now (`tightenedBaseline`); a copy of a baseline that no longer
+ * exists applies nothing.
  */
 export function policiesFor(
   policies: readonly GuardrailPolicy[],
@@ -1260,18 +1394,25 @@ export function policiesFor(
     (policy.virtualKeyId === undefined || policy.virtualKeyId === key.id);
   const baseline: GuardrailPolicy[] = [];
   const rest: GuardrailPolicy[] = [];
-  let tightened: Set<string> | undefined;
+  let copies: Map<string, GuardrailPolicy> | undefined;
   for (const policy of policies) {
     if (policy.baseline) baseline.push(policy);
     else if (policy.baselineOf !== undefined) {
       if (policy.organizationId !== key.organizationId) continue;
-      (tightened ??= new Set()).add(policy.baselineOf);
-      baseline.push(policy);
+      const seen = copies?.get(policy.baselineOf);
+      // Two copies of one baseline (a hand-edited image): the strictest of them.
+      (copies ??= new Map()).set(
+        policy.baselineOf,
+        seen ? tightenedBaseline(policy, seen) : policy,
+      );
     } else if (own(policy)) rest.push(policy);
   }
   if (baseline.length === 0) return rest;
-  const applied = tightened
-    ? baseline.filter((p) => p.baselineOf !== undefined || !tightened.has(p.id))
+  const applied = copies
+    ? baseline.map((base) => {
+        const copy = copies.get(base.id);
+        return copy ? tightenedBaseline(base, copy) : base;
+      })
     : baseline;
   return [...applied, ...rest];
 }

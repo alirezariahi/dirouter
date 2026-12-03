@@ -35,8 +35,11 @@ import { pipeline, Readable, Transform } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 
 import {
+  type CanonicalRequest,
+  type CanonicalResponse,
   type CanonicalUsage,
   type CredentialConfig,
+  type GuardrailResult,
   type ModelConfig,
   type ProviderConfig,
   type ProviderType,
@@ -65,6 +68,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { attributionFields, requestAttribution } from './attribution.js';
 import { authenticate, extractApiKey } from './auth.js';
 import { resolveCredentialKey } from './credential-tokens.js';
+import { covers, guardContext, runStage } from './guardrail-pipeline.js';
 import { evaluateGuardrails, policiesFor } from './guardrails.js';
 import { chargeUsd } from './pricing.js';
 import { clientRequestIdOf } from './request-id.js';
@@ -536,12 +540,23 @@ const leafSet = (leaf: Leaf, text: string) => {
 
 type GuardOutcome = { blocked: string } | { body: Buffer | undefined; redactions: number };
 
+/**
+ * Runs a stage on the canonical form of a body: the gateway passes `runStage`, so policies that
+ * make a call (moderation, classifiers, services, webhooks, judges) run as on chat, after the
+ * local ones. Without it only the local policies run (the panel's way of evaluating).
+ */
+export type StageRunner = (input: {
+  request?: CanonicalRequest;
+  response?: CanonicalResponse;
+}) => Promise<GuardrailResult>;
+
 /** Request or response guardrails over the string values of a JSON body. */
-export function guardJson(
+export async function guardJson(
   policies: Parameters<typeof evaluateGuardrails>[0],
   stage: 'request' | 'response',
   body: Buffer,
-): GuardOutcome {
+  run?: StageRunner,
+): Promise<GuardOutcome> {
   let json: unknown;
   try {
     json = JSON.parse(body.toString('utf8'));
@@ -551,28 +566,27 @@ export function guardJson(
   const leaves = stringLeaves(json);
   if (leaves.length === 0) return { body, redactions: 0 };
   const parts = leaves.map((leaf) => ({ type: 'text' as const, text: leafGet(leaf) }));
-  const result =
+  const input =
     stage === 'request'
-      ? evaluateGuardrails(policies, {
-          stage,
+      ? {
           request: {
-            inboundApi: 'openai.chat',
+            inboundApi: 'openai.chat' as const,
             model: '',
             system: [],
-            messages: [{ role: 'user', content: parts }],
+            messages: [{ role: 'user' as const, content: parts }],
             stream: false,
           },
-        })
-      : evaluateGuardrails(policies, {
-          stage,
+        }
+      : {
           response: {
             id: 'passthrough',
             model: '',
             content: parts,
-            finishReason: 'stop',
+            finishReason: 'stop' as const,
             created: 0,
           },
-        });
+        };
+  const result = run ? await run(input) : evaluateGuardrails(policies, { stage, ...input });
   if (result.blocked) return { blocked: result.blocked.message };
   if (result.redactions === 0) return { body, redactions: 0 };
   // The engine rewrote the parts in place; copy them back into the document.
@@ -897,9 +911,14 @@ export async function handlePassthrough(
   }
 
   // Guardrails (card 15.1) on the string values of a JSON body; a blocked request never leaves.
+  // Policies that make a call (cards 23.2, 23.3 and 39.1 to 39.5) run as on chat, after the
+  // local ones, and fail closed when their fail mode says so.
   const policies = policiesFor(config.snapshot.guardrails, key);
+  const guardCtx = guardContext(req, deps, requestId, key, policies);
   if (body && isJson && policies.length > 0) {
-    const guard = guardJson(policies, 'request', body);
+    const guard = await guardJson(policies, 'request', body, (input) =>
+      runStage(guardCtx, 'request', input),
+    );
     if ('blocked' in guard) {
       deps.metrics?.reject('guardrail', 'passthrough');
       return sendError(
@@ -1182,11 +1201,8 @@ export async function handlePassthrough(
   void reply.header('x-dirouter-provider', provider.slug);
   void reply.status(status);
 
-  const responsePolicies = policies.filter(
-    (p) => p.enabled && (p.stage === 'response' || p.stage === 'both'),
-  );
   // A JSON answer is held for response guardrails; streams and binary bodies flow through.
-  if (responsePolicies.length > 0 && answerType.includes('json') && ok) {
+  if (covers(policies, 'response') && answerType.includes('json') && ok) {
     let text: Buffer;
     try {
       const bytes = Buffer.from(await call.response.arrayBuffer());
@@ -1204,7 +1220,9 @@ export async function handlePassthrough(
     }
     call.done();
     const found = usageFromAnswer(answerType, text.toString('utf8'));
-    const guard = guardJson(policies, 'response', text);
+    const guard = await guardJson(policies, 'response', text, (input) =>
+      runStage(guardCtx, 'response', input),
+    );
     if ('blocked' in guard) {
       finish({
         status: 400,

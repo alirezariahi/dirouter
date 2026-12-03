@@ -2,6 +2,8 @@
 
 > Code: `apps/control-api/src/auth/{mfa.service,totp,webauthn}.ts`, `apps/control-api/src/security`, `apps/control-api/src/rbac` (cards 14.1 to 14.5). Dashboard: **Account** (your own second factor) and **Security** (organization policy). SSO has its own page: [sso.md](sso.md).
 
+Security documents: [threat model](security/threat-model.md), [penetration test checklist](security/pentest-checklist.md), and the [mapping of DiRouter's controls to the OWASP Top 10 for LLM Applications (2025)](security/owasp-llm-top-10.md).
+
 ## 1. Multi-factor authentication (14.1)
 
 - **TOTP** (RFC 6238, SHA-1, 6 digits, 30-second step; the previous and next step are accepted for clock skew) and **passkeys** (WebAuthn).

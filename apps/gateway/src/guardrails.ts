@@ -63,11 +63,20 @@ export class StreamGuardrailBuffer {
   #judged = false;
   #hits: GuardrailHit[] = [];
   #unknown = new Map<string, GuardrailPolicy>();
+  /**
+   * Policies in monitor mode (card 39.4): they change nothing, so they never hold the stream or
+   * make it uncacheable. They observe the answer as the client receives it and are evaluated on
+   * the side once it is complete (`finishMonitor`).
+   */
+  #monitored: readonly GuardrailPolicy[];
+  #observed = '';
 
   constructor(policies: readonly GuardrailPolicy[], window = 256) {
-    this.#policies = policies.filter(
+    const covering = policies.filter(
       (policy) => policy.enabled && stageCovers(policy.stage, 'response'),
     );
+    this.#policies = covering.filter((policy) => policy.mode !== 'monitor');
+    this.#monitored = covering.filter((policy) => policy.mode === 'monitor');
     this.#external = externalPolicies(this.#policies, 'response');
     const whole = (p: GuardrailPolicy) => p.type === 'json_schema' || this.#external.includes(p);
     this.#windowed = this.#policies.filter((p) => !whole(p));
@@ -78,8 +87,51 @@ export class StreamGuardrailBuffer {
     this.#window = Math.max(64, window);
   }
 
+  /** Some enforced policy checks the answer: text is held back and the answer is not cached. */
   get active(): boolean {
     return this.#policies.length > 0;
+  }
+
+  /** Some policy in monitor mode watches the answer (`observe`, then `finishMonitor`). */
+  get observing(): boolean {
+    return this.#monitored.length > 0;
+  }
+
+  /** Text as the client received it, for the monitored policies. */
+  observe(text: string): void {
+    if (this.#monitored.length > 0 && this.#observed.length < MAX_HELD_ANSWER)
+      this.#observed += text.slice(0, MAX_HELD_ANSWER - this.#observed.length);
+  }
+
+  /** The calls the monitored policies need on the whole answer, if any. */
+  monitorJudgement(): { policies: readonly GuardrailPolicy[]; text: string } | undefined {
+    const external = externalPolicies(this.#monitored, 'response');
+    return external.length > 0 ? { policies: external, text: this.#observed } : undefined;
+  }
+
+  /**
+   * The monitored policies' hits on the whole answer, given the verdicts of their calls. Nothing is
+   * changed or blocked: monitor mode only records.
+   */
+  finishMonitor(verdicts?: ReadonlyMap<string, ExternalVerdict>): {
+    hits: readonly GuardrailHit[];
+    unknown: readonly GuardrailPolicy[];
+  } {
+    if (this.#monitored.length === 0) return { hits: [], unknown: [] };
+    const answer: CanonicalResponse = {
+      id: 'stream',
+      model: 'stream',
+      content: [{ type: 'text', text: this.#observed }],
+      finishReason: 'stop',
+      created: 0,
+    };
+    const result = evaluateGuardrails(this.#monitored, {
+      stage: 'response',
+      response: answer,
+      ...(verdicts ? { external: verdicts } : {}),
+    });
+    this.#observed = '';
+    return { hits: result.hits, unknown: result.unknown };
   }
 
   /**
@@ -135,6 +187,7 @@ export class StreamGuardrailBuffer {
   #evaluate(
     policies: readonly GuardrailPolicy[],
     text: string,
+    record = true,
   ): { text: string; blocked?: { message: string } } {
     const fake: CanonicalResponse = {
       id: 'stream',
@@ -148,7 +201,7 @@ export class StreamGuardrailBuffer {
       response: fake,
       ...(this.#verdicts ? { external: this.#verdicts } : {}),
     });
-    this.#record(result.hits, result.unknown);
+    if (record) this.#record(result.hits, result.unknown);
     if (result.blocked) return { text: '', blocked: { message: result.blocked.message } };
     const part = fake.content[0];
     return { text: part?.type === 'text' ? part.text : text };
@@ -237,9 +290,21 @@ export class StreamGuardrailBuffer {
     if (this.#holdAll)
       return this.#buffer === '' && !final
         ? undefined
-        : { policies: this.#external, text: this.#buffer };
+        : { policies: this.#external, text: this.#redacted(this.#buffer) };
     // Text flows (flag): the verdict is recorded once, on the whole answer, at the end.
-    return final ? { policies: this.#external, text: this.#answer + this.#buffer } : undefined;
+    return final
+      ? { policies: this.#external, text: this.#answer + this.#redacted(this.#buffer) }
+      : undefined;
+  }
+
+  /**
+   * Held text as the chunk policies will release it (redactions applied, hits not recorded yet):
+   * what a call (a webhook, a service, a judge) may see. A secret a local policy masks never
+   * reaches a third party.
+   */
+  #redacted(text: string): string {
+    if (this.#windowed.length === 0 || text === '') return text;
+    return this.#evaluate(this.#windowed, text, false).text;
   }
 
   /** Verdicts of the model calls asked for by `pendingJudgement()`. */

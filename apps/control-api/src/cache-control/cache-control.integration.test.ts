@@ -190,6 +190,67 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('cache control over HTTP', () => {
     expect(await redis.exists(key)).toBe(0);
   });
 
+  it('purges the semantic cache too: everything, by project and by model, never by namespace', async (ctx) => {
+    const db = app.get(PrismaService).client;
+    const [table] = await db.$queryRaw<{ present: boolean }[]>`
+      SELECT to_regclass('semantic_cache_entries') IS NOT NULL AS present`;
+    // Without pgvector the migration skips the semantic table and there is nothing to purge.
+    if (!table?.present) {
+      ctx.skip();
+      return;
+    }
+    let n = 0;
+    const seed = async (organizationId: string, projectId: string, modelId: string) => {
+      n++;
+      await db.$executeRaw`
+        INSERT INTO semantic_cache_entries
+          (id, organization_id, project_id, embedding_model, model_id, model_slug, prompt_hash,
+           text, embedding, response, expires_at)
+        VALUES (${`sc_purge_${String(n)}`}, ${organizationId}, ${projectId}, 'e', ${modelId},
+          'slug', ${`h${String(n)}`}, 'question',
+          array_fill(0.1::real, ARRAY[1536])::vector, '{}'::jsonb, now() + interval '1 hour')`;
+    };
+    const left = async (organizationId: string) =>
+      (
+        await db.$queryRaw<{ project_id: string; model_id: string }[]>`
+          SELECT project_id, model_id FROM semantic_cache_entries
+          WHERE organization_id = ${organizationId} ORDER BY project_id, model_id`
+      ).map((r) => `${r.project_id}/${r.model_id}`);
+    await db.$executeRaw`DELETE FROM semantic_cache_entries WHERE id LIKE 'sc_purge_%'`;
+    await seed(org, project, 'mdl_cache');
+    await seed(org, project, 'mdl_kept');
+    await seed(org, 'prj_other', 'mdl_kept');
+    await seed(org, 'prj_third', 'mdl_kept');
+    await seed('someone-else', project, 'mdl_cache');
+
+    // A namespace purge never touches semantic entries: they have no namespace.
+    const byNamespace = await call('POST', 'cache/purge', { namespace: 'ns-z' });
+    expect(byNamespace.json()).toMatchObject({ deletedSemanticEntries: 0 });
+    expect(await left(org)).toHaveLength(4);
+
+    const byModel = await call('POST', 'cache/purge', { model: 'cache-model' });
+    expect(byModel.json()).toMatchObject({
+      purged: { modelId: 'mdl_cache' },
+      deletedSemanticEntries: 1,
+    });
+    expect(await left(org)).toEqual([
+      `${project}/mdl_kept`,
+      'prj_other/mdl_kept',
+      'prj_third/mdl_kept',
+    ]);
+
+    const byProject = await call('POST', 'cache/purge', { projectId: project });
+    expect(byProject.json()).toMatchObject({ deletedSemanticEntries: 1 });
+    expect(await left(org)).toEqual(['prj_other/mdl_kept', 'prj_third/mdl_kept']);
+
+    const everything = await call('POST', 'cache/purge', { all: true });
+    expect(everything.json()).toMatchObject({ deletedSemanticEntries: 2 });
+    expect(await left(org)).toEqual([]);
+    // Another organization's entry is never touched.
+    expect(await left('someone-else')).toEqual([`${project}/mdl_cache`]);
+    await db.$executeRaw`DELETE FROM semantic_cache_entries WHERE id LIKE 'sc_purge_%'`;
+  });
+
   it('needs config:write', async () => {
     const res = await http().inject({
       method: 'POST',

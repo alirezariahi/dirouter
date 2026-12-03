@@ -188,6 +188,48 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('guardrails over HTTP (sprint 7)',
       expect((await as('PATCH', `/${hook?.id ?? ''}`, { secret: '' })).statusCode).toBe(400);
     });
 
+    it('a policy that becomes a webhook gets a signing secret, shown once', async () => {
+      const created = await as('POST', '', {
+        name: 'Becomes a webhook',
+        type: 'keyword',
+        config: { terms: ['x'] },
+      });
+      const id = created.json<{ id: string; hasSecret: boolean }>().id;
+      const patched = await as('PATCH', `/${id}`, {
+        type: 'webhook',
+        config: { url: 'https://hooks.example.com/check' },
+      });
+      expect(patched.statusCode).toBe(200);
+      const body = patched.json<{ secret?: string; hasSecret: boolean }>();
+      expect(body.secret).toMatch(/^whsec_/);
+      expect(body.hasSecret).toBe(true);
+      const stored = (await snapshot()).find((g) => g.id === id);
+      expect(decrypt(parseKeyring(MASTER_KEY), stored?.secret ?? '', `guardrail:${id}`)).toBe(
+        body.secret,
+      );
+      // A later change keeps it and shows nothing.
+      const again = await as('PATCH', `/${id}`, { name: 'Still a webhook' });
+      expect(again.json<{ secret?: string }>().secret).toBeUndefined();
+      await as('DELETE', `/${id}`);
+    });
+
+    it('a config import checks the addresses of services and webhooks as a save does', async () => {
+      await app.get(SnapshotService).rebuild('test: before export');
+      const exported = await call('GET', `orgs/${A}/config/export.yaml`, tenant);
+      expect(exported.statusCode).toBe(200);
+      const doc = JSON.parse(exported.json<{ yaml: string }>().yaml) as {
+        guardrails: { type: string; config: Record<string, unknown> }[];
+      };
+      const hook = doc.guardrails.find((g) => g.type === 'webhook');
+      expect(hook).toBeDefined();
+      if (hook) hook.config = { ...hook.config, url: 'https://user:pw@hooks.example.com/check' };
+      const imported = await call('POST', `orgs/${A}/config/import.yaml`, tenant, {
+        yaml: JSON.stringify(doc),
+      });
+      expect(imported.statusCode).toBe(400);
+      expect(imported.body).toMatch(/credentials/);
+    });
+
     it('validates the configuration of the new types', async () => {
       const bad = [
         { type: 'external', config: { provider: 'acme' } },
@@ -307,6 +349,40 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('guardrails over HTTP (sprint 7)',
       // Removing the override returns to the baseline, never below it.
       expect((await as('DELETE', `/${baselineId}/tighten`)).statusCode).toBe(204);
       expect((await snapshot()).some((g) => g.baselineOf === baselineId)).toBe(false);
+    });
+
+    it('a config rollback never brings back a stricter copy weaker than the baseline is now', async () => {
+      const snapshots = app.get(SnapshotService);
+      const created = await op('POST', '', {
+        name: 'Rollback baseline',
+        type: 'regex',
+        stage: 'request',
+        action: 'flag',
+        config: { pattern: 'old-[0-9]+' },
+        baseline: true,
+      });
+      const id = created.json<{ id: string }>().id;
+      expect((await as('POST', `/${id}/tighten`, { action: 'redact' })).statusCode).toBe(200);
+      const old = await snapshots.rebuild('test: copy at redact');
+      // The operator makes the baseline block, on another pattern.
+      await op('PATCH', `/${id}`, { action: 'block', config: { pattern: 'new-[0-9]+' } });
+      await snapshots.rebuild('test: baseline at block');
+      const rolled = await call(
+        'POST',
+        `orgs/${A}/config/versions/${String(old)}/rollback`,
+        tenant,
+        {
+          reason: 'test',
+        },
+      );
+      expect(rolled.statusCode).toBe(200);
+      const published = await snapshots.latest();
+      const guardrails = (published?.snapshot as { guardrails: Record<string, unknown>[] })
+        .guardrails;
+      const copy = guardrails.find((g) => g.baselineOf === id && g.organizationId === A);
+      expect(copy).toMatchObject({ action: 'block', config: { pattern: 'new-[0-9]+' } });
+      await as('DELETE', `/${id}/tighten`);
+      await op('DELETE', `/${id}`);
     });
 
     it('stores monitor mode for a tenant policy', async () => {

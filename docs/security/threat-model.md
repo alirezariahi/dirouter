@@ -55,5 +55,8 @@ themselves.
 
 ## Review
 
+The LLM-specific risks (prompt injection, excessive agency, unbounded consumption …) are mapped to
+DiRouter's controls in [owasp-llm-top-10.md](owasp-llm-top-10.md).
+
 Revisit this model when a new boundary appears: a new inbound protocol, a new kind of
 tenant-supplied URL or code, or a new place secrets are stored.
