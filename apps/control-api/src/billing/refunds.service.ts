@@ -1,9 +1,12 @@
 /**
  * Refunds of wallet top-ups (card 35.7).
  *
- * Only unspent credit can go back. "Unspent" is the wallet's plain balance: what is left outside
- * its credit grants and the gateway's open reservations. A refund of one payment is further
- * limited to what was paid for it and not yet refunded.
+ * Only unspent paid credit can go back. It is found in the wallet's plain balance (what is left
+ * outside its credit grants and the gateway's open reservations), but the plain balance may also
+ * hold credit that was given without conditions, and that never leaves as money: across the
+ * organization at most `paid − refunded − spent from the plain balance` is refundable
+ * (`paidCreditLeft`), so spending uses up the paid money first. A refund of one payment is
+ * further limited to what was paid for it and not yet refunded.
  *
  * Order of operations, so that money can never leave twice:
  *
@@ -31,6 +34,7 @@ import {
   isRetryableTransactionError,
   issueCreditNote,
   type LedgerLeg,
+  paidCreditLeft,
   postInTransaction,
   SYSTEM_WALLETS,
   toUnits,
@@ -99,6 +103,9 @@ export function refundView(r: RefundRow & { creditNote?: { number: string } | nu
 
 const MANUAL_NEEDS_REFERENCE =
   'this payment provider cannot refund; pay the customer back and give the payout reference';
+
+const NOT_PAID_CREDIT =
+  'the paid credit has been spent; the balance that is left was given, not paid, and cannot be refunded';
 
 /** How often the debit transaction is run when the database rolls it back for a deadlock. */
 const DEBIT_ATTEMPTS = 4;
@@ -208,8 +215,18 @@ export class RefundsService {
       toUnits(dec(wallet.balanceUsd)) -
       (await grantedUnits(this.db, wallet.id)) -
       toUnits(unitsToUsd(Math.max(0, Number(reserved ?? 0))));
-    const refundable = left < plain ? left : plain;
-    return view(refundable, refundable <= 0n ? 'no unspent credit to refund' : undefined);
+    // Of the plain balance only the customer's own paid money can go back: credit that was
+    // given without conditions (a gift code, a manual credit) is spent last and never refunded.
+    const cash = toUnits((await paidCreditLeft(this.db, organizationId)).leftUsd);
+    const refundable = [left, plain, cash].reduce((least, x) => (x < least ? x : least));
+    return view(
+      refundable,
+      refundable > 0n
+        ? undefined
+        : plain > 0n && left > 0n
+          ? NOT_PAID_CREDIT
+          : 'no unspent credit to refund',
+    );
   }
 
   /** The operator's quote: any customer's payment. */
@@ -391,6 +408,19 @@ export class RefundsService {
       throw new DiRouterError('validation_failed', {
         message: `only USD ${fromUnits(paid - held.usd)} of this payment is left to refund`,
       });
+
+    if (!payment.packageId) {
+      // Checked again under the wallet lock, where no usage charge can slip in: the refund may
+      // only take the organization's own paid money, whatever else the plain balance holds.
+      const cash = toUnits((await paidCreditLeft(tx, payment.organizationId)).leftUsd);
+      if (amount > cash)
+        throw new DiRouterError('validation_failed', {
+          message:
+            cash > 0n
+              ? `only USD ${fromUnits(cash)} of paid credit is unspent and can be refunded`
+              : NOT_PAID_CREDIT,
+        });
+    }
 
     let legs: LedgerLeg[] = [
       { walletId, amountUsd: fromUnits(-amount) },

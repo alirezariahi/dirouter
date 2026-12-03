@@ -6,11 +6,29 @@ Code: `apps/control-api/src/billing/refunds.*`, `packages/db/src/refunds.ts`, `p
 
 A refund returns money for one wallet top-up (a payment of card 19.2). Only **unspent credit** can go back:
 
-- The wallet's **plain balance** is the limit: the balance minus what its [credit grants](credit-grants.md) hold and minus the gateway's open reservations. Credit given as a grant (gift credit with an expiry date, a package bonus, a referral reward) is never refundable.
+- The wallet's **plain balance** is the first limit: the balance minus what its [credit grants](credit-grants.md) hold and minus the gateway's open reservations. Credit given as a grant (gift credit with an expiry date, a package bonus, a referral reward) is never refundable.
+- Of the plain balance, only the customer's own **paid credit** can go back (see below).
 - A refund of a payment is also limited to what was paid for it and not yet refunded. Several partial refunds of one payment are possible; together they never exceed the payment.
 - A **package purchase** (card 35.2) is refunded only in full and only while its grant is untouched and not expired. The whole grant is taken back: the price returns to the customer, the bonus to the `promo` account.
 
-Plain credit that did not come from a payment (a gift code without a validity, a manual credit) is part of the plain balance. It can therefore stand in for spent paid credit, but a refund still never exceeds what the customer paid for that payment. Give gift credit a validity (`creditValidDays`, or a manual grant) to keep it out of refunds entirely.
+### Given credit is not refundable
+
+Plain credit that did not come from a payment (a gift code without a validity, a manual credit by the operator) is part of the plain balance, but it never leaves the wallet as money. For refunds, **spending uses up the paid money first**. Across the organization:
+
+```text
+paid credit left = paid − refunded − spent from the plain balance
+refundable       = max(0, min(plain balance, paid credit left))
+```
+
+- **paid**: completed top-ups of plain credit. Package purchases are left out; they are refunded through their grant (above).
+- **refunded**: refunds of those top-ups that succeeded or are in progress.
+- **spent from the plain balance**: usage the plain balance paid (what credit grants paid does not count), plan fees net of proration credits, and manual debits net of manual credits when the net is a debit.
+
+A single payment is still capped at what was paid for it minus its own refunds. Example: 10 paid and 30 given by the operator; after 25 of usage the balance is 15, all of it given credit, and nothing can be refunded. After only 4 of usage, 6 can be refunded although the balance is 36.
+
+The limit is computed from lifetime totals, so given credit that was spent before a payment was made also counts against that payment. Give credit as a grant (`creditValidDays` on a gift code batch, or a manual grant) to keep it apart: grants are spent first and never enter this calculation.
+
+The rule is checked when the refund is quoted and again inside the refund's transaction, under the wallet's row lock, so usage charged between a request and its approval lowers what the approval can return.
 
 `GET /orgs/{orgId}/wallet/payments/{id}/refund-quote` answers with `paidUsd`, `refundedUsd`, `refundableUsd`, the `method`, whether the customer may still ask (`requestable`), whether a request is carried out at once (`automatic`) and, when nothing can be refunded, why (`blocked`).
 

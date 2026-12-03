@@ -273,6 +273,70 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)(
       expect(await t.balance(c.org)).toBe('10.00000000');
     });
 
+    it('credit that was given, not paid, never leaves the wallet as money', async () => {
+      const gift = (org: string, amountUsd: string) =>
+        admin('POST', `wallets/${org}/adjustments`, {
+          amountUsd,
+          reason: 'goodwill credit',
+          idempotencyKey: `refund-gift-${org}`,
+        });
+      // 10 paid, 30 given without conditions, 25 spent: the paid 10 went first.
+      const c = await paidCustomer('10');
+      await gift(c.org, '30');
+      await spend(c.walletId, '25');
+      expect(await t.balance(c.org)).toBe('15.00000000');
+      expect(await quote(c.org, c.token, c.paymentId)).toMatchObject({
+        paidUsd: '10.00000000',
+        refundableUsd: '0.00000000',
+        blocked:
+          'the paid credit has been spent; the balance that is left was given, not paid, and cannot be refunded',
+      });
+      expect((await refundByOperator({ paymentId: c.paymentId })).status).toBe(422);
+      expect((await refundByOperator({ paymentId: c.paymentId, amountUsd: '5' })).status).toBe(422);
+      expect(await t.balance(c.org)).toBe('15.00000000');
+      expect(await t.db.refund.count({ where: { paymentId: c.paymentId } })).toBe(0);
+
+      // 10 paid, 30 given, 4 spent: 6 of paid credit is left, however large the balance.
+      const d = await paidCustomer('10');
+      await gift(d.org, '30');
+      await spend(d.walletId, '4');
+      expect(await t.balance(d.org)).toBe('36.00000000');
+      expect((await quote(d.org, d.token, d.paymentId)).refundableUsd).toBe('6.00000000');
+      expect((await refundByOperator({ paymentId: d.paymentId, amountUsd: '6.01' })).status).toBe(
+        422,
+      );
+      // The customer asks for the 6; before the operator decides, 3 more are spent.
+      const asked = await t.json<RefundView>('POST', `orgs/${d.org}/wallet/refunds`, d.token, {
+        paymentId: d.paymentId,
+        amountUsd: '6',
+      });
+      expect(asked.body).toMatchObject({ status: 'pending', amountUsd: '6.00000000' });
+      await spend(d.walletId, '3');
+      const late = await admin<{ detail: string }>('POST', `refunds/${asked.body.id}/approve`, {});
+      expect(late.status).toBe(422);
+      expect(late.body.detail).toContain('only USD 3.00000000 of paid credit');
+      expect(await t.balance(d.org)).toBe('33.00000000');
+      // What is left of the paid credit goes back, and then nothing more does.
+      const rest = await refundByOperator({ paymentId: d.paymentId });
+      expect(rest.body).toMatchObject({ status: 'succeeded', amountUsd: '3.00000000' });
+      expect(await t.balance(d.org)).toBe('30.00000000');
+      expect((await quote(d.org, d.token, d.paymentId)).refundableUsd).toBe('0.00000000');
+      expect((await refundByOperator({ paymentId: d.paymentId, amountUsd: '1' })).status).toBe(422);
+
+      // A second payment adds to the paid credit; a refund of the first one may use it, as
+      // before, but together they never return more than is paid and unspent.
+      const again = await t.pay(d.org, d.token, { provider: 'stripe', amountUsd: '5' });
+      expect((await quote(d.org, d.token, d.paymentId)).refundableUsd).toBe('5.00000000');
+      expect((await quote(d.org, d.token, again.paymentId)).refundableUsd).toBe('5.00000000');
+      expect((await refundByOperator({ paymentId: again.paymentId })).body).toMatchObject({
+        status: 'succeeded',
+        amountUsd: '5.00000000',
+      });
+      expect((await quote(d.org, d.token, d.paymentId)).refundableUsd).toBe('0.00000000');
+      expect(await t.balance(d.org)).toBe('30.00000000');
+      expect(await ledgerOk()).toMatchObject({ ok: true, totalUsd: '0.00000000' });
+    });
+
     it('a request waits for the operator outside the automatic window and is refunded at once inside it', async () => {
       const c = await paidCustomer('8');
       expect(await quote(c.org, c.token, c.paymentId)).toMatchObject({

@@ -12,11 +12,86 @@
  */
 import { randomBytes } from 'node:crypto';
 
-import type { CreditNote } from '../generated/client/index.js';
+import type { CreditNote, PrismaClient } from '../generated/client/index.js';
 import { invoiceParty } from './invoices.js';
-import type { Tx } from './ledger.js';
+import { fromUnits, toUnits, type Tx } from './ledger.js';
 
 const NUMBERING_LOCK = 734_116;
+
+export interface PaidCredit {
+  /** Completed top-ups of plain credit (package purchases are refunded through their grant). */
+  paidUsd: string;
+  /** What refunds have returned or are returning for those top-ups. */
+  refundedUsd: string;
+  /** Usage and fees taken from the plain balance; what credit grants paid is left out. */
+  spentUsd: string;
+  /** `paid − refunded − spent`, never below zero: the most that may still leave as money. */
+  leftUsd: string;
+}
+
+/**
+ * How much of an organization's plain balance is still its own paid money (card 35.7).
+ *
+ * The plain balance mixes what the customer paid with credit that was given away without
+ * conditions (a gift code without a validity, a manual credit). For refunds, spending uses up
+ * the paid money first: paid credit left = everything paid − everything refunded − everything
+ * spent from the plain balance. Given credit can therefore never leave the wallet as money.
+ *
+ * Spent is the usage paid by the plain balance (a usage posting minus what its grants paid),
+ * the net of plan fees, and the net of manual adjustments when that is a debit (a manual credit
+ * and its correction cancel out; a manual credit alone is given credit and counts for nothing).
+ */
+export async function paidCreditLeft(
+  db: PrismaClient | Tx,
+  organizationId: string,
+): Promise<PaidCredit> {
+  const [row] = await db.$queryRaw<
+    { paid: string; refunded: string; usage: string; plan: string; adjustment: string }[]
+  >`
+    SELECT
+      COALESCE((SELECT SUM("amount_usd") FROM "payments"
+                 WHERE "organization_id" = ${organizationId} AND "status" = 'succeeded'
+                   AND "package_id" IS NULL), 0)::text AS "paid",
+      COALESCE((SELECT SUM(r."amount_usd") FROM "refunds" r
+                  JOIN "payments" p ON p."id" = r."payment_id"
+                 WHERE r."organization_id" = ${organizationId}
+                   AND r."status" IN ('succeeded', 'processing')
+                   AND p."package_id" IS NULL), 0)::text AS "refunded",
+      COALESCE((SELECT SUM(-e."amount_usd" - COALESCE((
+                         SELECT SUM((g->>'amountUsd')::numeric)
+                           FROM jsonb_array_elements(
+                                  CASE WHEN jsonb_typeof(t."metadata"->'grants') = 'array'
+                                       THEN t."metadata"->'grants' ELSE '[]'::jsonb END) g), 0))
+                  FROM "wallet_entries" e
+                  JOIN "wallet_transactions" t ON t."id" = e."transaction_id"
+                  JOIN "wallets" w ON w."id" = e."wallet_id"
+                 WHERE w."organization_id" = ${organizationId} AND t."kind" = 'usage'), 0)::text
+        AS "usage",
+      COALESCE((SELECT SUM(-e."amount_usd")
+                  FROM "wallet_entries" e
+                  JOIN "wallet_transactions" t ON t."id" = e."transaction_id"
+                  JOIN "wallets" w ON w."id" = e."wallet_id"
+                 WHERE w."organization_id" = ${organizationId} AND t."kind" = 'plan'), 0)::text
+        AS "plan",
+      COALESCE((SELECT SUM(-e."amount_usd")
+                  FROM "wallet_entries" e
+                  JOIN "wallet_transactions" t ON t."id" = e."transaction_id"
+                  JOIN "wallets" w ON w."id" = e."wallet_id"
+                 WHERE w."organization_id" = ${organizationId} AND t."kind" = 'adjustment'), 0)::text
+        AS "adjustment"`;
+  const units = (value: string | undefined) => toUnits(fromUnits(toUnits(value ?? '0')));
+  const positive = (value: bigint) => (value > 0n ? value : 0n);
+  const paid = units(row?.paid);
+  const refunded = units(row?.refunded);
+  const spent =
+    positive(units(row?.usage)) + positive(units(row?.plan)) + positive(units(row?.adjustment));
+  return {
+    paidUsd: fromUnits(paid),
+    refundedUsd: fromUnits(refunded),
+    spentUsd: fromUnits(spent),
+    leftUsd: fromUnits(positive(paid - refunded - spent)),
+  };
+}
 
 export interface CreditNoteInput {
   refundId: string;
