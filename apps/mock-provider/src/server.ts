@@ -34,6 +34,7 @@ import { newRealtimeStats, type RealtimeStats, registerRealtime } from './realti
 import { registerOAuth } from './oauth.js';
 import { registerPresets } from './presets.js';
 import { anthropicToolPairingError, openAIToolPairingError } from './tool-pairing.js';
+import { applyContextManagement } from './context-editing.js';
 import { type PaymentMockOptions, registerPayments } from './payments.js';
 import { registerWeb } from './web.js';
 import { registerBalance } from './balance.js';
@@ -589,7 +590,26 @@ export function buildServer(options: MockServerOptions = {}) {
       record(req, 400);
       return reply.status(400).send(errorBody('anthropic', 400, pairing, 'invalid_request_error'));
     }
-    const body = (req.body ?? {}) as {
+    // Context editing (card 43.2): the provider clears old tool results before the model sees
+    // the prompt, so the input tokens are counted after it.
+    const beta = req.headers['anthropic-beta'];
+    const edited = applyContextManagement(
+      (req.body ?? {}) as Record<string, unknown>,
+      Array.isArray(beta) ? beta.join(',') : beta,
+      tokens,
+      s.noContextManagement,
+    );
+    if ('error' in edited) {
+      record(req, 400);
+      return reply
+        .status(400)
+        .send(errorBody('anthropic', 400, edited.error, 'invalid_request_error'));
+    }
+    const managed =
+      (req.body as { context_management?: unknown } | undefined)?.context_management !== undefined
+        ? { context_management: { applied_edits: edited.applied } }
+        : {};
+    const body = edited.body as {
       model?: string;
       messages?: unknown;
       system?: unknown;
@@ -597,7 +617,7 @@ export function buildServer(options: MockServerOptions = {}) {
     };
     const model = body.model ?? 'mock';
     // Prompt caching (card 31.3): only what a breakpoint marks is cached, as in Anthropic.
-    const cache = anthropicPromptCache.lookup((req.body ?? {}) as Record<string, unknown>);
+    const cache = anthropicPromptCache.lookup(edited.body);
     const inputTokens = Math.max(
       1,
       tokens([body.system, body.messages]) - cache.read - cache.write,
@@ -637,6 +657,7 @@ export function buildServer(options: MockServerOptions = {}) {
         stop_reason: tool ? 'tool_use' : 'end_turn',
         stop_sequence: null,
         usage: s.noUsage ? { input_tokens: 0, output_tokens: 0 } : usage,
+        ...managed,
       });
     }
 
@@ -715,6 +736,7 @@ export function buildServer(options: MockServerOptions = {}) {
       type: 'message_delta',
       delta: { stop_reason: tool ? 'tool_use' : 'end_turn', stop_sequence: null },
       usage: { output_tokens: s.noUsage ? 0 : outputTokens },
+      ...managed,
     });
     send('message_stop', { type: 'message_stop' });
     res.end();

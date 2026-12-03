@@ -465,6 +465,26 @@ export const RateLimitConfig = z.object({
 });
 export type RateLimitConfig = z.infer<typeof RateLimitConfig>;
 
+/**
+ * Provider-side context editing (card 43.2): for Claude models on Anthropic, the gateway adds
+ * Anthropic's `clear_tool_uses_20250919` strategy to a request that has no `context_management` of
+ * its own, so the provider clears the oldest tool results once the prompt passes the trigger.
+ * Defaults follow Anthropic's (100k input tokens, keep the last 3 tool uses).
+ */
+export const ContextEditingConfig = z.object({
+  /** Clearing starts once the prompt has more input tokens than this. */
+  triggerInputTokens: z.int().min(1_000).max(2_000_000).default(100_000),
+  /** The most recent tool uses (call and result) that are never cleared. */
+  keepToolUses: z.int().min(0).max(100).default(3),
+  /** Clear only when at least this many tokens can be cleared (keeps the prompt cache useful). */
+  clearAtLeastTokens: z.int().positive().max(2_000_000).optional(),
+  /** Tools whose results are never cleared. */
+  excludeTools: z.array(z.string().min(1).max(128)).max(50).optional(),
+  /** Also clear the inputs of the old tool calls, not only their results. */
+  clearToolInputs: z.boolean().optional(),
+});
+export type ContextEditingConfig = z.infer<typeof ContextEditingConfig>;
+
 /** What the gateway may repair for a key (card 31.1). */
 export const RepairKind = z.enum(['json', 'tools']);
 export type RepairKind = z.infer<typeof RepairKind>;
@@ -536,6 +556,8 @@ export const VirtualKeyConfig = z.object({
    * It caps both the configured TTL and the client's `x-dirouter-cache-ttl`.
    */
   cacheMaxTtlSeconds: z.int().positive().optional(),
+  /** Provider context editing from the key's agent profile (card 43.2); absent means off. */
+  contextEditing: ContextEditingConfig.optional(),
 });
 export type VirtualKeyConfig = z.infer<typeof VirtualKeyConfig>;
 

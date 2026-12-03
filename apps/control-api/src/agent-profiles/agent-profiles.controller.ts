@@ -11,6 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiNoContentResponse, ApiTags } from '@nestjs/swagger';
+import { ContextEditingConfig } from '@dirouter/contracts';
 import { z } from 'zod';
 
 import { AccessGuard } from '../auth/auth.guard.js';
@@ -26,7 +27,16 @@ export const ProfileBody = z.object({
   mainModel: ModelName,
   /** Model for background tasks (titles, summaries); the main model when absent. */
   fastModel: ModelName.optional(),
-  options: z.object({ disableNonessentialTraffic: z.boolean().optional() }).optional(),
+  options: z
+    .object({
+      disableNonessentialTraffic: z.boolean().optional(),
+      /**
+       * Provider context editing for the profile's keys (card 43.2): Anthropic clears old tool
+       * results once the prompt passes `triggerInputTokens`, keeping the last `keepToolUses`.
+       */
+      contextEditing: ContextEditingConfig.partial().extend({ enabled: z.boolean() }).optional(),
+    })
+    .optional(),
 });
 const ProfilePatch = ProfileBody.partial().refine((v) => Object.keys(v).length > 0, 'empty patch');
 const SetupBody = z.object({

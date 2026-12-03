@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import {
   CONFIG_SNAPSHOT_SCHEMA_VERSION,
   ConfigSnapshot,
+  ContextEditingConfig,
   type ConfigSnapshotInput,
   GatewaySettings,
   type GuardrailAction,
@@ -114,6 +115,19 @@ function saleOf(m: {
   return {
     sale: { multiplier, cacheMultiplier, ...(perRequestUsd ? { perRequestUsd } : {}), ...rules },
   };
+}
+
+/**
+ * Provider context editing of an agent profile (card 43.2), from its stored options: undefined
+ * unless switched on; an unreadable setting counts as off.
+ */
+export function profileContextEditing(options: unknown): ContextEditingConfig | undefined {
+  const stored = (options as { contextEditing?: { enabled?: unknown } } | null | undefined)
+    ?.contextEditing;
+  if (!stored || stored.enabled !== true) return undefined;
+  const { enabled: _enabled, ...settings } = stored;
+  const parsed = ContextEditingConfig.safeParse(settings);
+  return parsed.success ? parsed.data : undefined;
 }
 
 /** A group's stored volume tiers (card 35.6); unreadable entries count as none. */
@@ -311,6 +325,18 @@ export class SnapshotService implements OnModuleInit, OnModuleDestroy {
           orderBy: { id: 'asc' },
         })
       : [];
+    // Agent profiles with provider context editing, for the keys their setup created (card 43.2).
+    const profileEditing = new Map(
+      (
+        await db.agentProfile.findMany({
+          where: { keys: { some: {} } },
+          select: { id: true, options: true },
+        })
+      ).flatMap((p) => {
+        const editing = profileContextEditing(p.options);
+        return editing ? [[p.id, editing] as const] : [];
+      }),
+    );
     // Organizations with a ceiling on the exact-cache TTL (card 43.1).
     const cacheCaps = new Map(
       (
@@ -542,6 +568,9 @@ export class SnapshotService implements OnModuleInit, OnModuleDestroy {
           ...(strictParams.has(k.organizationId) ? { dropParams: false } : {}),
           ...(cacheCaps.get(k.organizationId) !== undefined
             ? { cacheMaxTtlSeconds: cacheCaps.get(k.organizationId) }
+            : {}),
+          ...(k.agentProfileId && profileEditing.has(k.agentProfileId)
+            ? { contextEditing: profileEditing.get(k.agentProfileId) }
             : {}),
           ...rateLimit(k),
           budgets: budgetsFor('API_KEY', k.id),

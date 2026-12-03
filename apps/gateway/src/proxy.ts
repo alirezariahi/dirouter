@@ -135,6 +135,7 @@ import {
   readsCache,
 } from './cache-control.js';
 import { compressRequest } from './compress.js';
+import { withBeta, withContextEditing } from './context-editing.js';
 import {
   aliasPolicyFor,
   dropParamsFor,
@@ -1710,6 +1711,23 @@ async function runRoute(
       return { ok: false, error: tokenFailure(error) };
     }
     let up;
+    // The request as shaped, before provider context editing was added (card 43.2).
+    let uneditedRequest: CanonicalRequest | undefined;
+    const buildUpstream = (request: CanonicalRequest) =>
+      adapter.buildRequest({
+        provider: candidate.provider,
+        model: candidate.model,
+        apiKey,
+        request,
+        credentialHeaders: candidate.credential.headers,
+        clientHeaders: {
+          'anthropic-beta':
+            typeof req.headers['anthropic-beta'] === 'string'
+              ? req.headers['anthropic-beta']
+              : undefined,
+        },
+        onDrop: dropReporterFor(candidate, dropParams, deps, requestId),
+      });
     try {
       // Model and alias policy (epic 31); a refused parameter is a 400 like refused content.
       const shaped = shapeForCandidate(
@@ -1721,20 +1739,13 @@ async function runRoute(
         dropParams,
       );
       if (shaped.paramsHeader) void reply.header(PARAMS_HEADER, shaped.paramsHeader);
-      up = adapter.buildRequest({
-        provider: candidate.provider,
-        model: candidate.model,
-        apiKey,
-        request: shaped.request,
-        credentialHeaders: candidate.credential.headers,
-        clientHeaders: {
-          'anthropic-beta':
-            typeof req.headers['anthropic-beta'] === 'string'
-              ? req.headers['anthropic-beta']
-              : undefined,
-        },
-        onDrop: dropReporterFor(candidate, dropParams, deps, requestId),
-      });
+      // Provider context editing from the key's agent profile (card 43.2).
+      const editing = withContextEditing(shaped.request, key, candidate);
+      up = buildUpstream(editing?.request ?? shaped.request);
+      if (editing) {
+        up = { ...up, headers: withBeta(up.headers, editing.beta) };
+        uneditedRequest = shaped.request;
+      }
     } catch (error) {
       // Content this provider cannot carry (card 27.2): a clear 400, never a silent drop.
       if (error instanceof UnsupportedContentError)
@@ -1760,15 +1771,28 @@ async function runRoute(
     }
 
     let call;
-    try {
-      call = await callUpstream(
+    const send = (request: typeof up) =>
+      callUpstream(
         candidate.provider,
-        traceparent ? { ...up, headers: { ...up.headers, traceparent } } : up,
+        traceparent ? { ...request, headers: { ...request.headers, traceparent } } : request,
         timeouts,
         signal,
         canonical.stream,
         proxyUrl,
       );
+    try {
+      call = await send(up);
+      // The provider refused the context editing the gateway added (card 43.2): the request is
+      // sent once more without it, exactly as it would have gone otherwise.
+      if (uneditedRequest && call.response.status === 400) {
+        const refusal = await readErrorBody(call.response, 500);
+        call.done();
+        deps.logger.info(
+          { requestId, provider: candidate.provider.slug, refusal },
+          'provider refused context editing; retrying without it',
+        );
+        call = await send(buildUpstream(uneditedRequest));
+      }
     } catch (error) {
       return { ok: false, error: classifyNetworkError(error, error instanceof UpstreamTimeout) };
     }

@@ -20,6 +20,15 @@ export const agentProfilesFa = {
   copy: 'کپی',
   copied: 'کپی شد',
   close: 'بستن',
+  contextEditing:
+    'context editing سمت provider (Anthropic): خروجی ابزارهای قدیمی در نشست‌های طولانی پاک شود',
+  contextEditingHint:
+    'برای مدل‌های Claude روی Anthropic، وقتی درخواست خودش context_management ندارد، gateway راهبرد پاک‌سازی خروجی ابزار را اضافه می‌کند. روی کلیدهایی اثر دارد که «راه‌اندازی با کلید جدید» این پروفایل ساخته است.',
+  trigger: 'شروع پاک‌سازی بالای (توکن ورودی)',
+  keep: 'تعداد استفادهٔ ابزار که نگه داشته می‌شود',
+  editingOn: 'context editing روشن: بالای {{trigger}} توکن، {{keep}} استفادهٔ آخر می‌ماند',
+  enableEditing: 'روشن کردن context editing',
+  disableEditing: 'خاموش کردن context editing',
 } as const;
 
 export const agentProfilesEn = {
@@ -44,4 +53,12 @@ export const agentProfilesEn = {
   copy: 'Copy',
   copied: 'Copied',
   close: 'Close',
+  contextEditing: 'Provider context editing (Anthropic): clear old tool results in long sessions',
+  contextEditingHint:
+    'For Claude models on Anthropic, the gateway adds the tool-result clearing strategy to requests that carry no context_management of their own. It applies to the keys this profile’s “Set up with a new key” created.',
+  trigger: 'Start clearing above (input tokens)',
+  keep: 'Tool uses kept',
+  editingOn: 'Context editing on: above {{trigger}} tokens, keeps the last {{keep}}',
+  enableEditing: 'Turn on context editing',
+  disableEditing: 'Turn off context editing',
 };

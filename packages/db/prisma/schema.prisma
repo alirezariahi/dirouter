@@ -349,16 +349,21 @@ model ApiKey {
   createdById    String?      @map("created_by_id")
   createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  /// The agent profile whose one-click setup created this key (card 43.2); the profile's
+  /// gateway-side options (provider context editing) apply to the key's requests.
+  agentProfileId String?      @map("agent_profile_id")
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   project      Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
   createdBy    User?        @relation("CreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   rotatedTo    ApiKey?      @relation("Rotation", fields: [rotatedToId], references: [id], onDelete: SetNull)
   rotatedFrom  ApiKey?      @relation("Rotation")
+  agentProfile AgentProfile? @relation(fields: [agentProfileId], references: [id], onDelete: SetNull)
 
   @@index([organizationId])
   @@index([projectId])
   @@index([createdById])
+  @@index([agentProfileId])
   @@map("api_keys")
 }
 
@@ -2235,6 +2240,8 @@ model AgentProfile {
   updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  /// Keys created by the profile's one-click setup (card 43.2).
+  keys         ApiKey[]
 
   @@unique([organizationId, name])
   @@map("agent_profiles")

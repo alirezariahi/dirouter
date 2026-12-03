@@ -19,7 +19,22 @@ export interface ProfileInput {
   tool: AgentTool;
   mainModel: string;
   fastModel?: string | undefined;
-  options?: { disableNonessentialTraffic?: boolean | undefined } | undefined;
+  options?:
+    | {
+        disableNonessentialTraffic?: boolean | undefined;
+        /** Provider context editing for the profile's keys (card 43.2). */
+        contextEditing?:
+          | {
+              enabled: boolean;
+              triggerInputTokens?: number | undefined;
+              keepToolUses?: number | undefined;
+              clearAtLeastTokens?: number | undefined;
+              excludeTools?: string[] | undefined;
+              clearToolInputs?: boolean | undefined;
+            }
+          | undefined;
+      }
+    | undefined;
 }
 
 type Row = NonNullable<Awaited<ReturnType<PrismaService['client']['agentProfile']['findFirst']>>>;
@@ -142,6 +157,9 @@ export class AgentProfilesService {
       allowedModels: [...new Set([profile.mainModel, profile.fastModel])],
       ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
     });
+    // The key follows the profile's gateway-side options, such as context editing (card 43.2),
+    // including later changes to the profile.
+    await this.db.apiKey.update({ where: { id: key.id }, data: { agentProfileId: profile.id } });
     return { keyId: key.id, key: key.key, ...this.#files(profile, key.key) };
   }
 }

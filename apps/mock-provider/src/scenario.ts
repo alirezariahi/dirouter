@@ -32,6 +32,8 @@ export interface Scenario {
   citations?: boolean;
   /** No `service_tier` in the answer: an OpenAI-compatible provider that ignores the tier. */
   noServiceTier?: boolean;
+  /** Refuse `context_management` with a 400, like an endpoint without context editing (card 43.2). */
+  noContextManagement?: boolean;
 }
 
 /** The source the mock cites with the `citations` directive. */
@@ -131,6 +133,9 @@ export function parseScenario(
         break;
       case 'no_service_tier':
         s.noServiceTier = true;
+        break;
+      case 'no_context_management':
+        s.noContextManagement = true;
         break;
       case '':
         break;

@@ -23,13 +23,22 @@ const TOOLS = [
   ['env', 'Environment variables'],
 ] as const;
 
+interface ContextEditing {
+  enabled: boolean;
+  triggerInputTokens?: number;
+  keepToolUses?: number;
+}
 interface Profile {
   id: string;
   name: string;
   tool: string;
   mainModel: string;
   fastModel: string;
+  options?: { disableNonessentialTraffic?: boolean; contextEditing?: ContextEditing } | null;
 }
+
+/** Anthropic's defaults for the clearing strategy (card 43.2). */
+const EDITING_DEFAULTS = { triggerInputTokens: 100_000, keepToolUses: 3 };
 interface Generated {
   files: { name: string; content: string; description: string }[];
   script: string;
@@ -84,6 +93,8 @@ export function AgentProfiles({
     const form = new FormData(event.currentTarget);
     const target = event.currentTarget;
     const fastModel = text(form, 'fastModel');
+    const trigger = Number(text(form, 'trigger') || EDITING_DEFAULTS.triggerInputTokens);
+    const keep = Number(text(form, 'keep') || EDITING_DEFAULTS.keepToolUses);
     void run(async () => {
       await api(`${base}/agent-profiles`, {
         method: 'POST',
@@ -92,7 +103,19 @@ export function AgentProfiles({
           tool: text(form, 'tool'),
           mainModel: text(form, 'mainModel'),
           ...(fastModel ? { fastModel } : {}),
-          options: { disableNonessentialTraffic: form.get('quiet') === 'on' },
+          options: {
+            disableNonessentialTraffic: form.get('quiet') === 'on',
+            // Provider context editing (card 43.2).
+            ...(form.get('contextEditing') === 'on'
+              ? {
+                  contextEditing: {
+                    enabled: true,
+                    triggerInputTokens: trigger,
+                    keepToolUses: keep,
+                  },
+                }
+              : {}),
+          },
         },
       });
       target.reset();
@@ -124,6 +147,18 @@ export function AgentProfiles({
               <span className="text-muted" dir="ltr">
                 {profile.tool} · {profile.mainModel} / {profile.fastModel}
               </span>
+              {profile.options?.contextEditing?.enabled ? (
+                <span className="block text-xs text-muted" data-testid="context-editing-on">
+                  {t('s3.agentProfiles.editingOn', {
+                    trigger: (
+                      profile.options.contextEditing.triggerInputTokens ??
+                      EDITING_DEFAULTS.triggerInputTokens
+                    ).toLocaleString(),
+                    keep:
+                      profile.options.contextEditing.keepToolUses ?? EDITING_DEFAULTS.keepToolUses,
+                  })}
+                </span>
+              ) : null}
             </div>
             <div className="flex gap-2">
               <Button
@@ -155,6 +190,29 @@ export function AgentProfiles({
                     }}
                   >
                     {t('s3.agentProfiles.setup')}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => {
+                      const current = profile.options?.contextEditing;
+                      void run(async () => {
+                        await api(`${base}/agent-profiles/${profile.id}`, {
+                          method: 'PATCH',
+                          body: {
+                            options: {
+                              ...profile.options,
+                              contextEditing: { ...current, enabled: !current?.enabled },
+                            },
+                          },
+                        });
+                        await profiles.refetch();
+                      });
+                    }}
+                  >
+                    {profile.options?.contextEditing?.enabled
+                      ? t('s3.agentProfiles.disableEditing')
+                      : t('s3.agentProfiles.enableEditing')}
                   </Button>
                   <Button
                     variant="ghost"
@@ -216,6 +274,32 @@ export function AgentProfiles({
               <input type="checkbox" name="quiet" />
               {t('s3.agentProfiles.quiet')}
             </label>
+            <fieldset className="flex flex-col gap-3 sm:col-span-2">
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" name="contextEditing" />
+                {t('s3.agentProfiles.contextEditing')}
+              </label>
+              <p className="text-xs text-muted">{t('s3.agentProfiles.contextEditingHint')}</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field
+                  name="trigger"
+                  type="number"
+                  min={1000}
+                  label={t('s3.agentProfiles.trigger')}
+                  placeholder={String(EDITING_DEFAULTS.triggerInputTokens)}
+                  dir="ltr"
+                />
+                <Field
+                  name="keep"
+                  type="number"
+                  min={0}
+                  max={100}
+                  label={t('s3.agentProfiles.keep')}
+                  placeholder={String(EDITING_DEFAULTS.keepToolUses)}
+                  dir="ltr"
+                />
+              </div>
+            </fieldset>
             <div>
               <Button type="submit" disabled={busy}>
                 {t('s3.agentProfiles.create')}
