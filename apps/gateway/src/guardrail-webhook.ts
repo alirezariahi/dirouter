@@ -22,9 +22,9 @@ import { createHmac, randomUUID } from 'node:crypto';
 
 import type { ExternalVerdict, GuardrailEvalStage, WebhookConfig } from '@dirouter/contracts';
 
-import { type FetchLike, GuardrailServiceError } from './guardrail-external.js';
+import { type FetchLike, GuardrailServiceError, readCapped } from './guardrail-external.js';
 
-/** Largest answer read from a webhook. */
+/** Largest answer read from a webhook; the connection is dropped once an answer is larger. */
 const MAX_ANSWER = 1_048_576;
 
 export interface WebhookCall {
@@ -139,10 +139,11 @@ export async function callWebhook(call: WebhookCall): Promise<ExternalVerdict> {
     body,
     signal: call.signal,
   });
-  const text = await response.text();
-  if (!response.ok)
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
     throw new GuardrailServiceError(`webhook answered ${String(response.status)}`, response.status);
-  if (text.length > MAX_ANSWER) throw new GuardrailServiceError('webhook: the answer is too large');
+  }
+  const text = await readCapped(response, 'webhook', MAX_ANSWER);
   let answer: unknown;
   try {
     answer = JSON.parse(text);

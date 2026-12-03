@@ -68,9 +68,42 @@ export class GuardrailServiceError extends Error {
   }
 }
 
+/**
+ * The body of a guardrail service's answer as text, read as a stream and abandoned (the connection
+ * cancelled) as soon as it is larger than `max` bytes: a service that answers with an endless or
+ * huge body costs at most `max` bytes of memory, never the whole body.
+ */
+export async function readCapped(
+  response: Response,
+  service: string,
+  max: number = MAX_BODY,
+): Promise<string> {
+  const tooLarge = () => new GuardrailServiceError(`${service}: response too large`);
+  const declared = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > max) {
+    await response.body?.cancel().catch(() => undefined);
+    throw tooLarge();
+  }
+  const body = response.body;
+  if (!body) return '';
+  const reader = (body as ReadableStream<Uint8Array>).getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => undefined);
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
 async function readJson(response: Response, service: string): Promise<unknown> {
-  const text = await response.text();
-  if (text.length > MAX_BODY) throw new GuardrailServiceError(`${service}: response too large`);
+  const text = await readCapped(response, service);
   if (!response.ok)
     throw new GuardrailServiceError(
       `${service} answered ${String(response.status)}: ${text.slice(0, 200)}`,
