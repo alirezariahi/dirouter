@@ -1287,6 +1287,9 @@ async function proxyRequest(
     return;
   }
   const cacheBypass = cacheDirectives.mode === 'bypass';
+  // The purges this replica knows of before the provider is called: an answer whose call started
+  // before a purge that covers it is not stored afterwards (card 43.1).
+  const cachePurgeSeq = deps.cache?.purgeSeq();
   if (cacheDirectives.mode === 'refresh') void reply.header('x-dirouter-cache', 'refresh');
   const firstCandidate = route.candidates[0] ?? byok?.candidates[0];
   // A cached answer is sold at the platform's price (× sale.cacheMultiplier). With BYOK and no
@@ -1492,6 +1495,7 @@ async function proxyRequest(
         queueOverrides,
         ...(cacheBypass ? { cacheBypass: true } : {}),
         cacheDirectives,
+        ...(cachePurgeSeq !== undefined ? { cachePurgeSeq } : {}),
         ...(sessionKey ? { sessionKey } : {}),
         ...(savedCompressedChars > 0
           ? { savedInputTokens: Math.round(savedCompressedChars / 4) }
@@ -1617,6 +1621,8 @@ async function runRoute(
     cacheBypass?: boolean;
     /** The client's cache directives (card 43.1). */
     cacheDirectives?: CacheDirectives;
+    /** The purge sequence noted before the provider call (card 43.1). */
+    cachePurgeSeq?: number;
     /** How an `auto*` alias was resolved (card 20.4). */
     routing?: UsageEvent['routing'];
     /** End user and cost attribution (cards 33.2 and 33.4). */
@@ -2139,7 +2145,11 @@ async function runRoute(
         ) {
           const cacheKey = cacheKeyFor(key, canonical, result.candidate.model.id, cacheNamespace);
           const ttl = effectiveTtlSeconds(cacheSettings.exact.ttlSeconds, cacheTtl, key);
-          if (ttl > 0) void deps.cache.set(cacheKey, outcome.response, ttl, { refresh });
+          if (ttl > 0)
+            void deps.cache.set(cacheKey, outcome.response, ttl, {
+              refresh,
+              purgeSeq: ctx.cachePurgeSeq,
+            });
         }
         const semantic = semanticSettingsFor(cacheSettings, key.projectId);
         if (
@@ -2211,7 +2221,7 @@ async function runRoute(
           cacheKeyFor(key, canonical, result.candidate.model.id, cacheNamespace),
           outcome.result.response,
           effectiveTtlSeconds(streamCache.exact.ttlSeconds, cacheTtl, key),
-          { refresh },
+          { refresh, purgeSeq: ctx.cachePurgeSeq },
         );
       }
       ctx.finishSpan('ok', {

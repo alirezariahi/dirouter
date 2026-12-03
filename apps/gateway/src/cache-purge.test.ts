@@ -11,9 +11,11 @@ import { join } from 'node:path';
 import type { ConfigSnapshotInput } from '@dirouter/contracts';
 import { buildServer as buildMock } from '@dirouter/mock-provider/server';
 import {
+  CACHE_PURGE_SEQ_KEY,
   createLogger,
   EXACT_CACHE_PREFIX,
   encrypt,
+  exactCacheEntryKey,
   generateKey,
   hashApiKey,
   parseKeyring,
@@ -23,6 +25,7 @@ import {
 import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { ExactCache } from './cache.js';
 import { buildGateway } from './server.js';
 
 const VALKEY_URL = process.env.INTEGRATION_VALKEY_URL;
@@ -229,6 +232,63 @@ describe.skipIf(!VALKEY_URL)('cache purge on every replica (two gateways, one Va
     expect(await chat(1, 'refresh me')).toMatchObject({ cache: 'exact', text: 'fresh' });
     expect(await chat(0, 'refresh me')).toMatchObject({ cache: 'exact', text: 'fresh' });
   }, 15_000);
+
+  it('an answer whose provider call started before a purge is not stored after it', async () => {
+    // The provider takes its time, so the purge lands while the call is in flight.
+    await fetch(`${mockRoot}/__mock/config`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ directives: 'text=before-race,latency=1500' }),
+    });
+    const slow = chat(0, 'race me');
+    await eventually(
+      async () =>
+        ((await (await fetch(`${mockRoot}/__mock/stats`)).json()) as { inFlight: number })
+          .inFlight >= 1,
+    );
+    await purgeExactCache(redis, { organizationId: org, projectId: 'project-a' });
+    expect(await slow).toMatchObject({ cache: null, text: 'before-race' });
+
+    // The answer predates the purge: it is in neither cache, so the next request goes upstream.
+    await answerWith('after-race');
+    expect(await chat(0, 'race me')).toMatchObject({ cache: null, text: 'after-race' });
+    // A request that started after the purge is stored as usual.
+    await eventually(async () => (await chat(1, 'race me')).cache === 'exact');
+    expect(await chat(1, 'race me')).toMatchObject({ cache: 'exact', text: 'after-race' });
+  }, 15_000);
+
+  it('a purge that lands between the check and the write still removes the entry', async () => {
+    const since = Number((await redis.get(CACHE_PURGE_SEQ_KEY)) ?? 0);
+    // A Valkey whose SET lets a purge of project-z go first, like a purge right after the check.
+    const racing = new Proxy(redis, {
+      get(target, prop) {
+        if (prop === 'set')
+          return async (...args: Parameters<Redis['set']>) => {
+            await purgeExactCache(redis, { organizationId: org, projectId: 'project-z' });
+            return target.set(...args);
+          };
+        const value: unknown = Reflect.get(target, prop, target);
+        return typeof value === 'function' ? (value as () => unknown).bind(target) : value;
+      },
+    });
+    const cache = new ExactCache({ redis: racing });
+    const answer = { id: 'r', model: 'm', content: [], finishReason: 'stop', created: 0 } as never;
+    const purged = exactCacheEntryKey(
+      { organizationId: org, projectId: 'project-z', modelId: 'm', namespace: '' },
+      'race',
+    );
+    const kept = exactCacheEntryKey(
+      { organizationId: org, projectId: 'project-y', modelId: 'm', namespace: '' },
+      'race',
+    );
+    await cache.set(purged, answer, 60, { purgeSeq: since });
+    expect(await redis.exists(`${EXACT_CACHE_PREFIX}${purged}`)).toBe(0);
+    expect(await cache.get(purged)).toBeUndefined();
+    // The purges of project-z do not cover another project's entry.
+    await cache.set(kept, answer, 60, { purgeSeq: since });
+    expect(await redis.exists(`${EXACT_CACHE_PREFIX}${kept}`)).toBe(1);
+    expect(await cache.get(kept)).toBeDefined();
+  });
 
   it('purges by model, project or namespace leave everything else in place', async () => {
     await answerWith('kept');

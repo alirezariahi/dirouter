@@ -22,6 +22,7 @@ import {
   exactCacheEntryKey,
   invalidateExactCacheEntry,
   purgeMatches,
+  purgesSince,
 } from '@dirouter/shared';
 import type { Redis } from 'ioredis';
 
@@ -209,6 +210,11 @@ export class ExactCache {
   readonly #maxEntries: number;
   readonly #now: () => number;
   readonly #prefix: string;
+  #purgeSeq: number | undefined;
+  /** The purges this replica applied, newest last (bounded), for the store-after-purge check. */
+  #applied: (CachePurge & { seq: number })[] = [];
+  /** The sequence at which the in-memory cache was last cleared without knowing what was purged. */
+  #clearedAt: number | undefined;
   /** Sequence numbers of the refresh invalidations this replica logged itself. */
   readonly #ownInvalidations = new Set<number>();
 
@@ -239,16 +245,65 @@ export class ExactCache {
   }
 
   /**
+   * The latest purge sequence this replica has read (card 43.1), or undefined before the first
+   * poll and without Valkey. A request notes it before it calls the provider (`purgeSeq` of `set`).
+   */
+  purgeSeq(): number | undefined {
+    return this.#purgeSeq;
+  }
+
+  /** Set by the purge poller each time it reads the sequence. */
+  notePurgeSeq(seq: number): void {
+    this.#purgeSeq = seq;
+  }
+
+  /** Whether a purge this replica already applied, logged after `since`, covers the key. */
+  #appliedSince(key: string, since: number): boolean {
+    if (this.#clearedAt !== undefined && since < this.#clearedAt) return true;
+    return this.#applied.some((purge) => purge.seq > since && purgeMatches(key, purge));
+  }
+
+  /**
+   * Whether a purge logged after `since` covers the key, read from Valkey's purge log (a log that
+   * no longer reaches back to `since` counts as yes). Fail-open: without Valkey, or when it
+   * cannot be read, nothing was purged.
+   */
+  async #purgedSince(key: string, since: number): Promise<boolean> {
+    if (!this.#redis) return false;
+    try {
+      const log = await purgesSince(this.#redis, since);
+      if (log.seq <= since) return false;
+      // The first purge after `since` is gone: the log was trimmed past it, so it cannot tell.
+      // Records missing only at the new end are still being written; the check after the Valkey
+      // write sees them (and control-api deletes the entries only after logging them).
+      if (!log.complete && !log.purges.some((purge) => purge.seq === since + 1)) return true;
+      return log.purges.some((purge) => purgeMatches(key, purge));
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Stores an answer here and in Valkey. With `refresh` (a forced refresh, card 43.1) the entry
    * replaces one other replicas may hold in memory: once Valkey has the fresh answer, the key is
    * logged like a purge, so every other replica drops its copy and reads the new one from Valkey.
+   *
+   * `purgeSeq` is the purge sequence the request noted before it called the provider. An answer
+   * whose call started before a purge that covers it is not stored: it may be exactly what the
+   * purge removed. The purges this replica already applied are checked at once, before the
+   * in-memory write (which stays synchronous, so the next request here sees the answer); those it
+   * has not polled yet are read from Valkey before the Valkey write and once more after it, so a
+   * purge that lands in between removes the entry too. An in-memory copy written meanwhile is
+   * dropped then, or by the replica's next poll.
    */
   async set(
     key: string,
     response: CanonicalResponse,
     ttlSeconds: number,
-    options: { refresh?: boolean } = {},
+    options: { refresh?: boolean; purgeSeq?: number | undefined } = {},
   ): Promise<void> {
+    const since = options.purgeSeq;
+    if (since !== undefined && this.#appliedSince(key, since)) return;
     const value = JSON.stringify(response);
     const entry: Entry = { value, expires: this.#now() + ttlSeconds * 1_000 };
     this.#local.delete(key);
@@ -260,7 +315,16 @@ export class ExactCache {
     }
     if (!this.#redis) return;
     try {
+      if (since !== undefined && (await this.#purgedSince(key, since))) {
+        if (this.#local.get(key) === entry) this.#local.delete(key);
+        return;
+      }
       await this.#redis.set(`${this.#prefix}${key}`, value, 'EX', ttlSeconds);
+      if (since !== undefined && (await this.#purgedSince(key, since))) {
+        if (this.#local.get(key) === entry) this.#local.delete(key);
+        await this.#redis.unlink(`${this.#prefix}${key}`);
+        return;
+      }
       if (options.refresh) {
         const seq = await invalidateExactCacheEntry(this.#redis, key);
         // This replica already holds the fresh answer: its own poll leaves it in place.
@@ -288,6 +352,10 @@ export class ExactCache {
    */
   purgeLocal(purge: CachePurge & { seq?: number }): number {
     if (purge.seq !== undefined && this.#ownInvalidations.delete(purge.seq)) return 0;
+    if (purge.seq !== undefined) {
+      this.#applied.push({ ...purge, seq: purge.seq });
+      if (this.#applied.length > 1_000) this.#applied = this.#applied.slice(-1_000);
+    }
     let dropped = 0;
     for (const key of [...this.#local.keys()])
       if (purgeMatches(key, purge)) {
@@ -297,10 +365,15 @@ export class ExactCache {
     return dropped;
   }
 
-  /** Drops every in-memory entry, when this replica cannot tell what was purged. */
-  clearLocal(): void {
+  /**
+   * Drops every in-memory entry, when this replica cannot tell what was purged. `seq` is the
+   * purge sequence it was cleared at: an answer whose call started before it is not stored.
+   */
+  clearLocal(seq?: number): void {
     this.#local.clear();
     this.#ownInvalidations.clear();
+    this.#applied = [];
+    this.#clearedAt = seq;
   }
 }
 
