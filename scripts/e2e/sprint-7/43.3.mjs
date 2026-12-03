@@ -13,7 +13,7 @@ export async function register({ scenario, cleanups, org, key, privateModel, moc
   let setup;
   async function prepared() {
     if (setup) return setup;
-    const { slug } = await privateModel('tiny', { extra: { contextWindow: 2000 } });
+    const { slug } = await privateModel('tiny', { extra: { contextWindow: 4000 } });
     const caller = await key('overflow');
     const original = (await org('GET', 'context/settings')).body;
     cleanups.push(() =>
@@ -30,11 +30,15 @@ export async function register({ scenario, cleanups, org, key, privateModel, moc
     return setup;
   }
 
-  /** About 3500 estimated tokens: old turns, a tool call with its result, then a short question. */
+  /**
+   * About 6500 estimated tokens: old turns, a tool call with its result, then a short question. The
+   * 4000-token window leaves room for the summary the gateway sets aside (6000 characters, counted
+   * at 3 characters per token), as any real model does.
+   */
   const conversation = (slug, marker) => {
     const filler = (n) => `${String(n)} ${'lorem ipsum dolor sit amet '.repeat(45)}`;
     const messages = [];
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 10; i++) {
       messages.push({ role: 'user', content: `old question ${filler(i)}` });
       messages.push({ role: 'assistant', content: `old answer ${filler(i)}` });
     }

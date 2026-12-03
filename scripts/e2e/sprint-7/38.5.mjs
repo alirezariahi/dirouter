@@ -7,12 +7,25 @@ import assert from 'node:assert/strict';
 
 import { published, request, urls, waitFor } from '../harness.mjs';
 
-export async function register({ scenario, cleanups, org, TAG, operatorId, key, mcpServer, rpc }) {
+export async function register({
+  scenario,
+  cleanups,
+  org,
+  TAG,
+  operatorId,
+  key,
+  member,
+  mcpServer,
+  rpc,
+}) {
   let setup;
   async function prepared() {
     if (setup) return setup;
     const server = await mcpServer('appr', `/mcp/appr${TAG}`);
     const caller = await key('approval', { mcpTools: [`${server.slug}__*`] });
+    // The key is the operator's, so its calls are made for the operator: another member decides
+    // them (four eyes, card 38.5).
+    const approver = await member('ADMIN');
     const policy = (
       await published(() =>
         org(
@@ -29,7 +42,7 @@ export async function register({ scenario, cleanups, org, TAG, operatorId, key, 
       )
     ).body;
     cleanups.push(() => org('DELETE', `mcp/policies/${policy.id}`, undefined, null));
-    setup = { server, caller, policy };
+    setup = { server, caller, policy, approver };
     return setup;
   }
 
@@ -58,14 +71,17 @@ export async function register({ scenario, cleanups, org, TAG, operatorId, key, 
   await scenario(
     '38.5 a sensitive call waits for an approver and runs only once approved',
     async () => {
-      const { policy } = await prepared();
+      const { policy, approver } = await prepared();
       const before = await upstreamEchoes();
       const { answer, pending } = await sensitiveCall(`deploy ${TAG}`);
       assert.equal(pending.policyId, policy.id);
       assert.equal(pending.status, 'pending');
       assert.equal(await upstreamEchoes(), before, 'the server is not called before approval');
+      // Whoever the call is made for cannot decide it.
+      const own = await org('POST', `mcp/approvals/${pending.id}/approve`, {}, null);
+      assert.equal(own.response.status, 403, own.text);
       const decided = (
-        await org('POST', `mcp/approvals/${pending.id}/approve`, { comment: 'go ahead' })
+        await approver.org('POST', `mcp/approvals/${pending.id}/approve`, { comment: 'go ahead' })
       ).body;
       assert.equal(decided.status, 'approved');
       const result = await answer;
@@ -74,7 +90,8 @@ export async function register({ scenario, cleanups, org, TAG, operatorId, key, 
       const audit = (await org('GET', 'audit?action=mcp_approval.approved&limit=20')).body.items;
       const entry = audit.find((a) => a.targetId === pending.id);
       assert.ok(entry, 'mcp_approval.approved in the audit log');
-      assert.equal(entry.actorUserId, operatorId);
+      assert.equal(entry.actorUserId, approver.id);
+      assert.notEqual(entry.actorUserId, operatorId);
       assert.ok(entry.createdAt, 'with the time');
     },
   );
@@ -82,12 +99,13 @@ export async function register({ scenario, cleanups, org, TAG, operatorId, key, 
   await scenario(
     '38.5 a rejected call is refused with the comment; a late decision answers 409',
     async () => {
+      const { approver } = await prepared();
       const { answer, pending } = await sensitiveCall(`drop ${TAG}`);
-      await org('POST', `mcp/approvals/${pending.id}/reject`, { comment: 'not today' });
+      await approver.org('POST', `mcp/approvals/${pending.id}/reject`, { comment: 'not today' });
       const result = await answer;
       assert.equal(result.body.error?.code, -32003, result.text);
       assert.match(result.body.error.message, /not today/);
-      const late = await org('POST', `mcp/approvals/${pending.id}/approve`, {}, null);
+      const late = await approver.org('POST', `mcp/approvals/${pending.id}/approve`, {}, null);
       assert.equal(late.response.status, 409, late.text);
       const audit = (await org('GET', 'audit?action=mcp_approval.rejected&limit=20')).body.items;
       assert.ok(audit.some((a) => a.targetId === pending.id));
@@ -97,7 +115,7 @@ export async function register({ scenario, cleanups, org, TAG, operatorId, key, 
   await scenario(
     '38.5 a call nobody approves is refused after its deadline and the expiry is audited',
     async () => {
-      const { server, caller, policy } = await prepared();
+      const { server, caller, policy, approver } = await prepared();
       // The API's shortest deadline.
       await published(() =>
         org('PATCH', `mcp/policies/${policy.id}`, { approvalTimeoutSeconds: 10 }),
@@ -120,7 +138,7 @@ export async function register({ scenario, cleanups, org, TAG, operatorId, key, 
           (a) => a.apiKeyId === caller.id && a.arguments?.text === text,
         ),
       );
-      const late = await org('POST', `mcp/approvals/${pending.id}/approve`, {}, null);
+      const late = await approver.org('POST', `mcp/approvals/${pending.id}/approve`, {}, null);
       assert.equal(late.response.status, 409, late.text);
       const expired = await waitFor('mcp_approval.expired in the audit log', async () =>
         (await org('GET', 'audit?action=mcp_approval.expired&limit=50')).body.items.find(
