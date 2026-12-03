@@ -3,6 +3,10 @@ import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { Redis } from 'ioredis';
 
 import { ENV, type Env } from '../env.js';
+import { within } from './bounded.js';
+
+/** How long a shutdown waits for Valkey to answer QUIT. */
+export const QUIT_MS = 2_000;
 
 @Injectable()
 export class ValkeyService implements OnModuleDestroy {
@@ -22,7 +26,17 @@ export class ValkeyService implements OnModuleDestroy {
     await this.client.ping();
   }
 
+  /**
+   * QUIT waits for the answers to everything sent before it; a slow or blocked server gets two
+   * seconds, then the connection is closed without waiting.
+   */
   async onModuleDestroy(): Promise<void> {
-    await this.client.quit().catch(() => undefined);
+    if (
+      !(await within(
+        this.client.quit().catch(() => undefined),
+        QUIT_MS,
+      ))
+    )
+      this.client.disconnect();
   }
 }
