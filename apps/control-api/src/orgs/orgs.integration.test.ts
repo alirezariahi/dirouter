@@ -383,4 +383,31 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('organization RBAC over HTTP', () 
       await db.auditLog.count({ where: { organizationId: orgB, action: 'project.created' } }),
     ).toBe(0);
   });
+
+  it('a refused audit row leaves the member role as it was', async () => {
+    const db = app.get(PrismaService).client;
+    const viewerId = ids['viewer@example.com'] ?? '';
+    await db.$executeRawUnsafe(`
+      CREATE OR REPLACE FUNCTION orgs_fail_audit() RETURNS trigger AS $$
+      BEGIN
+        IF NEW.action = 'member.role_changed' THEN RAISE EXCEPTION 'audit write refused'; END IF;
+        RETURN NEW;
+      END $$ LANGUAGE plpgsql`);
+    await db.$executeRawUnsafe(
+      'CREATE TRIGGER orgs_fail_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION orgs_fail_audit()',
+    );
+    try {
+      const res = await call('PATCH', `orgs/${orgA}/members/${viewerId}`, tokens.ownerA, {
+        role: 'MEMBER',
+      });
+      expect(res.statusCode).toBe(500);
+    } finally {
+      await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS orgs_fail_audit ON audit_logs');
+      await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS orgs_fail_audit()');
+    }
+    const membership = await db.membership.findUniqueOrThrow({
+      where: { userId_organizationId: { userId: viewerId, organizationId: orgA } },
+    });
+    expect(membership.role).toBe('VIEWER');
+  });
 });

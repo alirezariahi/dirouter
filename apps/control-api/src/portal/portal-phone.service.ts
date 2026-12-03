@@ -21,6 +21,7 @@ import { DiRouterError, prefixedId, RateLimitError } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 
+import { recordAudit } from '../audit/record-audit.js';
 import { CaptchaService } from '../auth/captcha.js';
 import { AuthService, type ClientInfo } from '../auth/auth.service.js';
 import { hashPassword } from '../auth/crypto.js';
@@ -339,24 +340,20 @@ export class PortalPhoneService {
         message: 'This mobile number already belongs to another account',
       });
     await this.#claim(row.id);
-    await this.#db.user.update({
-      where: { id: userId },
-      data: { phone: row.phone, phoneVerifiedAt: new Date() },
-    });
     const organizationId = await this.portal.portalOrganization(userId);
-    if (organizationId) {
-      await this.#db.auditLog.create({
-        data: {
-          id: prefixedId('aud'),
-          organizationId,
-          actorUserId: userId,
-          action: 'portal.phone_verified',
-          targetType: 'user',
-          targetId: userId,
-        },
+    await this.#db.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: userId },
+        data: { phone: row.phone, phoneVerifiedAt: new Date() },
       });
-      await this.portal.grantWelcome(organizationId);
-    }
+      if (organizationId)
+        await recordAudit(
+          tx,
+          { organizationId, userId },
+          { action: 'portal.phone_verified', targetType: 'user', targetId: userId },
+        );
+    });
+    if (organizationId) await this.portal.grantWelcome(organizationId);
     return { verified: true as const, phone: maskPhone(row.phone) };
   }
 }

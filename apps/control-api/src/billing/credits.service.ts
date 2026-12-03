@@ -31,6 +31,7 @@ import {
 import { DiRouterError, type Logger, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import { LOGGER } from '../infra/tokens.js';
 import type { OrgContext } from '../rbac/org.guard.js';
@@ -109,19 +110,15 @@ export class CreditsService {
     }
   }
 
-  async #audit(ctx: OrgContext, action: string, targetType: string, targetId: string, diff = {}) {
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: ctx.organizationId,
-        actorUserId: ctx.userId,
-        ...(ctx.ip ? { ip: ctx.ip } : {}),
-        action,
-        targetType,
-        targetId,
-        diff,
-      },
-    });
+  #audit(
+    db: AuditClient,
+    ctx: OrgContext,
+    action: string,
+    targetType: string,
+    targetId: string,
+    diff = {},
+  ) {
+    return recordAudit(db, ctx, { action, targetType, targetId, diff });
   }
 
   /** Model ids must exist: a typo would sell credit that nothing can spend. */
@@ -215,20 +212,23 @@ export class CreditsService {
   async createPackage(ctx: OrgContext, input: PackageInput) {
     const id = prefixedId('pkg');
     const allowedModels = await this.#models(input.allowedModels);
-    const row = await this.#unique(() =>
-      this.db.creditPackage.create({
-        data: {
-          id,
-          name: input.name,
-          priceUsd: input.priceUsd,
-          bonusPercent: input.bonusPercent,
-          validityDays: input.validityDays,
-          allowedModels,
-          active: input.active ?? true,
-        },
-      }),
-    );
-    await this.#audit(ctx, 'billing.package_created', 'credit_package', id, input);
+    const row = await this.db.$transaction(async (tx) => {
+      const created = await this.#unique(() =>
+        tx.creditPackage.create({
+          data: {
+            id,
+            name: input.name,
+            priceUsd: input.priceUsd,
+            bonusPercent: input.bonusPercent,
+            validityDays: input.validityDays,
+            allowedModels,
+            active: input.active ?? true,
+          },
+        }),
+      );
+      await this.#audit(tx, ctx, 'billing.package_created', 'credit_package', id, input);
+      return created;
+    });
     return this.#packageView(row);
   }
 
@@ -238,20 +238,23 @@ export class CreditsService {
     if (!found) throw new DiRouterError('not_found', { message: 'Package not found' });
     const allowedModels =
       input.allowedModels !== undefined ? await this.#models(input.allowedModels) : undefined;
-    const row = await this.#unique(() =>
-      this.db.creditPackage.update({
-        where: { id },
-        data: {
-          ...(input.name !== undefined ? { name: input.name } : {}),
-          ...(input.priceUsd !== undefined ? { priceUsd: input.priceUsd } : {}),
-          ...(input.bonusPercent !== undefined ? { bonusPercent: input.bonusPercent } : {}),
-          ...(input.validityDays !== undefined ? { validityDays: input.validityDays } : {}),
-          ...(allowedModels !== undefined ? { allowedModels } : {}),
-          ...(input.active !== undefined ? { active: input.active } : {}),
-        },
-      }),
-    );
-    await this.#audit(ctx, 'billing.package_updated', 'credit_package', id, input);
+    const row = await this.db.$transaction(async (tx) => {
+      const updated = await this.#unique(() =>
+        tx.creditPackage.update({
+          where: { id },
+          data: {
+            ...(input.name !== undefined ? { name: input.name } : {}),
+            ...(input.priceUsd !== undefined ? { priceUsd: input.priceUsd } : {}),
+            ...(input.bonusPercent !== undefined ? { bonusPercent: input.bonusPercent } : {}),
+            ...(input.validityDays !== undefined ? { validityDays: input.validityDays } : {}),
+            ...(allowedModels !== undefined ? { allowedModels } : {}),
+            ...(input.active !== undefined ? { active: input.active } : {}),
+          },
+        }),
+      );
+      await this.#audit(tx, ctx, 'billing.package_updated', 'credit_package', id, input);
+      return updated;
+    });
     return this.#packageView(row);
   }
 
@@ -316,8 +319,8 @@ export class CreditsService {
     const wallet = await this.wallets.ensure(org.id);
     let result: GrantResult;
     try {
-      result = await this.db.$transaction((tx) =>
-        grantCreditInTransaction(tx, {
+      result = await this.db.$transaction(async (tx) => {
+        const granted = await grantCreditInTransaction(tx, {
           walletId: wallet.id,
           source: 'manual',
           allowedModels,
@@ -330,18 +333,19 @@ export class CreditsService {
           funding: [
             { walletId: SYSTEM_WALLETS.promo, amountUsd: fromUnits(-toUnits(input.amountUsd)) },
           ],
-        }),
-      );
+        });
+        if (granted.created)
+          await this.#audit(tx, ctx, 'billing.credit_granted', 'organization', org.id, {
+            ...input,
+            grantId: granted.grantId,
+            transactionId: granted.transactionId,
+          });
+        return granted;
+      });
     } catch (error) {
       throw ledgerProblem(error);
     }
     await this.wallets.mirror(result.wallets);
-    if (result.created)
-      await this.#audit(ctx, 'billing.credit_granted', 'organization', org.id, {
-        ...input,
-        grantId: result.grantId,
-        transactionId: result.transactionId,
-      });
     return {
       grantId: result.grantId,
       transactionId: result.transactionId,

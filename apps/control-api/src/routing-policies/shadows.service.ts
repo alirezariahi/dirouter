@@ -8,6 +8,7 @@ import { Prisma } from '@dirouter/db';
 import { prefixedId } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import { ValkeyService } from '../infra/valkey.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
@@ -80,21 +81,27 @@ export class ShadowPoliciesService {
 
   async create(org: OrgContext, input: ShadowInput) {
     await this.#validate(org, input);
-    const row = await this.db.shadowPolicy.create({
-      data: {
-        id: prefixedId('shd'),
-        organizationId: org.organizationId,
-        name: input.name,
-        enabled: input.enabled ?? true,
-        match: input.match,
-        target: input.target,
-        sampleRate: new Prisma.Decimal(input.sampleRate),
-        dailyBudgetUsd: new Prisma.Decimal(input.dailyBudgetUsd),
-        projectId: input.projectId ?? null,
-        ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
-      },
+    const row = await this.db.$transaction(async (tx) => {
+      const created = await tx.shadowPolicy.create({
+        data: {
+          id: prefixedId('shd'),
+          organizationId: org.organizationId,
+          name: input.name,
+          enabled: input.enabled ?? true,
+          match: input.match,
+          target: input.target,
+          sampleRate: new Prisma.Decimal(input.sampleRate),
+          dailyBudgetUsd: new Prisma.Decimal(input.dailyBudgetUsd),
+          projectId: input.projectId ?? null,
+          ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+        },
+      });
+      await this.#audit(tx, org, 'shadow_policy.created', created.id, {
+        name: created.name,
+        target: created.target,
+      });
+      return created;
     });
-    await this.#audit(org, 'shadow_policy.created', row.id, { name: row.name, target: row.target });
     this.snapshots.schedule('shadow policy created', 0);
     return viewShadow(row);
   }
@@ -106,32 +113,37 @@ export class ShadowPoliciesService {
       dailyBudgetUsd: patch.dailyBudgetUsd ?? usd(stored.dailyBudgetUsd),
       projectId: patch.projectId === undefined ? stored.projectId : patch.projectId,
     });
-    const row = await this.db.shadowPolicy.update({
-      where: { id },
-      data: {
-        ...(patch.name !== undefined ? { name: patch.name } : {}),
-        ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
-        ...(patch.match !== undefined ? { match: patch.match } : {}),
-        ...(patch.target !== undefined ? { target: patch.target } : {}),
-        ...(patch.sampleRate !== undefined
-          ? { sampleRate: new Prisma.Decimal(patch.sampleRate) }
-          : {}),
-        ...(patch.dailyBudgetUsd !== undefined
-          ? { dailyBudgetUsd: new Prisma.Decimal(patch.dailyBudgetUsd) }
-          : {}),
-        ...(patch.projectId !== undefined ? { projectId: patch.projectId } : {}),
-        ...(patch.timeoutMs !== undefined ? { timeoutMs: patch.timeoutMs } : {}),
-      },
+    const row = await this.db.$transaction(async (tx) => {
+      const updated = await tx.shadowPolicy.update({
+        where: { id },
+        data: {
+          ...(patch.name !== undefined ? { name: patch.name } : {}),
+          ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+          ...(patch.match !== undefined ? { match: patch.match } : {}),
+          ...(patch.target !== undefined ? { target: patch.target } : {}),
+          ...(patch.sampleRate !== undefined
+            ? { sampleRate: new Prisma.Decimal(patch.sampleRate) }
+            : {}),
+          ...(patch.dailyBudgetUsd !== undefined
+            ? { dailyBudgetUsd: new Prisma.Decimal(patch.dailyBudgetUsd) }
+            : {}),
+          ...(patch.projectId !== undefined ? { projectId: patch.projectId } : {}),
+          ...(patch.timeoutMs !== undefined ? { timeoutMs: patch.timeoutMs } : {}),
+        },
+      });
+      await this.#audit(tx, org, 'shadow_policy.updated', id, { fields: Object.keys(patch) });
+      return updated;
     });
-    await this.#audit(org, 'shadow_policy.updated', id, { fields: Object.keys(patch) });
     this.snapshots.schedule('shadow policy updated', 0);
     return viewShadow(row);
   }
 
   async remove(org: OrgContext, id: string) {
     await this.#owned(org, id);
-    await this.db.shadowPolicy.delete({ where: { id } });
-    await this.#audit(org, 'shadow_policy.deleted', id);
+    await this.db.$transaction(async (tx) => {
+      await tx.shadowPolicy.delete({ where: { id } });
+      await this.#audit(tx, org, 'shadow_policy.deleted', id);
+    });
     this.snapshots.schedule('shadow policy deleted', 0);
   }
 
@@ -204,18 +216,7 @@ export class ShadowPoliciesService {
     return row;
   }
 
-  async #audit(org: OrgContext, action: string, targetId: string, diff?: object) {
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: org.organizationId,
-        actorUserId: org.userId,
-        ...(org.ip ? { ip: org.ip } : {}),
-        action,
-        targetType: 'routing_policy',
-        targetId,
-        ...(diff ? { diff } : {}),
-      },
-    });
+  #audit(db: AuditClient, org: OrgContext, action: string, targetId: string, diff?: object) {
+    return recordAudit(db, org, { action, targetType: 'routing_policy', targetId, diff });
   }
 }

@@ -17,6 +17,7 @@ import {
 import { Prisma } from '@dirouter/db';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { slugify } from '../common/ids.js';
 import { assertPublicUrls } from './public-urls.js';
 import { ENV, type Env } from '../env.js';
@@ -369,70 +370,76 @@ export class ProvidersService {
         : Object.fromEntries(
             Object.entries(input.options).filter(([key]) => !TERMS_OPTIONS.includes(key)),
           ));
-    await this.db.provider.update({
-      where: { id },
-      data: {
-        ...(input.name !== undefined ? { name: input.name } : {}),
-        ...(input.slug !== undefined ? { slug: input.slug } : {}),
-        ...(input.baseUrl !== undefined ? { baseUrl: input.baseUrl } : {}),
-        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
-        ...(input.proxyUrl !== undefined ? { proxyUrl: input.proxyUrl } : {}),
-        ...(input.timeouts !== undefined
-          ? {
-              timeouts:
-                input.timeouts === null
-                  ? Prisma.DbNull
-                  : (input.timeouts as Prisma.InputJsonObject),
-            }
-          : {}),
-        ...(options !== undefined ? { options: options as Prisma.InputJsonObject } : {}),
-        ...(input.maxConcurrency !== undefined ? { maxConcurrency: input.maxConcurrency } : {}),
-        ...(input.dataPolicy !== undefined
-          ? {
-              dataPolicy:
-                input.dataPolicy === null
-                  ? Prisma.DbNull
-                  : (input.dataPolicy as Prisma.InputJsonObject),
-            }
-          : {}),
-      },
-    });
-    await this.#audit(this.db, ctx, 'provider.updated', 'provider', id, redactInput(input));
-    if (plugin?.accepted)
-      await this.#audit(this.db, ctx, 'provider.terms_accepted', 'provider', id, {
-        plugin: plugin.plugin.name,
-        terms: plugin.plugin.termsWarning?.text,
+    await this.db.$transaction(async (tx) => {
+      await tx.provider.update({
+        where: { id },
+        data: {
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.slug !== undefined ? { slug: input.slug } : {}),
+          ...(input.baseUrl !== undefined ? { baseUrl: input.baseUrl } : {}),
+          ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+          ...(input.proxyUrl !== undefined ? { proxyUrl: input.proxyUrl } : {}),
+          ...(input.timeouts !== undefined
+            ? {
+                timeouts:
+                  input.timeouts === null
+                    ? Prisma.DbNull
+                    : (input.timeouts as Prisma.InputJsonObject),
+              }
+            : {}),
+          ...(options !== undefined ? { options: options as Prisma.InputJsonObject } : {}),
+          ...(input.maxConcurrency !== undefined ? { maxConcurrency: input.maxConcurrency } : {}),
+          ...(input.dataPolicy !== undefined
+            ? {
+                dataPolicy:
+                  input.dataPolicy === null
+                    ? Prisma.DbNull
+                    : (input.dataPolicy as Prisma.InputJsonObject),
+              }
+            : {}),
+        },
       });
+      await this.#audit(tx, ctx, 'provider.updated', 'provider', id, redactInput(input));
+      if (plugin?.accepted)
+        await this.#audit(tx, ctx, 'provider.terms_accepted', 'provider', id, {
+          plugin: plugin.plugin.name,
+          terms: plugin.plugin.termsWarning?.text,
+        });
+    });
     return this.view(await this.load(ctx, id));
   }
 
   async remove(ctx: OrgContext, id: string) {
     await this.load(ctx, id);
-    await this.db.provider.update({
-      where: { id },
-      data: { deletedAt: new Date(), enabled: false, slug: `deleted-${id}` },
+    await this.db.$transaction(async (tx) => {
+      await tx.provider.update({
+        where: { id },
+        data: { deletedAt: new Date(), enabled: false, slug: `deleted-${id}` },
+      });
+      await this.#audit(tx, ctx, 'provider.deleted', 'provider', id);
     });
-    await this.#audit(this.db, ctx, 'provider.deleted', 'provider', id);
   }
 
   async addCredential(ctx: OrgContext, providerId: string, c: CredentialInput) {
     await this.load(ctx, providerId);
     await this.#assertPublicUrls(ctx, [c.proxyUrl]);
     const cid = prefixedId('cred');
-    await this.db.credential.create({
-      data: {
-        id: cid,
+    await this.db.$transaction(async (tx) => {
+      await tx.credential.create({
+        data: {
+          id: cid,
+          providerId,
+          name: c.name,
+          ...this.#encrypt(cid, c.secret),
+          weight: c.weight ?? 1,
+          headers: c.headers ?? {},
+          proxyUrl: c.proxyUrl ?? null,
+        },
+      });
+      await this.#audit(tx, ctx, 'credential.created', 'credential', cid, {
         providerId,
         name: c.name,
-        ...this.#encrypt(cid, c.secret),
-        weight: c.weight ?? 1,
-        headers: c.headers ?? {},
-        proxyUrl: c.proxyUrl ?? null,
-      },
-    });
-    await this.#audit(this.db, ctx, 'credential.created', 'credential', cid, {
-      providerId,
-      name: c.name,
+      });
     });
     return this.view(await this.load(ctx, providerId));
   }
@@ -446,36 +453,40 @@ export class ProvidersService {
     const p = await this.load(ctx, providerId);
     if (!p.credentials.some((x) => x.id === credentialId)) throw notFound();
     await this.#assertPublicUrls(ctx, [c.proxyUrl]);
-    await this.db.credential.update({
-      where: { id: credentialId },
-      data: {
-        ...(c.name !== undefined ? { name: c.name } : {}),
-        ...(c.secret !== undefined ? this.#encrypt(credentialId, c.secret) : {}),
-        ...(c.weight !== undefined ? { weight: c.weight } : {}),
-        ...(c.headers !== undefined ? { headers: c.headers } : {}),
-        ...(c.proxyUrl !== undefined ? { proxyUrl: c.proxyUrl } : {}),
-        ...(c.status !== undefined ? { status: c.status } : {}),
-      },
+    await this.db.$transaction(async (tx) => {
+      await tx.credential.update({
+        where: { id: credentialId },
+        data: {
+          ...(c.name !== undefined ? { name: c.name } : {}),
+          ...(c.secret !== undefined ? this.#encrypt(credentialId, c.secret) : {}),
+          ...(c.weight !== undefined ? { weight: c.weight } : {}),
+          ...(c.headers !== undefined ? { headers: c.headers } : {}),
+          ...(c.proxyUrl !== undefined ? { proxyUrl: c.proxyUrl } : {}),
+          ...(c.status !== undefined ? { status: c.status } : {}),
+        },
+      });
+      await this.#audit(
+        tx,
+        ctx,
+        c.secret ? 'credential.rotated' : 'credential.updated',
+        'credential',
+        credentialId,
+        {
+          ...redactInput(c),
+        },
+      );
     });
-    await this.#audit(
-      this.db,
-      ctx,
-      c.secret ? 'credential.rotated' : 'credential.updated',
-      'credential',
-      credentialId,
-      {
-        ...redactInput(c),
-      },
-    );
     return this.view(await this.load(ctx, providerId));
   }
 
   async removeCredential(ctx: OrgContext, providerId: string, credentialId: string) {
     const p = await this.load(ctx, providerId);
     if (!p.credentials.some((x) => x.id === credentialId)) throw notFound();
-    await this.db.credential.delete({ where: { id: credentialId } });
-    await this.#audit(this.db, ctx, 'credential.deleted', 'credential', credentialId, {
-      providerId,
+    await this.db.$transaction(async (tx) => {
+      await tx.credential.delete({ where: { id: credentialId } });
+      await this.#audit(tx, ctx, 'credential.deleted', 'credential', credentialId, {
+        providerId,
+      });
     });
   }
 
@@ -633,26 +644,15 @@ export class ProvidersService {
     };
   }
 
-  async #audit(
-    db: Pick<PrismaService['client'], 'auditLog'>,
+  #audit(
+    db: AuditClient,
     ctx: OrgContext,
     action: string,
     targetType: string,
     targetId: string,
     diff?: object,
   ) {
-    await db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: ctx.organizationId,
-        actorUserId: ctx.userId,
-        ...(ctx.ip ? { ip: ctx.ip } : {}),
-        action,
-        targetType,
-        targetId,
-        ...(diff ? { diff } : {}),
-      },
-    });
+    return recordAudit(db, ctx, { action, targetType, targetId, diff });
   }
 }
 

@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { DiRouterError, ForbiddenError, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { type SessionView, SessionsService } from '../auth/sessions.service.js';
 import { hashInvite, slugify } from '../common/ids.js';
 import { ENV, type Env } from '../env.js';
@@ -42,25 +43,15 @@ export class OrgsService {
     return this.prisma.client;
   }
 
-  async #audit(
+  #audit(
+    db: AuditClient,
     ctx: OrgContext,
     action: string,
     targetType: string,
     targetId: string,
     diff?: object,
   ) {
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: ctx.organizationId,
-        actorUserId: ctx.userId,
-        ...(ctx.ip ? { ip: ctx.ip } : {}),
-        action,
-        targetType,
-        targetId,
-        ...(diff ? { diff } : {}),
-      },
-    });
+    return recordAudit(db, ctx, { action, targetType, targetId, diff });
   }
 
   async getOrg(ctx: OrgContext) {
@@ -83,8 +74,10 @@ export class OrgsService {
       ...(patch.name !== undefined ? { name: patch.name } : {}),
       ...(patch.dropParams !== undefined ? { dropParams: patch.dropParams } : {}),
     };
-    await this.db.organization.update({ where: { id: ctx.organizationId }, data });
-    await this.#audit(ctx, 'org.updated', 'organization', ctx.organizationId, data);
+    await this.db.$transaction(async (tx) => {
+      await tx.organization.update({ where: { id: ctx.organizationId }, data });
+      await this.#audit(tx, ctx, 'org.updated', 'organization', ctx.organizationId, data);
+    });
     return this.getOrg(ctx);
   }
 
@@ -177,30 +170,37 @@ export class OrgsService {
         nextCustomRoleId = custom.id;
       }
     }
-    await this.db.membership.update({
-      where: { id: target.id },
-      data: { role, customRoleId: nextCustomRoleId },
-    });
-    await this.#audit(ctx, 'member.role_changed', 'user', userId, {
-      from: target.role,
-      to: role,
-      ...(customRoleId !== undefined ? { customRoleId: nextCustomRoleId } : {}),
+    const customRoleIdNext = nextCustomRoleId;
+    await this.db.$transaction(async (tx) => {
+      await tx.membership.update({
+        where: { id: target.id },
+        data: { role, customRoleId: customRoleIdNext },
+      });
+      await this.#audit(tx, ctx, 'member.role_changed', 'user', userId, {
+        from: target.role,
+        to: role,
+        ...(customRoleId !== undefined ? { customRoleId: customRoleIdNext } : {}),
+      });
     });
     return { userId, role, customRoleId: nextCustomRoleId };
   }
 
   async removeMember(ctx: OrgContext, userId: string) {
     const target = await this.#checkMemberChange(ctx, userId);
-    await this.db.membership.delete({ where: { id: target.id } });
-    // Their own connections to MCP servers (card 38.1) go with them.
+    // Their own connections to MCP servers (card 38.1) go with them; dropped first, so a failed
+    // removal never leaves a removed member's connections behind.
     const connections = await this.mcpVault.dropMemberConnections(ctx.organizationId, userId);
-    await this.#audit(
-      ctx,
-      'member.removed',
-      'user',
-      userId,
-      connections > 0 ? { mcpConnectionsRevoked: connections } : undefined,
-    );
+    await this.db.$transaction(async (tx) => {
+      await tx.membership.delete({ where: { id: target.id } });
+      await this.#audit(
+        tx,
+        ctx,
+        'member.removed',
+        'user',
+        userId,
+        connections > 0 ? { mcpConnectionsRevoked: connections } : undefined,
+      );
+    });
   }
 
   /**
@@ -251,7 +251,7 @@ export class OrgsService {
   async revokeMemberSessions(ctx: OrgContext, userId: string) {
     await this.#manageableMember(ctx, userId);
     const result = await this.sessions.revokeAll(userId, { audit: false });
-    await this.#audit(ctx, 'member.sessions_revoked', 'user', userId, {
+    await this.#audit(this.db, ctx, 'member.sessions_revoked', 'user', userId, {
       sessions: result.revoked,
     });
     return result;
@@ -288,20 +288,23 @@ export class OrgsService {
     if (already) throw new DiRouterError('conflict', { message: 'User is already a member' });
     // The token is shown to the inviter only once; the DB stores only its hash.
     const token = randomBytes(24).toString('base64url');
-    const invitation = await this.db.invitation.create({
-      data: {
-        id: prefixedId('inv'),
-        organizationId: ctx.organizationId,
+    const invitation = await this.db.$transaction(async (tx) => {
+      const created = await tx.invitation.create({
+        data: {
+          id: prefixedId('inv'),
+          organizationId: ctx.organizationId,
+          email: normalized,
+          role,
+          tokenHash: hashInvite(token),
+          invitedById: ctx.userId,
+          expiresAt: new Date(Date.now() + INVITE_TTL_MS),
+        },
+      });
+      await this.#audit(tx, ctx, 'invitation.created', 'invitation', created.id, {
         email: normalized,
         role,
-        tokenHash: hashInvite(token),
-        invitedById: ctx.userId,
-        expiresAt: new Date(Date.now() + INVITE_TTL_MS),
-      },
-    });
-    await this.#audit(ctx, 'invitation.created', 'invitation', invitation.id, {
-      email: normalized,
-      role,
+      });
+      return created;
     });
     const url = `${this.env.PUBLIC_DASHBOARD_URL.replace(/\/+$/, '')}/invite/${token}`;
     return {
@@ -343,7 +346,7 @@ export class OrgsService {
       ].join('\n'),
     });
     if (!sent.ok)
-      await this.#audit(ctx, 'invitation.email_failed', 'invitation', invitation.id, {
+      await this.#audit(this.db, ctx, 'invitation.email_failed', 'invitation', invitation.id, {
         error: sent.error,
       });
     // Accepting a delivered invitation proves the invitee's address; an undelivered one does not.
@@ -356,12 +359,14 @@ export class OrgsService {
   }
 
   async revokeInvitation(ctx: OrgContext, id: string) {
-    const r = await this.db.invitation.updateMany({
-      where: { id, organizationId: ctx.organizationId, acceptedAt: null, revokedAt: null },
-      data: { revokedAt: new Date() },
+    await this.db.$transaction(async (tx) => {
+      const r = await tx.invitation.updateMany({
+        where: { id, organizationId: ctx.organizationId, acceptedAt: null, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      if (r.count === 0) throw notFound();
+      await this.#audit(tx, ctx, 'invitation.revoked', 'invitation', id);
     });
-    if (r.count === 0) throw notFound();
-    await this.#audit(ctx, 'invitation.revoked', 'invitation', id);
   }
 
   // ───── Teams and Projects ─────
@@ -374,17 +379,19 @@ export class OrgsService {
   }
 
   async createTeam(ctx: OrgContext, input: { name: string; slug?: string | undefined }) {
-    const team = await this.db.team.create({
-      data: {
-        id: prefixedId('team'),
-        organizationId: ctx.organizationId,
-        name: input.name,
-        slug: input.slug ?? slugify(input.name),
-      },
-      select: { id: true, name: true, slug: true, createdAt: true },
+    return this.db.$transaction(async (tx) => {
+      const team = await tx.team.create({
+        data: {
+          id: prefixedId('team'),
+          organizationId: ctx.organizationId,
+          name: input.name,
+          slug: input.slug ?? slugify(input.name),
+        },
+        select: { id: true, name: true, slug: true, createdAt: true },
+      });
+      await this.#audit(tx, ctx, 'team.created', 'team', team.id, { name: team.name });
+      return team;
     });
-    await this.#audit(ctx, 'team.created', 'team', team.id, { name: team.name });
-    return team;
   }
 
   async updateTeam(
@@ -393,29 +400,31 @@ export class OrgsService {
     input: { name?: string | undefined; slug?: string | undefined },
   ) {
     await this.#own('team', ctx, id);
-    const team = await this.db.team.update({
-      where: { id },
-      data: {
-        ...(input.name ? { name: input.name } : {}),
-        ...(input.slug ? { slug: input.slug } : {}),
-      },
-      select: { id: true, name: true, slug: true, createdAt: true },
+    return this.db.$transaction(async (tx) => {
+      const team = await tx.team.update({
+        where: { id },
+        data: {
+          ...(input.name ? { name: input.name } : {}),
+          ...(input.slug ? { slug: input.slug } : {}),
+        },
+        select: { id: true, name: true, slug: true, createdAt: true },
+      });
+      await this.#audit(tx, ctx, 'team.updated', 'team', id, input);
+      return team;
     });
-    await this.#audit(ctx, 'team.updated', 'team', id, input);
-    return team;
   }
 
   async deleteTeam(ctx: OrgContext, id: string) {
     await this.#own('team', ctx, id);
     // soft-delete; team projects remain without a team.
-    await this.db.$transaction([
-      this.db.team.update({
+    await this.db.$transaction(async (tx) => {
+      await tx.team.update({
         where: { id },
         data: { deletedAt: new Date(), slug: `deleted-${id}` },
-      }),
-      this.db.project.updateMany({ where: { teamId: id }, data: { teamId: null } }),
-    ]);
-    await this.#audit(ctx, 'team.deleted', 'team', id);
+      });
+      await tx.project.updateMany({ where: { teamId: id }, data: { teamId: null } });
+      await this.#audit(tx, ctx, 'team.deleted', 'team', id);
+    });
   }
 
   async projects(ctx: OrgContext) {
@@ -431,18 +440,22 @@ export class OrgsService {
     input: { name: string; slug?: string | undefined; teamId?: string | null | undefined },
   ) {
     if (input.teamId) await this.#own('team', ctx, input.teamId);
-    const project = await this.db.project.create({
-      data: {
-        id: prefixedId('prj'),
-        organizationId: ctx.organizationId,
-        name: input.name,
-        slug: input.slug ?? slugify(input.name),
-        teamId: input.teamId ?? null,
-      },
-      select: { id: true, name: true, slug: true, teamId: true, createdAt: true },
+    return this.db.$transaction(async (tx) => {
+      const project = await tx.project.create({
+        data: {
+          id: prefixedId('prj'),
+          organizationId: ctx.organizationId,
+          name: input.name,
+          slug: input.slug ?? slugify(input.name),
+          teamId: input.teamId ?? null,
+        },
+        select: { id: true, name: true, slug: true, teamId: true, createdAt: true },
+      });
+      await this.#audit(tx, ctx, 'project.created', 'project', project.id, {
+        name: project.name,
+      });
+      return project;
     });
-    await this.#audit(ctx, 'project.created', 'project', project.id, { name: project.name });
-    return project;
   }
 
   async updateProject(
@@ -456,26 +469,30 @@ export class OrgsService {
   ) {
     await this.#own('project', ctx, id);
     if (input.teamId) await this.#own('team', ctx, input.teamId);
-    const project = await this.db.project.update({
-      where: { id },
-      data: {
-        ...(input.name ? { name: input.name } : {}),
-        ...(input.slug ? { slug: input.slug } : {}),
-        ...(input.teamId !== undefined ? { teamId: input.teamId } : {}),
-      },
-      select: { id: true, name: true, slug: true, teamId: true, createdAt: true },
+    return this.db.$transaction(async (tx) => {
+      const project = await tx.project.update({
+        where: { id },
+        data: {
+          ...(input.name ? { name: input.name } : {}),
+          ...(input.slug ? { slug: input.slug } : {}),
+          ...(input.teamId !== undefined ? { teamId: input.teamId } : {}),
+        },
+        select: { id: true, name: true, slug: true, teamId: true, createdAt: true },
+      });
+      await this.#audit(tx, ctx, 'project.updated', 'project', id, input);
+      return project;
     });
-    await this.#audit(ctx, 'project.updated', 'project', id, input);
-    return project;
   }
 
   async deleteProject(ctx: OrgContext, id: string) {
     await this.#own('project', ctx, id);
-    await this.db.project.update({
-      where: { id },
-      data: { deletedAt: new Date(), slug: `deleted-${id}` },
+    await this.db.$transaction(async (tx) => {
+      await tx.project.update({
+        where: { id },
+        data: { deletedAt: new Date(), slug: `deleted-${id}` },
+      });
+      await this.#audit(tx, ctx, 'project.deleted', 'project', id);
     });
-    await this.#audit(ctx, 'project.deleted', 'project', id);
   }
 
   /** The record must belong to this organization and not be deleted; otherwise 404 (not 403). */

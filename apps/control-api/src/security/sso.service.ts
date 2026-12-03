@@ -22,6 +22,7 @@ import { createRemoteJWKSet, type JWTPayload, jwtVerify } from 'jose';
 import { AuthService, type ClientInfo, type Session } from '../auth/auth.service.js';
 import { hashPassword } from '../auth/crypto.js';
 import { ENV, type Env } from '../env.js';
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import { ValkeyService } from '../infra/valkey.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
@@ -206,36 +207,42 @@ export class SsoService {
       await assertOutboundUrlAllowed(issuer, this.#production);
     }
     const id = prefixedId('sso');
-    const row = await this.prisma.client.ssoConnection.create({
-      data: {
-        id,
-        organizationId: org.organizationId,
-        name: input.name,
-        issuer,
-        clientId: input.clientId,
-        // SAML has no client secret; the column holds an empty value that is never decrypted.
-        clientSecretEnc: saml
-          ? ''
-          : encrypt(this.env.MASTER_KEY, input.clientSecret ?? '', `sso:${id}`),
-        keyVersion: this.env.MASTER_KEY.currentVersion,
-        protocol: saml ? 'saml' : 'oidc',
-        ...(saml
-          ? { samlSsoUrl: input.samlSsoUrl ?? null, samlCert: normalizeCert(input.samlCert ?? '') }
-          : {}),
-        enabled: input.enabled ?? true,
-        defaultRole,
-        allowedDomains,
-        groupRoleMap: (input.groupRoleMap ?? {}) as never,
-      },
-    });
-    await this.audit(org, 'sso.created', id, {
-      name: row.name,
-      protocol: row.protocol,
-      issuer: row.issuer,
-      enabled: row.enabled,
-      defaultRole: row.defaultRole,
-      allowedDomains: row.allowedDomains,
-      groupRoleMap: row.groupRoleMap,
+    const row = await this.prisma.client.$transaction(async (tx) => {
+      const created = await tx.ssoConnection.create({
+        data: {
+          id,
+          organizationId: org.organizationId,
+          name: input.name,
+          issuer,
+          clientId: input.clientId,
+          // SAML has no client secret; the column holds an empty value that is never decrypted.
+          clientSecretEnc: saml
+            ? ''
+            : encrypt(this.env.MASTER_KEY, input.clientSecret ?? '', `sso:${id}`),
+          keyVersion: this.env.MASTER_KEY.currentVersion,
+          protocol: saml ? 'saml' : 'oidc',
+          ...(saml
+            ? {
+                samlSsoUrl: input.samlSsoUrl ?? null,
+                samlCert: normalizeCert(input.samlCert ?? ''),
+              }
+            : {}),
+          enabled: input.enabled ?? true,
+          defaultRole,
+          allowedDomains,
+          groupRoleMap: (input.groupRoleMap ?? {}) as never,
+        },
+      });
+      await this.audit(tx, org, 'sso.created', id, {
+        name: created.name,
+        protocol: created.protocol,
+        issuer: created.issuer,
+        enabled: created.enabled,
+        defaultRole: created.defaultRole,
+        allowedDomains: created.allowedDomains,
+        groupRoleMap: created.groupRoleMap,
+      });
+      return created;
     });
     return this.#public(row);
   }
@@ -260,49 +267,56 @@ export class SsoService {
     if (saml && (patch.samlSsoUrl !== undefined || patch.samlCert !== undefined))
       this.#assertSaml(patch.samlSsoUrl ?? current.samlSsoUrl, patch.samlCert ?? current.samlCert);
     if (!saml && issuer !== undefined) await assertOutboundUrlAllowed(issuer, this.#production);
-    const row = await this.prisma.client.ssoConnection.update({
-      where: { id },
-      data: {
-        ...(patch.name !== undefined ? { name: patch.name } : {}),
-        ...(issuer !== undefined ? { issuer } : {}),
-        ...(patch.clientId !== undefined ? { clientId: patch.clientId } : {}),
-        ...(patch.clientSecret !== undefined
-          ? {
-              clientSecretEnc: encrypt(this.env.MASTER_KEY, patch.clientSecret, `sso:${id}`),
-              keyVersion: this.env.MASTER_KEY.currentVersion,
-            }
-          : {}),
-        ...(saml && patch.samlSsoUrl !== undefined ? { samlSsoUrl: patch.samlSsoUrl } : {}),
-        ...(saml && patch.samlCert !== undefined
-          ? { samlCert: normalizeCert(patch.samlCert) }
-          : {}),
-        ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
-        ...(patch.defaultRole !== undefined ? { defaultRole: patch.defaultRole } : {}),
+    const row = await this.prisma.client.$transaction(async (tx) => {
+      const updated = await tx.ssoConnection.update({
+        where: { id },
+        data: {
+          ...(patch.name !== undefined ? { name: patch.name } : {}),
+          ...(issuer !== undefined ? { issuer } : {}),
+          ...(patch.clientId !== undefined ? { clientId: patch.clientId } : {}),
+          ...(patch.clientSecret !== undefined
+            ? {
+                clientSecretEnc: encrypt(this.env.MASTER_KEY, patch.clientSecret, `sso:${id}`),
+                keyVersion: this.env.MASTER_KEY.currentVersion,
+              }
+            : {}),
+          ...(saml && patch.samlSsoUrl !== undefined ? { samlSsoUrl: patch.samlSsoUrl } : {}),
+          ...(saml && patch.samlCert !== undefined
+            ? { samlCert: normalizeCert(patch.samlCert) }
+            : {}),
+          ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+          ...(patch.defaultRole !== undefined ? { defaultRole: patch.defaultRole } : {}),
+          ...(allowedDomains ? { allowedDomains } : {}),
+          ...(patch.groupRoleMap !== undefined
+            ? { groupRoleMap: patch.groupRoleMap as never }
+            : {}),
+        },
+      });
+      // The diff lists what changed; the client secret is only ever named, never written.
+      await this.audit(tx, org, 'sso.updated', id, {
+        fields: Object.keys(patch),
+        ...(patch.name !== undefined ? { name: updated.name } : {}),
+        ...(issuer !== undefined ? { issuer: updated.issuer, previousIssuer: current.issuer } : {}),
+        ...(patch.clientId !== undefined ? { clientId: updated.clientId } : {}),
+        ...(patch.samlSsoUrl !== undefined ? { samlSsoUrl: updated.samlSsoUrl } : {}),
+        ...(patch.enabled !== undefined ? { enabled: updated.enabled } : {}),
+        ...(patch.defaultRole !== undefined ? { defaultRole: updated.defaultRole } : {}),
         ...(allowedDomains ? { allowedDomains } : {}),
-        ...(patch.groupRoleMap !== undefined ? { groupRoleMap: patch.groupRoleMap as never } : {}),
-      },
+        ...(patch.groupRoleMap !== undefined ? { groupRoleMap: updated.groupRoleMap } : {}),
+      });
+      return updated;
     });
     this.#discoveryCache.delete(current.issuer);
-    // The diff lists what changed; the client secret is only ever named, never written.
-    await this.audit(org, 'sso.updated', id, {
-      fields: Object.keys(patch),
-      ...(patch.name !== undefined ? { name: row.name } : {}),
-      ...(issuer !== undefined ? { issuer: row.issuer, previousIssuer: current.issuer } : {}),
-      ...(patch.clientId !== undefined ? { clientId: row.clientId } : {}),
-      ...(patch.samlSsoUrl !== undefined ? { samlSsoUrl: row.samlSsoUrl } : {}),
-      ...(patch.enabled !== undefined ? { enabled: row.enabled } : {}),
-      ...(patch.defaultRole !== undefined ? { defaultRole: row.defaultRole } : {}),
-      ...(allowedDomains ? { allowedDomains } : {}),
-      ...(patch.groupRoleMap !== undefined ? { groupRoleMap: row.groupRoleMap } : {}),
-    });
     return this.#public(row);
   }
 
   async remove(org: OrgContext, id: string) {
     const current = await this.owned(org, id);
-    await this.prisma.client.ssoConnection.delete({ where: { id } });
+    await this.prisma.client.$transaction(async (tx) => {
+      await tx.ssoConnection.delete({ where: { id } });
+      await this.audit(tx, org, 'sso.deleted', id, { name: current.name, issuer: current.issuer });
+    });
     this.#discoveryCache.delete(current.issuer);
-    await this.audit(org, 'sso.deleted', id, { name: current.name, issuer: current.issuer });
   }
 
   /** Login page lookup by email domain; returns nothing when SSO is not available. */
@@ -743,18 +757,7 @@ export class SsoService {
     return row;
   }
 
-  private async audit(org: OrgContext, action: string, targetId: string, diff?: object) {
-    await this.prisma.client.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: org.organizationId,
-        actorUserId: org.userId,
-        ...(org.ip ? { ip: org.ip } : {}),
-        action,
-        targetType: 'sso_connection',
-        targetId,
-        ...(diff ? { diff: diff as never } : {}),
-      },
-    });
+  private audit(db: AuditClient, org: OrgContext, action: string, targetId: string, diff?: object) {
+    return recordAudit(db, org, { action, targetType: 'sso_connection', targetId, diff });
   }
 }

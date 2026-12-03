@@ -14,6 +14,7 @@ import { DiRouterError, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 import type { Redis } from 'ioredis';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { LimitBudgetInput } from '../limits/limits.service.js';
 import { sameBudgets } from '../limits/limits.service.js';
@@ -160,17 +161,8 @@ export class ProviderSpendService {
     }
   }
 
-  #audit(ctx: OrgContext, targetType: string, targetId: string, diff: object) {
-    return {
-      id: prefixedId('aud'),
-      organizationId: ctx.organizationId,
-      actorUserId: ctx.userId,
-      ...(ctx.ip ? { ip: ctx.ip } : {}),
-      action: 'provider.spend_updated',
-      targetType,
-      targetId,
-      diff: JSON.parse(JSON.stringify(diff)) as Prisma.InputJsonValue,
-    };
+  #audit(db: AuditClient, ctx: OrgContext, targetType: string, targetId: string, diff: object) {
+    return recordAudit(db, ctx, { action: 'provider.spend_updated', targetType, targetId, diff });
   }
 
   async setProvider(ctx: OrgContext, id: string, input: ProviderSpendInput) {
@@ -182,7 +174,7 @@ export class ProviderSpendService {
           data: { credentialStrategy: input.credentialStrategy },
         });
       if (input.budgets) await this.#replaceBudgets(tx, ctx, 'PROVIDER_ACCOUNT', id, input.budgets);
-      await tx.auditLog.create({ data: this.#audit(ctx, 'provider', id, input) });
+      await this.#audit(tx, ctx, 'provider', id, input);
     });
     return this.get(ctx, id);
   }
@@ -211,7 +203,7 @@ export class ProviderSpendService {
         });
       if (input.budgets)
         await this.#replaceBudgets(tx, ctx, 'CREDENTIAL', credentialId, input.budgets);
-      await tx.auditLog.create({ data: this.#audit(ctx, 'credential', credentialId, input) });
+      await this.#audit(tx, ctx, 'credential', credentialId, input);
     });
     return this.get(ctx, id);
   }

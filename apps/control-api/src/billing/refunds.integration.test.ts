@@ -839,18 +839,27 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)(
               code: 'P2034',
             }),
           );
-        // The first two tries of the debit are deadlock victims; the third goes through.
+        // The refund and its audit row are created in their own transaction, which goes through;
+        // once the refund waits, the first two tries of the debit are deadlock victims and the
+        // third goes through.
+        const original = t.db.$transaction.bind(t.db);
+        let victims = 2;
         const spy = vi
           .spyOn(t.db, '$transaction')
-          .mockImplementationOnce(deadlock)
-          .mockImplementationOnce(deadlock);
+          .mockImplementation(async (...args: Parameters<typeof original>) => {
+            const waiting = await t.db.refund.count({
+              where: { paymentId: c.paymentId, status: 'PENDING' },
+            });
+            if (waiting > 0 && victims-- > 0) return deadlock();
+            return original(...args);
+          });
         try {
           const refund = await refundByOperator({ paymentId: c.paymentId, amountUsd: '4' });
           expect(refund.body).toMatchObject({ status: 'succeeded', failureReason: null });
           expect(await t.balance(c.org)).toBe('5.00000000');
 
           // A database that keeps deadlocking does not close the request: it stays pending.
-          spy.mockImplementation(deadlock);
+          victims = Number.POSITIVE_INFINITY;
           const stuck = await refundByOperator({ paymentId: c.paymentId, amountUsd: '1' });
           expect(stuck.status).toBe(503);
           spy.mockRestore();

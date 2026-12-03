@@ -9,6 +9,7 @@ import type { Logger } from '@dirouter/shared';
 import { prefixedId } from '@dirouter/shared';
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 
+import { type AuditActor, type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import { LOGGER } from '../infra/tokens.js';
 import { ValkeyService } from '../infra/valkey.service.js';
@@ -136,9 +137,9 @@ export class TrafficSplitsService implements OnModuleInit, OnModuleDestroy {
       await tx.trafficSplitVersion.create({
         data: this.#version(created, 'created', org.userId),
       });
+      await this.#audit(tx, org, 'traffic_split.created', id, { name: input.name });
       return created;
     });
-    await this.#audit(org, 'traffic_split.created', id, { name: input.name });
     this.snapshots.schedule('traffic split created', 0);
     return viewSplit(row);
   }
@@ -168,12 +169,16 @@ export class TrafficSplitsService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  /** Writes `config` as the next version of the split, with the reason it was made. */
+  /**
+   * Writes `config` as the next version of the split, with the reason it was made; the audit row
+   * commits with it.
+   */
   async #next(
-    org: Pick<OrgContext, 'organizationId'> & { userId: string | null },
+    org: Pick<OrgContext, 'organizationId' | 'ip'> & { userId: string | null },
     stored: Row,
     config: Config,
     reason: string,
+    audit: { action: string; diff?: object },
   ) {
     const row = await this.db.$transaction(async (tx) => {
       const updated = await tx.trafficSplit.update({
@@ -181,6 +186,7 @@ export class TrafficSplitsService implements OnModuleInit, OnModuleDestroy {
         data: { ...this.#data(config), version: { increment: 1 } },
       });
       await tx.trafficSplitVersion.create({ data: this.#version(updated, reason, org.userId) });
+      await this.#audit(tx, org, audit.action, stored.id, audit.diff);
       return updated;
     });
     this.snapshots.schedule(`traffic split ${reason}`, 0);
@@ -210,8 +216,10 @@ export class TrafficSplitsService implements OnModuleInit, OnModuleDestroy {
     if (patch.match !== undefined && patch.match !== current.match)
       throw invalid('match cannot change; create another split');
     await this.#validate(org, config);
-    const row = await this.#next(org, stored, config, 'updated');
-    await this.#audit(org, 'traffic_split.updated', id, { fields: Object.keys(patch) });
+    const row = await this.#next(org, stored, config, 'updated', {
+      action: 'traffic_split.updated',
+      diff: { fields: Object.keys(patch) },
+    });
     return viewSplit(row);
   }
 
@@ -234,10 +242,9 @@ export class TrafficSplitsService implements OnModuleInit, OnModuleDestroy {
       config = { ...(old.config as unknown as Config), match: stored.match };
       reason = 'restore';
     }
-    const row = await this.#next(org, stored, config, reason);
-    await this.#audit(org, `traffic_split.${reason}`, id, {
-      from: stored.version,
-      ...(toVersion !== undefined ? { toVersion } : {}),
+    const row = await this.#next(org, stored, config, reason, {
+      action: `traffic_split.${reason}`,
+      diff: { from: stored.version, ...(toVersion !== undefined ? { toVersion } : {}) },
     });
     return viewSplit(row);
   }
@@ -260,8 +267,10 @@ export class TrafficSplitsService implements OnModuleInit, OnModuleDestroy {
 
   async remove(org: OrgContext, id: string) {
     await this.#owned(org, id);
-    await this.db.trafficSplit.delete({ where: { id } });
-    await this.#audit(org, 'traffic_split.deleted', id);
+    await this.db.$transaction(async (tx) => {
+      await tx.trafficSplit.delete({ where: { id } });
+      await this.#audit(tx, org, 'traffic_split.deleted', id);
+    });
     this.snapshots.schedule('traffic split deleted', 0);
   }
 
@@ -349,23 +358,20 @@ export class TrafficSplitsService implements OnModuleInit, OnModuleDestroy {
           stored,
           { ...configOf(stored), state: 'rolled_back' },
           'auto_rollback',
+          {
+            action: 'traffic_split.auto_rollback',
+            diff: {
+              version: parsed.version,
+              errorRate: parsed.errorRate,
+              requests: parsed.requests,
+            },
+          },
         );
       } catch (error) {
         // Another replica wrote the next version first.
         if ((error as { code?: string }).code === 'P2025') continue;
         throw error;
       }
-      await this.db.auditLog.create({
-        data: {
-          id: prefixedId('aud'),
-          organizationId: parsed.organizationId,
-          actorUserId: null,
-          action: 'traffic_split.auto_rollback',
-          targetType: 'routing_policy',
-          targetId: parsed.splitId,
-          diff: { version: parsed.version, errorRate: parsed.errorRate, requests: parsed.requests },
-        },
-      });
       applied++;
     }
     return applied;
@@ -379,18 +385,7 @@ export class TrafficSplitsService implements OnModuleInit, OnModuleDestroy {
     return row;
   }
 
-  async #audit(org: OrgContext, action: string, targetId: string, diff?: object) {
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: org.organizationId,
-        actorUserId: org.userId,
-        ...(org.ip ? { ip: org.ip } : {}),
-        action,
-        targetType: 'routing_policy',
-        targetId,
-        ...(diff ? { diff } : {}),
-      },
-    });
+  #audit(db: AuditClient, actor: AuditActor, action: string, targetId: string, diff?: object) {
+    return recordAudit(db, actor, { action, targetType: 'routing_policy', targetId, diff });
   }
 }

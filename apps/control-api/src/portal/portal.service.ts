@@ -36,6 +36,7 @@ import {
 } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { recordAudit } from '../audit/record-audit.js';
 import { CaptchaService } from '../auth/captcha.js';
 import { hashPassword } from '../auth/crypto.js';
 import { AuthService, type ClientInfo, type Session } from '../auth/auth.service.js';
@@ -381,25 +382,20 @@ export class PortalService {
 
   /** Marks the address verified and grants the welcome credit the account was waiting for. */
   async markVerified(userId: string) {
-    const changed = await this.db.user.updateMany({
-      where: { id: userId, emailVerifiedAt: null },
-      data: { emailVerifiedAt: new Date() },
-    });
     const organizationId = await this.portalOrganization(userId);
-    if (organizationId) {
-      if (changed.count === 1)
-        await this.db.auditLog.create({
-          data: {
-            id: prefixedId('aud'),
-            organizationId,
-            actorUserId: userId,
-            action: 'portal.email_verified',
-            targetType: 'user',
-            targetId: userId,
-          },
-        });
-      await this.grantWelcome(organizationId);
-    }
+    await this.db.$transaction(async (tx) => {
+      const changed = await tx.user.updateMany({
+        where: { id: userId, emailVerifiedAt: null },
+        data: { emailVerifiedAt: new Date() },
+      });
+      if (organizationId && changed.count === 1)
+        await recordAudit(
+          tx,
+          { organizationId, userId },
+          { action: 'portal.email_verified', targetType: 'user', targetId: userId },
+        );
+    });
+    if (organizationId) await this.grantWelcome(organizationId);
   }
 
   /**

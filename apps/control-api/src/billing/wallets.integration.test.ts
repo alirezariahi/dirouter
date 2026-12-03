@@ -186,6 +186,51 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('wallets over HTTP', () => {
     expect(res.json()).toMatchObject({ code: 'insufficient_credit' });
   });
 
+  it('a refused audit row posts no adjustment', async () => {
+    const db = app.get(PrismaService).client;
+    await db.$executeRawUnsafe(`
+      CREATE OR REPLACE FUNCTION wl_fail_audit() RETURNS trigger AS $$
+      BEGIN
+        IF NEW.action = 'billing.wallet_adjusted' THEN RAISE EXCEPTION 'audit write refused'; END IF;
+        RETURN NEW;
+      END $$ LANGUAGE plpgsql`);
+    await db.$executeRawUnsafe(
+      'CREATE TRIGGER wl_fail_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION wl_fail_audit()',
+    );
+    const credit = { amountUsd: '4.5', reason: 'refused audit', idempotencyKey: 'audit-refused' };
+    const balance = async () =>
+      (
+        await db.wallet.findUniqueOrThrow({ where: { organizationId: customer } })
+      ).balanceUsd.toFixed(8);
+    const before = await balance();
+    try {
+      const res = await call(
+        'POST',
+        `orgs/${platform}/billing/wallets/${customer}/adjustments`,
+        operator,
+        credit,
+      );
+      expect(res.statusCode).toBe(500);
+    } finally {
+      await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS wl_fail_audit ON audit_logs');
+      await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS wl_fail_audit()');
+    }
+    expect(
+      await db.walletTransaction.count({
+        where: { idempotencyKey: `adjustment:${customer}:audit-refused` },
+      }),
+    ).toBe(0);
+    expect(await balance()).toBe(before);
+    // The key was not used up: the same request goes through once the audit can be written.
+    const again = await call(
+      'POST',
+      `orgs/${platform}/billing/wallets/${customer}/adjustments`,
+      operator,
+      credit,
+    );
+    expect(again.json()).toMatchObject({ created: true });
+  });
+
   it('the snapshot gives prepaid keys their wallet', async () => {
     const db = app.get(PrismaService).client;
     await db.project.create({

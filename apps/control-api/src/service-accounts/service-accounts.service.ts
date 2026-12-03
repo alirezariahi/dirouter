@@ -9,6 +9,7 @@
 import { DiRouterError, ForbiddenError, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { requireVerifiedEmail } from '../auth/acting-human.js';
 import { newManagementToken } from '../auth/management-token.js';
 import { PrismaService } from '../infra/prisma.service.js';
@@ -36,25 +37,15 @@ export class ServiceAccountsService {
     return this.prisma.client;
   }
 
-  async #audit(
+  #audit(
+    db: AuditClient,
     ctx: OrgContext,
     action: string,
     targetType: string,
     targetId: string,
     diff?: object,
   ) {
-    await this.#db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: ctx.organizationId,
-        actorUserId: ctx.userId,
-        ...(ctx.ip ? { ip: ctx.ip } : {}),
-        action,
-        targetType,
-        targetId,
-        ...(diff ? { diff } : {}),
-      },
-    });
+    return recordAudit(db, ctx, { action, targetType, targetId, diff });
   }
 
   #held(ctx: OrgContext) {
@@ -169,8 +160,8 @@ export class ServiceAccountsService {
     const customRoleId = await this.#checkGrant(ctx, input.role, input.customRoleId);
     const id = prefixedId('sa');
     const userId = prefixedId('usr');
-    await this.#db.$transaction([
-      this.#db.user.create({
+    await this.#db.$transaction(async (tx) => {
+      await tx.user.create({
         data: {
           id: userId,
           email: serviceEmail(id),
@@ -178,8 +169,8 @@ export class ServiceAccountsService {
           passwordHash: '',
           isServiceAccount: true,
         },
-      }),
-      this.#db.membership.create({
+      });
+      await tx.membership.create({
         data: {
           id: prefixedId('mem'),
           userId,
@@ -187,8 +178,8 @@ export class ServiceAccountsService {
           role: input.role,
           customRoleId,
         },
-      }),
-      this.#db.serviceAccount.create({
+      });
+      await tx.serviceAccount.create({
         data: {
           id,
           organizationId: ctx.organizationId,
@@ -197,12 +188,12 @@ export class ServiceAccountsService {
           description: input.description ?? null,
           createdById: ctx.userId,
         },
-      }),
-    ]);
-    await this.#audit(ctx, 'service_account.created', 'service_account', id, {
-      name: input.name,
-      role: input.role,
-      customRoleId,
+      });
+      await this.#audit(tx, ctx, 'service_account.created', 'service_account', id, {
+        name: input.name,
+        role: input.role,
+        customRoleId,
+      });
     });
     return (await this.list(ctx)).find((account) => account.id === id);
   }
@@ -225,23 +216,22 @@ export class ServiceAccountsService {
         ? membership.customRoleId
         : await this.#checkGrant(ctx, role, input.customRoleId);
     if (input.role) await this.#checkGrant(ctx, input.role);
-    await this.#db.$transaction([
-      this.#db.serviceAccount.update({
+    await this.#db.$transaction(async (tx) => {
+      await tx.serviceAccount.update({
         where: { id },
         data: {
           ...(input.name !== undefined ? { name: input.name } : {}),
           ...(input.description !== undefined ? { description: input.description } : {}),
         },
-      }),
-      ...(input.name !== undefined
-        ? [this.#db.user.update({ where: { id: account.userId }, data: { name: input.name } })]
-        : []),
-      this.#db.membership.update({ where: { id: membership.id }, data: { role, customRoleId } }),
-    ]);
-    await this.#audit(ctx, 'service_account.updated', 'service_account', id, {
-      ...(input.name !== undefined ? { name: input.name } : {}),
-      ...(input.role ? { from: membership.role, to: role } : {}),
-      ...(input.customRoleId !== undefined ? { customRoleId } : {}),
+      });
+      if (input.name !== undefined)
+        await tx.user.update({ where: { id: account.userId }, data: { name: input.name } });
+      await tx.membership.update({ where: { id: membership.id }, data: { role, customRoleId } });
+      await this.#audit(tx, ctx, 'service_account.updated', 'service_account', id, {
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.role ? { from: membership.role, to: role } : {}),
+        ...(input.customRoleId !== undefined ? { customRoleId } : {}),
+      });
     });
     return (await this.list(ctx)).find((item) => item.id === id);
   }
@@ -251,20 +241,20 @@ export class ServiceAccountsService {
     const { account, membership } = await this.#find(ctx, id);
     this.#checkManage(ctx, membership);
     const now = new Date();
-    await this.#db.$transaction([
-      this.#db.managementToken.updateMany({
+    await this.#db.$transaction(async (tx) => {
+      await tx.managementToken.updateMany({
         where: { serviceAccountId: id, revokedAt: null },
         data: { revokedAt: now },
-      }),
-      this.#db.membership.delete({ where: { id: membership.id } }),
-      this.#db.serviceAccount.update({ where: { id }, data: { deletedAt: now } }),
-      this.#db.user.update({
+      });
+      await tx.membership.delete({ where: { id: membership.id } });
+      await tx.serviceAccount.update({ where: { id }, data: { deletedAt: now } });
+      await tx.user.update({
         where: { id: account.userId },
         data: { isActive: false, deletedAt: now },
-      }),
-    ]);
-    await this.#audit(ctx, 'service_account.deleted', 'service_account', id, {
-      name: account.name,
+      });
+      await this.#audit(tx, ctx, 'service_account.deleted', 'service_account', id, {
+        name: account.name,
+      });
     });
   }
 
@@ -306,27 +296,30 @@ export class ServiceAccountsService {
       input.expiresInDays === null
         ? null
         : new Date(Date.now() + input.expiresInDays * 24 * 3600 * 1000);
-    const row = await this.#db.managementToken.create({
-      data: {
-        id,
-        organizationId: ctx.organizationId,
+    const row = await this.#db.$transaction(async (tx) => {
+      const created = await tx.managementToken.create({
+        data: {
+          id,
+          organizationId: ctx.organizationId,
+          serviceAccountId: account.id,
+          name: input.name,
+          tokenHash: secret.hash,
+          prefix: secret.prefix,
+          scopes,
+          ...(input.kind ? { kind: input.kind } : {}),
+          allowedIps: input.allowedIps,
+          expiresAt,
+          createdById: ctx.userId,
+        },
+      });
+      await this.#audit(tx, ctx, 'management_token.created', 'management_token', id, {
         serviceAccountId: account.id,
         name: input.name,
-        tokenHash: secret.hash,
-        prefix: secret.prefix,
         scopes,
-        ...(input.kind ? { kind: input.kind } : {}),
+        expiresAt: expiresAt?.toISOString() ?? null,
         allowedIps: input.allowedIps,
-        expiresAt,
-        createdById: ctx.userId,
-      },
-    });
-    await this.#audit(ctx, 'management_token.created', 'management_token', id, {
-      serviceAccountId: account.id,
-      name: input.name,
-      scopes,
-      expiresAt: expiresAt?.toISOString() ?? null,
-      allowedIps: input.allowedIps,
+      });
+      return created;
     });
     return { ...tokenView(row), token: secret.token };
   }
@@ -339,13 +332,15 @@ export class ServiceAccountsService {
     if (!row) throw notFound();
     const { membership } = await this.#find(ctx, row.serviceAccountId);
     this.#checkManage(ctx, membership);
-    if (!row.revokedAt)
-      await this.#db.managementToken.update({
-        where: { id: tokenId },
-        data: { revokedAt: new Date() },
+    await this.#db.$transaction(async (tx) => {
+      if (!row.revokedAt)
+        await tx.managementToken.update({
+          where: { id: tokenId },
+          data: { revokedAt: new Date() },
+        });
+      await this.#audit(tx, ctx, 'management_token.revoked', 'management_token', tokenId, {
+        serviceAccountId: row.serviceAccountId,
       });
-    await this.#audit(ctx, 'management_token.revoked', 'management_token', tokenId, {
-      serviceAccountId: row.serviceAccountId,
     });
   }
 }

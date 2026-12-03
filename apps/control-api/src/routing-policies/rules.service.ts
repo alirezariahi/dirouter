@@ -8,6 +8,7 @@ import { expressionProblem } from '@dirouter/routing';
 import { prefixedId } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
 import { SnapshotService } from '../snapshot/snapshot.service.js';
@@ -82,20 +83,23 @@ export class RoutingRulesService {
       orderBy: { priority: 'desc' },
       select: { priority: true },
     });
-    const row = await this.db.routingRule.create({
-      data: {
-        id: prefixedId('rrl'),
-        organizationId: org.organizationId,
-        name: input.name,
-        enabled: input.enabled ?? true,
-        priority: input.priority ?? (last ? last.priority + 10 : 10),
-        teamId: input.teamId ?? null,
-        projectId: input.projectId ?? null,
-        condition: input.condition,
-        action: action,
-      },
+    const row = await this.db.$transaction(async (tx) => {
+      const created = await tx.routingRule.create({
+        data: {
+          id: prefixedId('rrl'),
+          organizationId: org.organizationId,
+          name: input.name,
+          enabled: input.enabled ?? true,
+          priority: input.priority ?? (last ? last.priority + 10 : 10),
+          teamId: input.teamId ?? null,
+          projectId: input.projectId ?? null,
+          condition: input.condition,
+          action: action,
+        },
+      });
+      await this.#audit(tx, org, 'routing_rule.created', created.id, { name: created.name });
+      return created;
     });
-    await this.#audit(org, 'routing_rule.created', row.id, { name: row.name });
     this.snapshots.schedule('routing rule created', 0);
     return viewRule(row);
   }
@@ -109,27 +113,32 @@ export class RoutingRulesService {
       projectId: patch.projectId === undefined ? stored.projectId : patch.projectId,
     };
     const action = await this.#validate(org, merged);
-    const row = await this.db.routingRule.update({
-      where: { id },
-      data: {
-        ...(patch.name !== undefined ? { name: patch.name } : {}),
-        ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
-        ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
-        teamId: merged.teamId ?? null,
-        projectId: merged.projectId ?? null,
-        condition: merged.condition,
-        action: action,
-      },
+    const row = await this.db.$transaction(async (tx) => {
+      const updated = await tx.routingRule.update({
+        where: { id },
+        data: {
+          ...(patch.name !== undefined ? { name: patch.name } : {}),
+          ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+          ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+          teamId: merged.teamId ?? null,
+          projectId: merged.projectId ?? null,
+          condition: merged.condition,
+          action: action,
+        },
+      });
+      await this.#audit(tx, org, 'routing_rule.updated', id, { fields: Object.keys(patch) });
+      return updated;
     });
-    await this.#audit(org, 'routing_rule.updated', id, { fields: Object.keys(patch) });
     this.snapshots.schedule('routing rule updated', 0);
     return viewRule(row);
   }
 
   async remove(org: OrgContext, id: string) {
     await this.#owned(org, id);
-    await this.db.routingRule.delete({ where: { id } });
-    await this.#audit(org, 'routing_rule.deleted', id);
+    await this.db.$transaction(async (tx) => {
+      await tx.routingRule.delete({ where: { id } });
+      await this.#audit(tx, org, 'routing_rule.deleted', id);
+    });
     this.snapshots.schedule('routing rule deleted', 0);
   }
 
@@ -186,18 +195,7 @@ export class RoutingRulesService {
     return row;
   }
 
-  async #audit(org: OrgContext, action: string, targetId: string, diff?: object) {
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: org.organizationId,
-        actorUserId: org.userId,
-        ...(org.ip ? { ip: org.ip } : {}),
-        action,
-        targetType: 'routing_policy',
-        targetId,
-        ...(diff ? { diff } : {}),
-      },
-    });
+  #audit(db: AuditClient, org: OrgContext, action: string, targetId: string, diff?: object) {
+    return recordAudit(db, org, { action, targetType: 'routing_policy', targetId, diff });
   }
 }

@@ -20,16 +20,18 @@ import {
   grantedUnits,
   LedgerError,
   mirroredGrants,
+  postInTransaction,
   type PostInput,
   postTransaction,
   SYSTEM_WALLETS,
   toUnits,
   type WalletState,
 } from '@dirouter/db';
-import { DiRouterError, prefixedId } from '@dirouter/shared';
+import { DiRouterError } from '@dirouter/shared';
 import { Inject, Injectable, type OnApplicationBootstrap } from '@nestjs/common';
 import type { Redis } from 'ioredis';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import { ValkeyService } from '../infra/valkey.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
@@ -215,11 +217,13 @@ export class WalletsService implements OnApplicationBootstrap {
   /** Prepaid mode on or off. The snapshot rebuild then adds or removes the keys' wallet. */
   async setPrepaid(ctx: OrgContext, organizationId: string, prepaid: boolean) {
     const wallet = await this.#customer(organizationId);
-    await this.db.organization.update({ where: { id: organizationId }, data: { prepaid } });
+    await this.db.$transaction(async (tx) => {
+      await tx.organization.update({ where: { id: organizationId }, data: { prepaid } });
+      await this.#audit(tx, ctx, 'billing.prepaid_changed', organizationId, { prepaid });
+    });
     await this.mirror([
       { walletId: wallet.id, balanceUsd: wallet.balanceUsd.toFixed(8), version: wallet.version },
     ]);
-    await this.#audit(ctx, 'billing.prepaid_changed', organizationId, { prepaid });
     return this.summary(organizationId);
   }
 
@@ -238,23 +242,33 @@ export class WalletsService implements OnApplicationBootstrap {
     const negated = input.amountUsd.startsWith('-')
       ? input.amountUsd.slice(1)
       : `-${input.amountUsd}`;
-    const result = await this.post({
-      kind: 'adjustment',
-      idempotencyKey: `adjustment:${organizationId}:${input.idempotencyKey}`,
-      description: input.reason,
-      createdById: ctx.userId,
-      metadata: { organizationId },
-      legs: [
-        { walletId: wallet.id, amountUsd: input.amountUsd },
-        { walletId: SYSTEM_WALLETS.funding, amountUsd: negated },
-      ],
-    });
-    if (result.created)
-      await this.#audit(ctx, 'billing.wallet_adjusted', organizationId, {
-        amountUsd: input.amountUsd,
-        reason: input.reason,
-        transactionId: result.transactionId,
+    // Like `post`, but the audit row is written in the posting's own transaction.
+    let result;
+    try {
+      result = await this.db.$transaction(async (tx) => {
+        const posted = await postInTransaction(tx, {
+          kind: 'adjustment',
+          idempotencyKey: `adjustment:${organizationId}:${input.idempotencyKey}`,
+          description: input.reason,
+          createdById: ctx.userId,
+          metadata: { organizationId },
+          legs: [
+            { walletId: wallet.id, amountUsd: input.amountUsd },
+            { walletId: SYSTEM_WALLETS.funding, amountUsd: negated },
+          ],
+        });
+        if (posted.created)
+          await this.#audit(tx, ctx, 'billing.wallet_adjusted', organizationId, {
+            amountUsd: input.amountUsd,
+            reason: input.reason,
+            transactionId: posted.transactionId,
+          });
+        return posted;
       });
+    } catch (error) {
+      throw ledgerProblem(error);
+    }
+    await this.mirror(result.wallets);
     return { transactionId: result.transactionId, created: result.created };
   }
 
@@ -269,18 +283,7 @@ export class WalletsService implements OnApplicationBootstrap {
     };
   }
 
-  async #audit(ctx: OrgContext, action: string, targetId: string, diff: object) {
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: ctx.organizationId,
-        actorUserId: ctx.userId,
-        ...(ctx.ip ? { ip: ctx.ip } : {}),
-        action,
-        targetType: 'organization',
-        targetId,
-        diff,
-      },
-    });
+  #audit(db: AuditClient, ctx: OrgContext, action: string, targetId: string, diff: object) {
+    return recordAudit(db, ctx, { action, targetType: 'organization', targetId, diff });
   }
 }

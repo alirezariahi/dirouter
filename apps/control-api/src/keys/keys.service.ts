@@ -11,6 +11,7 @@ import type { Prisma } from '@dirouter/db';
 import { DiRouterError, ForbiddenError, hashApiKey, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { requireVerifiedEmail } from '../auth/acting-human.js';
 import { ENV, type Env } from '../env.js';
 import { PrismaService } from '../infra/prisma.service.js';
@@ -366,15 +367,13 @@ export class KeysService {
   async revoke(ctx: OrgContext, id: string) {
     const k = await this.load(ctx, id);
     if (k.status !== 'REVOKED')
-      await this.db.$transaction([
-        this.db.apiKey.update({
+      await this.db.$transaction(async (tx) => {
+        await tx.apiKey.update({
           where: { id },
           data: { status: 'REVOKED', revokedAt: new Date() },
-        }),
-        this.db.auditLog.create({
-          data: this.#auditData(ctx, 'key.revoked', id, { prefix: k.prefix }),
-        }),
-      ]);
+        });
+        await this.#audit(tx, ctx, 'key.revoked', id, { prefix: k.prefix });
+      });
     return this.get(ctx, id);
   }
 
@@ -566,26 +565,7 @@ export class KeysService {
     });
   }
 
-  #auditData(ctx: OrgContext, action: string, targetId: string, diff?: object) {
-    return {
-      id: prefixedId('aud'),
-      organizationId: ctx.organizationId,
-      actorUserId: ctx.userId,
-      ...(ctx.ip ? { ip: ctx.ip } : {}),
-      action,
-      targetType: 'api_key',
-      targetId,
-      ...(diff ? { diff } : {}),
-    };
-  }
-
-  async #audit(
-    tx: Pick<PrismaService['client'], 'auditLog'>,
-    ctx: OrgContext,
-    action: string,
-    targetId: string,
-    diff?: object,
-  ) {
-    await tx.auditLog.create({ data: this.#auditData(ctx, action, targetId, diff) });
+  #audit(db: AuditClient, ctx: OrgContext, action: string, targetId: string, diff?: object) {
+    return recordAudit(db, ctx, { action, targetType: 'api_key', targetId, diff });
   }
 }

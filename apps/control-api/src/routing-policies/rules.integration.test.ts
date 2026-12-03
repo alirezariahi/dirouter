@@ -299,6 +299,58 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('routing policies over HTTP', () =
     });
   });
 
+  describe('a change and its audit row (review: atomic audit)', () => {
+    const failAudit = async (action: string) => {
+      await db().$executeRawUnsafe(`
+        CREATE OR REPLACE FUNCTION rp_fail_audit() RETURNS trigger AS $$
+        BEGIN
+          IF NEW.action = '${action}' THEN RAISE EXCEPTION 'audit write refused'; END IF;
+          RETURN NEW;
+        END $$ LANGUAGE plpgsql`);
+      await db().$executeRawUnsafe(
+        'CREATE TRIGGER rp_fail_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION rp_fail_audit()',
+      );
+    };
+    const restoreAudit = async () => {
+      await db().$executeRawUnsafe('DROP TRIGGER IF EXISTS rp_fail_audit ON audit_logs');
+      await db().$executeRawUnsafe('DROP FUNCTION IF EXISTS rp_fail_audit()');
+    };
+
+    it('a refused audit row leaves no rule behind', async () => {
+      await failAudit('routing_rule.created');
+      try {
+        const res = await call('POST', 'routing/rules', {
+          name: 'never saved',
+          condition: 'request.model == "x"',
+          action: { type: 'route', target: 'cheap' },
+        });
+        expect(res.statusCode).toBe(500);
+      } finally {
+        await restoreAudit();
+      }
+      expect(
+        await db().routingRule.count({ where: { organizationId: org, name: 'never saved' } }),
+      ).toBe(0);
+    });
+
+    it('a refused audit row keeps the rule as it was', async () => {
+      const created = await call('POST', 'routing/rules', {
+        name: 'kept',
+        condition: 'request.model == "x"',
+        action: { type: 'route', target: 'cheap' },
+      });
+      const id = created.json<{ id: string }>().id;
+      await failAudit('routing_rule.deleted');
+      try {
+        expect((await call('DELETE', `routing/rules/${id}`)).statusCode).toBe(500);
+      } finally {
+        await restoreAudit();
+      }
+      expect(await db().routingRule.count({ where: { id } })).toBe(1);
+      expect((await call('DELETE', `routing/rules/${id}`)).statusCode).toBe(204);
+    });
+  });
+
   describe('traffic splits (card 32.3)', () => {
     let splitId = '';
     const body = {

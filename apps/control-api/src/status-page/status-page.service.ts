@@ -26,6 +26,7 @@ import {
 } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import {
   checkOutboundUrl,
   checkUrlSyntax,
@@ -485,25 +486,15 @@ export class StatusPageService {
 
   // ───────────── incidents (operator) ─────────────
 
-  async #audit(
+  #audit(
+    db: AuditClient,
     org: OrgContext,
     action: string,
     targetType: string,
     targetId: string,
     diff?: object,
   ) {
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: org.organizationId,
-        actorUserId: org.userId,
-        ...(org.ip ? { ip: org.ip } : {}),
-        action,
-        targetType,
-        targetId,
-        ...(diff ? { diff } : {}),
-      },
-    });
+    return recordAudit(db, org, { action, targetType, targetId, diff });
   }
 
   async incidents() {
@@ -527,32 +518,35 @@ export class StatusPageService {
   async createIncident(org: OrgContext, input: IncidentInput) {
     const status = input.status ?? 'investigating';
     const now = new Date();
-    const row = await this.db.statusIncident.create({
-      data: {
-        id: prefixedId('inc'),
-        title: input.title,
-        impact: input.impact,
-        status,
-        providers: input.providers ?? [],
-        models: input.models ?? [],
-        startedAt: now,
-        resolvedAt: status === 'resolved' ? now : null,
-        createdById: org.userId,
-        updates: {
-          create: {
-            id: prefixedId('inu'),
-            status,
-            message: input.message,
-            createdById: org.userId,
-            createdAt: now,
+    const row = await this.db.$transaction(async (tx) => {
+      const created = await tx.statusIncident.create({
+        data: {
+          id: prefixedId('inc'),
+          title: input.title,
+          impact: input.impact,
+          status,
+          providers: input.providers ?? [],
+          models: input.models ?? [],
+          startedAt: now,
+          resolvedAt: status === 'resolved' ? now : null,
+          createdById: org.userId,
+          updates: {
+            create: {
+              id: prefixedId('inu'),
+              status,
+              message: input.message,
+              createdById: org.userId,
+              createdAt: now,
+            },
           },
         },
-      },
-      include: { updates: UPDATES },
-    });
-    await this.#audit(org, 'status_incident.created', 'status_incident', row.id, {
-      title: row.title,
-      impact: row.impact,
+        include: { updates: UPDATES },
+      });
+      await this.#audit(tx, org, 'status_incident.created', 'status_incident', created.id, {
+        title: created.title,
+        impact: created.impact,
+      });
+      return created;
     });
     this.clearCache();
     const view = incidentView(row);
@@ -564,8 +558,8 @@ export class StatusPageService {
   async addUpdate(org: OrgContext, id: string, input: { status: IncidentStatus; message: string }) {
     await this.#incident(id);
     const now = new Date();
-    await this.db.$transaction([
-      this.db.statusIncidentUpdate.create({
+    await this.db.$transaction(async (tx) => {
+      await tx.statusIncidentUpdate.create({
         data: {
           id: prefixedId('inu'),
           incidentId: id,
@@ -574,14 +568,14 @@ export class StatusPageService {
           createdById: org.userId,
           createdAt: now,
         },
-      }),
-      this.db.statusIncident.update({
+      });
+      await tx.statusIncident.update({
         where: { id },
         data: { status: input.status, resolvedAt: input.status === 'resolved' ? now : null },
-      }),
-    ]);
-    await this.#audit(org, 'status_incident.updated', 'status_incident', id, {
-      status: input.status,
+      });
+      await this.#audit(tx, org, 'status_incident.updated', 'status_incident', id, {
+        status: input.status,
+      });
     });
     this.clearCache();
     const view = incidentView(await this.#incident(id));
@@ -596,17 +590,19 @@ export class StatusPageService {
     input: Partial<Pick<IncidentInput, 'title' | 'impact' | 'providers' | 'models'>>,
   ) {
     await this.#incident(id);
-    await this.db.statusIncident.update({
-      where: { id },
-      data: {
-        ...(input.title !== undefined ? { title: input.title } : {}),
-        ...(input.impact !== undefined ? { impact: input.impact } : {}),
-        ...(input.providers !== undefined ? { providers: input.providers } : {}),
-        ...(input.models !== undefined ? { models: input.models } : {}),
-      },
-    });
-    await this.#audit(org, 'status_incident.edited', 'status_incident', id, {
-      fields: Object.keys(input),
+    await this.db.$transaction(async (tx) => {
+      await tx.statusIncident.update({
+        where: { id },
+        data: {
+          ...(input.title !== undefined ? { title: input.title } : {}),
+          ...(input.impact !== undefined ? { impact: input.impact } : {}),
+          ...(input.providers !== undefined ? { providers: input.providers } : {}),
+          ...(input.models !== undefined ? { models: input.models } : {}),
+        },
+      });
+      await this.#audit(tx, org, 'status_incident.edited', 'status_incident', id, {
+        fields: Object.keys(input),
+      });
     });
     this.clearCache();
     return incidentView(await this.#incident(id));
@@ -614,8 +610,12 @@ export class StatusPageService {
 
   async removeIncident(org: OrgContext, id: string): Promise<void> {
     const row = await this.#incident(id);
-    await this.db.statusIncident.delete({ where: { id } });
-    await this.#audit(org, 'status_incident.deleted', 'status_incident', id, { title: row.title });
+    await this.db.$transaction(async (tx) => {
+      await tx.statusIncident.delete({ where: { id } });
+      await this.#audit(tx, org, 'status_incident.deleted', 'status_incident', id, {
+        title: row.title,
+      });
+    });
     this.clearCache();
   }
 
@@ -673,19 +673,22 @@ export class StatusPageService {
 
   async createSlo(org: OrgContext, input: SloInput) {
     await this.#sloProvider(org, input.providerId);
-    const row = await this.db.providerSlo.create({
-      data: {
-        id: prefixedId('slo'),
-        organizationId: org.organizationId,
-        name: input.name,
-        providerId: input.providerId ?? null,
+    const row = await this.db.$transaction(async (tx) => {
+      const created = await tx.providerSlo.create({
+        data: {
+          id: prefixedId('slo'),
+          organizationId: org.organizationId,
+          name: input.name,
+          providerId: input.providerId ?? null,
+          targetPercent: input.targetPercent,
+          windowDays: input.windowDays ?? STATUS_WINDOW_DAYS,
+        },
+      });
+      await this.#audit(tx, org, 'slo.created', 'slo', created.id, {
+        name: created.name,
         targetPercent: input.targetPercent,
-        windowDays: input.windowDays ?? STATUS_WINDOW_DAYS,
-      },
-    });
-    await this.#audit(org, 'slo.created', 'slo', row.id, {
-      name: row.name,
-      targetPercent: input.targetPercent,
+      });
+      return created;
     });
     return (await this.slos(org)).find((slo) => slo.id === row.id);
   }
@@ -701,22 +704,26 @@ export class StatusPageService {
   async updateSlo(org: OrgContext, id: string, input: Partial<SloInput>) {
     await this.#sloOwned(org, id);
     await this.#sloProvider(org, input.providerId);
-    await this.db.providerSlo.update({
-      where: { id },
-      data: {
-        ...(input.name !== undefined ? { name: input.name } : {}),
-        ...(input.providerId !== undefined ? { providerId: input.providerId } : {}),
-        ...(input.targetPercent !== undefined ? { targetPercent: input.targetPercent } : {}),
-        ...(input.windowDays !== undefined ? { windowDays: input.windowDays } : {}),
-      },
+    await this.db.$transaction(async (tx) => {
+      await tx.providerSlo.update({
+        where: { id },
+        data: {
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.providerId !== undefined ? { providerId: input.providerId } : {}),
+          ...(input.targetPercent !== undefined ? { targetPercent: input.targetPercent } : {}),
+          ...(input.windowDays !== undefined ? { windowDays: input.windowDays } : {}),
+        },
+      });
+      await this.#audit(tx, org, 'slo.updated', 'slo', id, { fields: Object.keys(input) });
     });
-    await this.#audit(org, 'slo.updated', 'slo', id, { fields: Object.keys(input) });
     return (await this.slos(org)).find((slo) => slo.id === id);
   }
 
   async removeSlo(org: OrgContext, id: string): Promise<void> {
     const row = await this.#sloOwned(org, id);
-    await this.db.providerSlo.delete({ where: { id } });
-    await this.#audit(org, 'slo.deleted', 'slo', id, { name: row.name });
+    await this.db.$transaction(async (tx) => {
+      await tx.providerSlo.delete({ where: { id } });
+      await this.#audit(tx, org, 'slo.deleted', 'slo', id, { name: row.name });
+    });
   }
 }

@@ -48,6 +48,7 @@ import { unitsToUsd, walletKey } from '@dirouter/contracts';
 import { DiRouterError, type Logger, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import { LOGGER } from '../infra/tokens.js';
 import { ValkeyService } from '../infra/valkey.service.js';
@@ -134,19 +135,8 @@ export class RefundsService {
     return this.prisma.client;
   }
 
-  async #audit(ctx: OrgContext, action: string, targetId: string, diff: object) {
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: ctx.organizationId,
-        actorUserId: ctx.userId,
-        ...(ctx.ip ? { ip: ctx.ip } : {}),
-        action,
-        targetType: 'refund',
-        targetId,
-        diff,
-      },
-    });
+  #audit(db: AuditClient, ctx: OrgContext, action: string, targetId: string, diff: object) {
+    return recordAudit(db, ctx, { action, targetType: 'refund', targetId, diff });
   }
 
   // ───────────── What can be refunded ─────────────
@@ -279,6 +269,8 @@ export class RefundsService {
     payment: PaymentRow,
     input: { amountUsd?: string | undefined; reason?: string | undefined },
     by: { userId: string; automatic: boolean },
+    /** Writes the audit row of the new refund, in the transaction that creates it. */
+    audit: (db: AuditClient, refund: RefundRow) => Promise<void>,
   ): Promise<RefundRow> {
     const quote = await this.quote(payment.organizationId, payment.id);
     const refundable = toUnits(quote.refundableUsd);
@@ -307,19 +299,23 @@ export class RefundsService {
       throw new DiRouterError('validation_failed', {
         message: `the amount is below one unit of ${payment.currency}`,
       });
-    return this.db.refund.create({
-      data: {
-        id: prefixedId('rfd'),
-        paymentId: payment.id,
-        organizationId: payment.organizationId,
-        amountUsd: fromUnits(amount),
-        currency: payment.currency,
-        amountMinor,
-        method: quote.method,
-        automatic: by.automatic,
-        reason: input.reason ?? null,
-        requestedById: by.userId,
-      },
+    return this.db.$transaction(async (tx) => {
+      const refund = await tx.refund.create({
+        data: {
+          id: prefixedId('rfd'),
+          paymentId: payment.id,
+          organizationId: payment.organizationId,
+          amountUsd: fromUnits(amount),
+          currency: payment.currency,
+          amountMinor,
+          method: quote.method,
+          automatic: by.automatic,
+          reason: input.reason ?? null,
+          requestedById: by.userId,
+        },
+      });
+      await audit(tx, refund);
+      return refund;
     });
   }
 
@@ -337,15 +333,17 @@ export class RefundsService {
       throw new DiRouterError('validation_failed', {
         message: quote.blocked ?? 'the refund period of this payment has ended',
       });
-    const refund = await this.#create(payment, input, {
-      userId: ctx.userId,
-      automatic: quote.automatic,
-    });
-    await this.#audit(ctx, 'billing.refund_requested', refund.id, {
-      paymentId: payment.id,
-      amountUsd: dec(refund.amountUsd),
-      automatic: quote.automatic,
-    });
+    const refund = await this.#create(
+      payment,
+      input,
+      { userId: ctx.userId, automatic: quote.automatic },
+      (db, created) =>
+        this.#audit(db, ctx, 'billing.refund_requested', created.id, {
+          paymentId: payment.id,
+          amountUsd: dec(created.amountUsd),
+          automatic: quote.automatic,
+        }),
+    );
     if (!quote.automatic) return this.get(refund.id);
     return this.#execute(refund.id, { userId: ctx.userId });
   }
@@ -364,11 +362,16 @@ export class RefundsService {
     if (!payment) throw new DiRouterError('not_found', { message: 'Payment not found' });
     if (!this.payments.providerFor(payment.provider)?.refund && !input.payoutReference)
       throw new DiRouterError('validation_failed', { message: MANUAL_NEEDS_REFERENCE });
-    const refund = await this.#create(payment, input, { userId: ctx.userId, automatic: false });
-    await this.#audit(ctx, 'billing.refund_created', refund.id, {
-      paymentId: payment.id,
-      amountUsd: dec(refund.amountUsd),
-    });
+    const refund = await this.#create(
+      payment,
+      input,
+      { userId: ctx.userId, automatic: false },
+      (db, created) =>
+        this.#audit(db, ctx, 'billing.refund_created', created.id, {
+          paymentId: payment.id,
+          amountUsd: dec(created.amountUsd),
+        }),
+    );
     return this.approve(ctx, refund.id, { payoutReference: input.payoutReference });
   }
 
@@ -389,28 +392,34 @@ export class RefundsService {
       userId: ctx.userId,
       payoutReference: input.payoutReference,
     });
-    await this.#audit(ctx, 'billing.refund_approved', id, { status: result.status });
+    // Outside a transaction: carrying the refund out spans several transactions and a provider
+    // call, and the row records where it ended.
+    await this.#audit(this.db, ctx, 'billing.refund_approved', id, { status: result.status });
     return result;
   }
 
   async reject(ctx: OrgContext, id: string, reason: string) {
-    const updated = await this.db.refund.updateMany({
-      where: { id, status: 'PENDING' },
-      data: {
-        status: 'REJECTED',
-        failureReason: reason,
-        decidedById: ctx.userId,
-        completedAt: new Date(),
-      },
+    const rejected = await this.db.$transaction(async (tx) => {
+      const updated = await tx.refund.updateMany({
+        where: { id, status: 'PENDING' },
+        data: {
+          status: 'REJECTED',
+          failureReason: reason,
+          decidedById: ctx.userId,
+          completedAt: new Date(),
+        },
+      });
+      if (updated.count === 0) return false;
+      await this.#audit(tx, ctx, 'billing.refund_rejected', id, { reason });
+      return true;
     });
-    if (updated.count === 0) {
+    if (!rejected) {
       const found = await this.db.refund.findUnique({ where: { id }, select: { status: true } });
       if (!found) throw new DiRouterError('not_found', { message: 'Refund not found' });
       throw new DiRouterError('conflict', {
         message: `the refund is already ${found.status.toLowerCase()}`,
       });
     }
-    await this.#audit(ctx, 'billing.refund_rejected', id, { reason });
     return this.get(id);
   }
 

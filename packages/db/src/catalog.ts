@@ -104,23 +104,33 @@ export async function approveCatalogProposal(
   proposalId: string,
   decidedById: string | null,
 ): Promise<{ catalogKey: string; appliedModels: number } | undefined> {
-  return db.$transaction(async (tx) => {
-    const claimed = await tx.catalogPriceProposal.updateMany({
-      where: { id: proposalId, status: 'pending' },
-      data: { status: 'approved', decidedById, decidedAt: new Date() },
-    });
-    if (claimed.count !== 1) return undefined;
-    const proposal = await tx.catalogPriceProposal.findUniqueOrThrow({ where: { id: proposalId } });
-    const pricing = proposal.proposedPricing as unknown as CatalogPricing;
-    await tx.catalogModel.update({
-      where: { key: proposal.catalogKey },
-      data: { pricing: pricing as unknown as Prisma.InputJsonValue },
-    });
-    const appliedModels = await repriceCatalogModels(tx, proposal.catalogKey, pricing);
-    await tx.catalogPriceProposal.update({
-      where: { id: proposalId },
-      data: { appliedModels },
-    });
-    return { catalogKey: proposal.catalogKey, appliedModels };
+  return db.$transaction((tx) => applyCatalogProposal(tx, proposalId, decidedById));
+}
+
+/**
+ * `approveCatalogProposal` inside a transaction the caller already holds, so other writes (the
+ * audit row) commit with it.
+ */
+export async function applyCatalogProposal(
+  tx: Prisma.TransactionClient,
+  proposalId: string,
+  decidedById: string | null,
+): Promise<{ catalogKey: string; appliedModels: number } | undefined> {
+  const claimed = await tx.catalogPriceProposal.updateMany({
+    where: { id: proposalId, status: 'pending' },
+    data: { status: 'approved', decidedById, decidedAt: new Date() },
   });
+  if (claimed.count !== 1) return undefined;
+  const proposal = await tx.catalogPriceProposal.findUniqueOrThrow({ where: { id: proposalId } });
+  const pricing = proposal.proposedPricing as unknown as CatalogPricing;
+  await tx.catalogModel.update({
+    where: { key: proposal.catalogKey },
+    data: { pricing: pricing as unknown as Prisma.InputJsonValue },
+  });
+  const appliedModels = await repriceCatalogModels(tx, proposal.catalogKey, pricing);
+  await tx.catalogPriceProposal.update({
+    where: { id: proposalId },
+    data: { appliedModels },
+  });
+  return { catalogKey: proposal.catalogKey, appliedModels };
 }

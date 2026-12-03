@@ -26,6 +26,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
 
 import { ENV, type Env } from '../env.js';
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import { assertPublicUrls } from '../providers/public-urls.js';
 import type { OrgContext } from '../rbac/org.guard.js';
@@ -102,12 +103,14 @@ export class ByokService {
 
   async putSettings(ctx: OrgContext, input: z.input<typeof ByokSettings>) {
     const settings = ByokSettings.parse(input);
-    await this.db.byokSetting.upsert({
-      where: { id: SETTINGS_ID },
-      create: { id: SETTINGS_ID, settings, updatedBy: ctx.userId },
-      update: { settings, updatedBy: ctx.userId, updatedAt: new Date() },
+    await this.db.$transaction(async (tx) => {
+      await tx.byokSetting.upsert({
+        where: { id: SETTINGS_ID },
+        create: { id: SETTINGS_ID, settings, updatedBy: ctx.userId },
+        update: { settings, updatedBy: ctx.userId, updatedAt: new Date() },
+      });
+      await this.#audit(tx, ctx, 'byok.settings_changed', 'byok_settings', SETTINGS_ID, settings);
     });
-    await this.#audit(ctx, 'byok.settings_changed', 'byok_settings', SETTINGS_ID, settings);
     return this.adminView();
   }
 
@@ -214,18 +217,25 @@ export class ByokService {
     await this.#assertBaseUrl(input.baseUrl);
     const id = prefixedId('cpk');
     try {
-      await this.db.customerProviderKey.create({
-        data: {
-          id,
-          organizationId: ctx.organizationId,
+      await this.db.$transaction(async (tx) => {
+        await tx.customerProviderKey.create({
+          data: {
+            id,
+            organizationId: ctx.organizationId,
+            providerId: provider.id,
+            name: input.name?.trim() || provider.name,
+            ...this.#encrypt(id, input.secret),
+            baseUrl: input.baseUrl ?? null,
+            fallback: input.fallback ?? false,
+            enabled: input.enabled ?? true,
+            createdById: ctx.userId,
+          },
+        });
+        await this.#audit(tx, ctx, 'byok.key_created', 'customer_provider_key', id, {
           providerId: provider.id,
-          name: input.name?.trim() || provider.name,
-          ...this.#encrypt(id, input.secret),
-          baseUrl: input.baseUrl ?? null,
           fallback: input.fallback ?? false,
-          enabled: input.enabled ?? true,
-          createdById: ctx.userId,
-        },
+          baseUrl: input.baseUrl ?? null,
+        });
       });
     } catch (error) {
       if ((error as { code?: string }).code === 'P2002')
@@ -234,40 +244,39 @@ export class ByokService {
         });
       throw error;
     }
-    await this.#audit(ctx, 'byok.key_created', 'customer_provider_key', id, {
-      providerId: provider.id,
-      fallback: input.fallback ?? false,
-      baseUrl: input.baseUrl ?? null,
-    });
     return this.#one(ctx, id);
   }
 
   async update(ctx: OrgContext, id: string, input: Partial<Omit<CustomerKeyInput, 'providerId'>>) {
     await this.#load(ctx, id);
     if (input.baseUrl !== undefined) await this.#assertBaseUrl(input.baseUrl);
-    await this.db.customerProviderKey.update({
-      where: { id },
-      data: {
-        ...(input.name !== undefined ? { name: input.name.trim() } : {}),
-        ...(input.secret !== undefined ? this.#encrypt(id, input.secret) : {}),
-        ...(input.baseUrl !== undefined ? { baseUrl: input.baseUrl } : {}),
-        ...(input.fallback !== undefined ? { fallback: input.fallback } : {}),
-        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
-      },
-    });
     // The secret itself never reaches the audit log.
     const { secret, ...changed } = input;
-    await this.#audit(ctx, 'byok.key_updated', 'customer_provider_key', id, {
-      ...changed,
-      ...(secret !== undefined ? { secret: 'replaced' } : {}),
+    await this.db.$transaction(async (tx) => {
+      await tx.customerProviderKey.update({
+        where: { id },
+        data: {
+          ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+          ...(secret !== undefined ? this.#encrypt(id, secret) : {}),
+          ...(input.baseUrl !== undefined ? { baseUrl: input.baseUrl } : {}),
+          ...(input.fallback !== undefined ? { fallback: input.fallback } : {}),
+          ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+        },
+      });
+      await this.#audit(tx, ctx, 'byok.key_updated', 'customer_provider_key', id, {
+        ...changed,
+        ...(secret !== undefined ? { secret: 'replaced' } : {}),
+      });
     });
     return this.#one(ctx, id);
   }
 
   async remove(ctx: OrgContext, id: string) {
     await this.#load(ctx, id);
-    await this.db.customerProviderKey.delete({ where: { id } });
-    await this.#audit(ctx, 'byok.key_deleted', 'customer_provider_key', id);
+    await this.db.$transaction(async (tx) => {
+      await tx.customerProviderKey.delete({ where: { id } });
+      await this.#audit(tx, ctx, 'byok.key_deleted', 'customer_provider_key', id);
+    });
   }
 
   /** The key of this organization, or 404: another organization's key does not exist here. */
@@ -303,24 +312,14 @@ export class ByokService {
     if (production) await assertPublicUrls([baseUrl]);
   }
 
-  async #audit(
+  #audit(
+    db: AuditClient,
     ctx: OrgContext,
     action: string,
     targetType: string,
     targetId: string,
     diff?: object,
   ) {
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: ctx.organizationId,
-        actorUserId: ctx.userId,
-        ...(ctx.ip ? { ip: ctx.ip } : {}),
-        action,
-        targetType,
-        targetId,
-        ...(diff ? { diff } : {}),
-      },
-    });
+    return recordAudit(db, ctx, { action, targetType, targetId, diff });
   }
 }

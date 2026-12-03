@@ -8,6 +8,7 @@
 import { decrypt, encrypt, DiRouterError, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { ENV, type Env } from '../env.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
@@ -80,19 +81,21 @@ export class SecurityService {
   async createRole(org: OrgContext, input: CustomRoleInput) {
     const permissions = this.#validatePermissions(input.permissions);
     this.#assertHeld(org, permissions);
-    const row = await this.db.customRole.create({
-      data: {
-        id: prefixedId('rol'),
-        organizationId: org.organizationId,
-        name: input.name,
+    return this.db.$transaction(async (tx) => {
+      const row = await tx.customRole.create({
+        data: {
+          id: prefixedId('rol'),
+          organizationId: org.organizationId,
+          name: input.name,
+          permissions,
+        },
+      });
+      await this.#audit(tx, org, 'custom_role.created', 'custom_role', row.id, {
+        name: row.name,
         permissions,
-      },
+      });
+      return row;
     });
-    await this.#audit(org, 'custom_role.created', 'custom_role', row.id, {
-      name: row.name,
-      permissions,
-    });
-    return row;
   }
 
   async updateRole(org: OrgContext, id: string, input: Partial<CustomRoleInput>) {
@@ -103,26 +106,30 @@ export class SecurityService {
     const permissions =
       input.permissions === undefined ? undefined : this.#validatePermissions(input.permissions);
     if (permissions) this.#assertHeld(org, permissions);
-    const row = await this.db.customRole.update({
-      where: { id },
-      data: {
-        ...(input.name !== undefined ? { name: input.name } : {}),
-        ...(permissions !== undefined ? { permissions } : {}),
-      },
+    return this.db.$transaction(async (tx) => {
+      const row = await tx.customRole.update({
+        where: { id },
+        data: {
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(permissions !== undefined ? { permissions } : {}),
+        },
+      });
+      await this.#audit(tx, org, 'custom_role.updated', 'custom_role', id, {
+        fields: Object.keys(input),
+        ...(permissions ? { permissions, previousPermissions: existing.permissions } : {}),
+      });
+      return row;
     });
-    await this.#audit(org, 'custom_role.updated', 'custom_role', id, {
-      fields: Object.keys(input),
-      ...(permissions ? { permissions, previousPermissions: existing.permissions } : {}),
-    });
-    return row;
   }
 
   async removeRole(org: OrgContext, id: string) {
     const existing = await this.#roleOwned(org, id);
     this.#assertHeld(org, existing.permissions);
-    await this.db.customRole.delete({ where: { id } });
-    await this.#audit(org, 'custom_role.deleted', 'custom_role', id, {
-      permissions: existing.permissions,
+    await this.db.$transaction(async (tx) => {
+      await tx.customRole.delete({ where: { id } });
+      await this.#audit(tx, org, 'custom_role.deleted', 'custom_role', id, {
+        permissions: existing.permissions,
+      });
     });
   }
 
@@ -200,22 +207,24 @@ export class SecurityService {
           message: 'Add an enabled SSO connection before disabling password login',
         });
     }
-    await this.db.organization.update({
-      where: { id: org.organizationId },
-      data: {
-        ...(patch.mfaRequiredRoles !== undefined
-          ? { mfaRequiredRoles: patch.mfaRequiredRoles }
-          : {}),
-        ...(patch.passwordLoginDisabled !== undefined
-          ? { passwordLoginDisabled: patch.passwordLoginDisabled }
-          : {}),
-        ...(patch.changeApprovalRequired !== undefined
-          ? { changeApprovalRequired: patch.changeApprovalRequired }
-          : {}),
-      },
-    });
-    await this.#audit(org, 'org.security_updated', 'organization', org.organizationId, {
-      fields: Object.keys(patch),
+    await this.db.$transaction(async (tx) => {
+      await tx.organization.update({
+        where: { id: org.organizationId },
+        data: {
+          ...(patch.mfaRequiredRoles !== undefined
+            ? { mfaRequiredRoles: patch.mfaRequiredRoles }
+            : {}),
+          ...(patch.passwordLoginDisabled !== undefined
+            ? { passwordLoginDisabled: patch.passwordLoginDisabled }
+            : {}),
+          ...(patch.changeApprovalRequired !== undefined
+            ? { changeApprovalRequired: patch.changeApprovalRequired }
+            : {}),
+        },
+      });
+      await this.#audit(tx, org, 'org.security_updated', 'organization', org.organizationId, {
+        fields: Object.keys(patch),
+      });
     });
     return this.securitySettings(org);
   }
@@ -328,23 +337,21 @@ export class SecurityService {
     const target = this.env.MASTER_KEY.currentVersion;
     let counts: RotationCounts | undefined;
     for (let attempt = 0; attempt < ROTATION_ATTEMPTS && !counts; attempt++)
-      counts = await this.#rotateOnce(target);
+      counts = await this.#rotateOnce(org, target);
     if (!counts)
       throw new DiRouterError('conflict', {
         message: 'Secrets kept changing during the rotation; nothing was rotated, try again',
       });
     const rotated =
       counts.credentials + counts.ssoConnections + counts.mfaSecrets + counts.customerKeys;
-    if (rotated > 0)
-      await this.#audit(org, 'security.master_key_rotated', 'organization', org.organizationId, {
-        keyVersion: target,
-        ...counts,
-      });
     return { keyVersion: target, rotated, ...counts };
   }
 
-  /** One read-then-write pass; undefined means a row changed in between and nothing was written. */
-  async #rotateOnce(target: number): Promise<RotationCounts | undefined> {
+  /**
+   * One read-then-write pass; undefined means a row changed in between and nothing was written.
+   * When something is rotated, its audit row is written in the same transaction.
+   */
+  async #rotateOnce(org: OrgContext, target: number): Promise<RotationCounts | undefined> {
     const db = this.db;
     const reencrypt = (ciphertext: string, aad: string) =>
       encrypt(this.env.MASTER_KEY, decrypt(this.env.MASTER_KEY, ciphertext, aad), aad);
@@ -428,6 +435,17 @@ export class SecurityService {
               data: { secretEnc: row.next, keyVersion: target },
             }),
           );
+        await this.#audit(
+          tx,
+          org,
+          'security.master_key_rotated',
+          'organization',
+          org.organizationId,
+          {
+            keyVersion: target,
+            ...counts,
+          },
+        );
       });
     } catch (error) {
       if (error instanceof RotationRaceError) return undefined;
@@ -436,24 +454,14 @@ export class SecurityService {
     return counts;
   }
 
-  async #audit(
+  #audit(
+    db: AuditClient,
     org: OrgContext,
     action: string,
     targetType: string,
     targetId: string,
     diff?: object,
   ) {
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: org.organizationId,
-        actorUserId: org.userId,
-        ...(org.ip ? { ip: org.ip } : {}),
-        action,
-        targetType,
-        targetId,
-        ...(diff ? { diff: diff as never } : {}),
-      },
-    });
+    return recordAudit(db, org, { action, targetType, targetId, diff });
   }
 }

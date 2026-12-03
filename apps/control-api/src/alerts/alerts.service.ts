@@ -8,6 +8,7 @@ import { DiRouterError, prefixedId, RateLimitError, ssrfGuardEnforced } from '@d
 import { isEmailAddress, type Mailer } from '@dirouter/shared/mail';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { requireVerifiedEmail } from '../auth/acting-human.js';
 import { MailService } from '../infra/mail.service.js';
 import { PrismaService } from '../infra/prisma.service.js';
@@ -264,25 +265,15 @@ export class AlertsService {
   }
 
   /** Audit rows carry names and changed field names only, never channel config values. */
-  async #audit(
+  #audit(
+    db: AuditClient,
     org: OrgContext,
     action: string,
     targetType: string,
     targetId: string,
     diff?: object,
   ) {
-    await this.db.client.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: org.organizationId,
-        actorUserId: org.userId,
-        ...(org.ip ? { ip: org.ip } : {}),
-        action,
-        targetType,
-        targetId,
-        ...(diff ? { diff } : {}),
-      },
-    });
+    return recordAudit(db, org, { action, targetType, targetId, diff });
   }
 
   async listChannels(org: OrgContext) {
@@ -296,19 +287,22 @@ export class AlertsService {
   async createChannel(org: OrgContext, input: ChannelInput) {
     const config = mergeChannelConfig(input.type, input.config ?? {}, { type: '', config: {} });
     this.#assertChannelConfig(config);
-    const row = await this.db.client.notificationChannel.create({
-      data: {
-        id: prefixedId('chn'),
-        organizationId: org.organizationId,
-        name: input.name,
-        type: input.type,
-        config: config as never,
-        enabled: input.enabled ?? true,
-      },
-    });
-    await this.#audit(org, 'alert_channel.created', 'alert_channel', row.id, {
-      name: row.name,
-      type: row.type,
+    const row = await this.db.client.$transaction(async (tx) => {
+      const created = await tx.notificationChannel.create({
+        data: {
+          id: prefixedId('chn'),
+          organizationId: org.organizationId,
+          name: input.name,
+          type: input.type,
+          config: config as never,
+          enabled: input.enabled ?? true,
+        },
+      });
+      await this.#audit(tx, org, 'alert_channel.created', 'alert_channel', created.id, {
+        name: created.name,
+        type: created.type,
+      });
+      return created;
     });
     return this.#channelView(row);
   }
@@ -322,25 +316,32 @@ export class AlertsService {
         ? mergeChannelConfig(type, input.config ?? {}, stored)
         : undefined;
     if (config) this.#assertChannelConfig(config);
-    const row = await this.db.client.notificationChannel.update({
-      where: { id },
-      data: {
-        ...(input.name !== undefined ? { name: input.name } : {}),
-        ...(input.type !== undefined ? { type: input.type } : {}),
-        ...(config !== undefined ? { config: config as never } : {}),
-        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
-      },
-    });
-    await this.#audit(org, 'alert_channel.updated', 'alert_channel', id, {
-      fields: Object.keys(input),
+    const row = await this.db.client.$transaction(async (tx) => {
+      const updated = await tx.notificationChannel.update({
+        where: { id },
+        data: {
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.type !== undefined ? { type: input.type } : {}),
+          ...(config !== undefined ? { config: config as never } : {}),
+          ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+        },
+      });
+      await this.#audit(tx, org, 'alert_channel.updated', 'alert_channel', id, {
+        fields: Object.keys(input),
+      });
+      return updated;
     });
     return this.#channelView(row);
   }
 
   async removeChannel(org: OrgContext, id: string) {
     const stored = await this.channelOwned(org, id);
-    await this.db.client.notificationChannel.delete({ where: { id } });
-    await this.#audit(org, 'alert_channel.deleted', 'alert_channel', id, { name: stored.name });
+    await this.db.client.$transaction(async (tx) => {
+      await tx.notificationChannel.delete({ where: { id } });
+      await this.#audit(tx, org, 'alert_channel.deleted', 'alert_channel', id, {
+        name: stored.name,
+      });
+    });
   }
 
   async testChannel(org: OrgContext, id: string) {
@@ -399,24 +400,26 @@ export class AlertsService {
     this.#assertRule({ type: input.type, threshold: input.threshold });
     await this.#assertRuleTypeAllowed(org, input.type);
     if (input.channelId) await this.channelOwned(org, input.channelId);
-    const row = await this.db.client.alertRule.create({
-      data: {
-        id: prefixedId('alr'),
-        organizationId: org.organizationId,
-        name: input.name,
-        type: input.type,
-        threshold: input.threshold ?? null,
-        windowMinutes: input.windowMinutes ?? 15,
-        silenceMinutes: input.silenceMinutes ?? 60,
-        channelId: input.channelId ?? null,
-        enabled: input.enabled ?? true,
-      },
+    return this.db.client.$transaction(async (tx) => {
+      const row = await tx.alertRule.create({
+        data: {
+          id: prefixedId('alr'),
+          organizationId: org.organizationId,
+          name: input.name,
+          type: input.type,
+          threshold: input.threshold ?? null,
+          windowMinutes: input.windowMinutes ?? 15,
+          silenceMinutes: input.silenceMinutes ?? 60,
+          channelId: input.channelId ?? null,
+          enabled: input.enabled ?? true,
+        },
+      });
+      await this.#audit(tx, org, 'alert_rule.created', 'alert_rule', row.id, {
+        name: row.name,
+        type: row.type,
+      });
+      return row;
     });
-    await this.#audit(org, 'alert_rule.created', 'alert_rule', row.id, {
-      name: row.name,
-      type: row.type,
-    });
-    return row;
   }
 
   async updateRule(org: OrgContext, id: string, input: Partial<RuleInput>) {
@@ -429,26 +432,32 @@ export class AlertsService {
       });
     if (input.type !== undefined) await this.#assertRuleTypeAllowed(org, input.type);
     if (input.channelId) await this.channelOwned(org, input.channelId);
-    const row = await this.db.client.alertRule.update({
-      where: { id },
-      data: {
-        ...(input.name !== undefined ? { name: input.name } : {}),
-        ...(input.type !== undefined ? { type: input.type } : {}),
-        ...(input.threshold !== undefined ? { threshold: input.threshold } : {}),
-        ...(input.windowMinutes !== undefined ? { windowMinutes: input.windowMinutes } : {}),
-        ...(input.silenceMinutes !== undefined ? { silenceMinutes: input.silenceMinutes } : {}),
-        ...(input.channelId !== undefined ? { channelId: input.channelId } : {}),
-        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
-      },
+    return this.db.client.$transaction(async (tx) => {
+      const row = await tx.alertRule.update({
+        where: { id },
+        data: {
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.type !== undefined ? { type: input.type } : {}),
+          ...(input.threshold !== undefined ? { threshold: input.threshold } : {}),
+          ...(input.windowMinutes !== undefined ? { windowMinutes: input.windowMinutes } : {}),
+          ...(input.silenceMinutes !== undefined ? { silenceMinutes: input.silenceMinutes } : {}),
+          ...(input.channelId !== undefined ? { channelId: input.channelId } : {}),
+          ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+        },
+      });
+      await this.#audit(tx, org, 'alert_rule.updated', 'alert_rule', id, {
+        fields: Object.keys(input),
+      });
+      return row;
     });
-    await this.#audit(org, 'alert_rule.updated', 'alert_rule', id, { fields: Object.keys(input) });
-    return row;
   }
 
   async removeRule(org: OrgContext, id: string) {
     const stored = await this.ruleOwned(org, id);
-    await this.db.client.alertRule.delete({ where: { id } });
-    await this.#audit(org, 'alert_rule.deleted', 'alert_rule', id, { name: stored.name });
+    await this.db.client.$transaction(async (tx) => {
+      await tx.alertRule.delete({ where: { id } });
+      await this.#audit(tx, org, 'alert_rule.deleted', 'alert_rule', id, { name: stored.name });
+    });
   }
 
   async listEvents(org: OrgContext, limit: number, acknowledged?: boolean) {

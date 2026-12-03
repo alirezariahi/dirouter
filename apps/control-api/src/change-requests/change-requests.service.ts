@@ -16,9 +16,11 @@
  * Operations register themselves (see `register`) from their own modules, so this module depends
  * on none of them.
  */
+import type { Prisma } from '@dirouter/db';
 import { DiRouterError, ForbiddenError, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { actingHumanId } from '../auth/acting-human.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
@@ -39,6 +41,9 @@ export interface Gate {
   /** The pending request when approval is required; undefined when the change may run now. */
   changeRequest?: ReturnType<ChangeRequestsService['view']>;
 }
+
+/** The root client or a transaction client, for the request row. */
+type RequestClient = Pick<Prisma.TransactionClient, 'changeRequest'>;
 
 type Row = NonNullable<Awaited<ReturnType<PrismaService['client']['changeRequest']['findFirst']>>>;
 
@@ -113,9 +118,7 @@ export class ChangeRequestsService {
           expiresAt: new Date(Date.now() + CHANGE_REQUEST_TTL_MS),
         },
       });
-      await tx.auditLog.create({
-        data: this.#audit(ctx, 'change_request.created', id, { kind, summary }),
-      });
+      await this.#audit(tx, ctx, 'change_request.created', id, { kind, summary });
       return created;
     });
     return { changeRequest: this.view(row) };
@@ -155,8 +158,14 @@ export class ChangeRequestsService {
   }
 
   /** Moves a pending request to its decided state once; false when someone else was faster. */
-  async #decide(row: Row, ctx: OrgContext, status: Row['status'], reason?: string) {
-    const claimed = await this.db.changeRequest.updateMany({
+  async #decide(
+    db: RequestClient,
+    row: Row,
+    ctx: OrgContext,
+    status: Row['status'],
+    reason?: string,
+  ) {
+    const claimed = await db.changeRequest.updateMany({
       where: { id: row.id, status: 'PENDING' },
       data: {
         status,
@@ -180,26 +189,26 @@ export class ChangeRequestsService {
       throw new ForbiddenError('forbidden', {
         message: `Approving this change needs the ${operation.permission} permission`,
       });
-    await this.#decide(row, ctx, 'APPLIED');
+    // The claim commits on its own before the operation runs, so a request is never applied twice;
+    // the operation writes its own change and audit row in its own transactions.
+    await this.#decide(this.db, row, ctx, 'APPLIED');
     try {
       await operation.apply(ctx, row.payload as never);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      await this.db.changeRequest.update({
-        where: { id },
-        data: { status: 'FAILED', error: message.slice(0, 500) },
-      });
-      await this.db.auditLog.create({
-        data: this.#audit(ctx, 'change_request.failed', id, { kind: row.kind, error: message }),
+      await this.db.$transaction(async (tx) => {
+        await tx.changeRequest.update({
+          where: { id },
+          data: { status: 'FAILED', error: message.slice(0, 500) },
+        });
+        await this.#audit(tx, ctx, 'change_request.failed', id, { kind: row.kind, error: message });
       });
       return this.view(await this.db.changeRequest.findUniqueOrThrow({ where: { id } }));
     }
-    await this.db.auditLog.create({
-      data: this.#audit(ctx, 'change_request.applied', id, {
-        kind: row.kind,
-        summary: row.summary,
-        requestedById: row.requestedById,
-      }),
+    await this.#audit(this.db, ctx, 'change_request.applied', id, {
+      kind: row.kind,
+      summary: row.summary,
+      requestedById: row.requestedById,
     });
     return this.view(await this.db.changeRequest.findUniqueOrThrow({ where: { id } }));
   }
@@ -223,26 +232,17 @@ export class ChangeRequestsService {
     const own = row.requestedById === ctx.userId;
     if (!own && !canAny(ctx.role, ctx.customPermissions, this.#operation(row.kind).permission))
       throw new ForbiddenError('forbidden');
-    await this.#decide(row, ctx, own ? 'CANCELLED' : 'REJECTED', reason);
-    await this.db.auditLog.create({
-      data: this.#audit(ctx, own ? 'change_request.cancelled' : 'change_request.rejected', id, {
+    await this.db.$transaction(async (tx) => {
+      await this.#decide(tx, row, ctx, own ? 'CANCELLED' : 'REJECTED', reason);
+      await this.#audit(tx, ctx, own ? 'change_request.cancelled' : 'change_request.rejected', id, {
         kind: row.kind,
         ...(reason ? { reason } : {}),
-      }),
+      });
     });
     return this.view(await this.db.changeRequest.findUniqueOrThrow({ where: { id } }));
   }
 
-  #audit(ctx: OrgContext, action: string, targetId: string, diff: object) {
-    return {
-      id: prefixedId('aud'),
-      organizationId: ctx.organizationId,
-      actorUserId: ctx.userId,
-      ...(ctx.ip ? { ip: ctx.ip } : {}),
-      action,
-      targetType: 'change_request',
-      targetId,
-      diff: diff as never,
-    };
+  #audit(db: AuditClient, ctx: OrgContext, action: string, targetId: string, diff: object) {
+    return recordAudit(db, ctx, { action, targetType: 'change_request', targetId, diff });
   }
 }

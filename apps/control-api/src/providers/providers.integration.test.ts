@@ -287,6 +287,33 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('providers and credentials over HT
     });
   });
 
+  it('a refused audit row leaves the provider as it was (review: atomic audit)', async () => {
+    const db = app.get(PrismaService).client;
+    const before = await db.provider.findUniqueOrThrow({ where: { id: providerId } });
+    await db.$executeRawUnsafe(`
+      CREATE OR REPLACE FUNCTION prv_fail_audit() RETURNS trigger AS $$
+      BEGIN
+        IF NEW.action = 'provider.updated' THEN RAISE EXCEPTION 'audit write refused'; END IF;
+        RETURN NEW;
+      END $$ LANGUAGE plpgsql`);
+    await db.$executeRawUnsafe(
+      'CREATE TRIGGER prv_fail_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION prv_fail_audit()',
+    );
+    try {
+      const res = await call('PATCH', `orgs/${org}/providers/${providerId}`, token, {
+        name: 'never renamed',
+        enabled: !before.enabled,
+      });
+      expect(res.statusCode).toBe(500);
+    } finally {
+      await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS prv_fail_audit ON audit_logs');
+      await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS prv_fail_audit()');
+    }
+    const after = await db.provider.findUniqueOrThrow({ where: { id: providerId } });
+    expect(after.name).toBe(before.name);
+    expect(after.enabled).toBe(before.enabled);
+  });
+
   it('no secret appears in any log line or in the audit log', async () => {
     const all = logs.join('\n');
     expect(logs.length).toBeGreaterThan(5);

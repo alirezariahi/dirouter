@@ -15,6 +15,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { DiRouterError, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { hashPassword } from '../auth/crypto.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { Role } from '../rbac/permissions.js';
@@ -127,8 +128,8 @@ export class ScimService {
   async createToken(organizationId: string, userId: string, name: string) {
     const token = `scim_${randomBytes(32).toString('base64url')}`;
     const id = prefixedId('sct');
-    await this.db.$transaction([
-      this.db.scimToken.create({
+    await this.db.$transaction(async (tx) => {
+      await tx.scimToken.create({
         data: {
           id,
           organizationId,
@@ -137,9 +138,11 @@ export class ScimService {
           prefix: token.slice(0, 12),
           createdById: userId,
         },
-      }),
-      this.#audit(organizationId, userId, 'scim.token_created', 'scim_token', id, { name }),
-    ]);
+      });
+      await this.#audit(tx, organizationId, userId, 'scim.token_created', 'scim_token', id, {
+        name,
+      });
+    });
     return { id, name, token };
   }
 
@@ -147,10 +150,10 @@ export class ScimService {
     const row = await this.db.scimToken.findFirst({ where: { id, organizationId } });
     if (!row) throw new DiRouterError('not_found');
     if (!row.revokedAt)
-      await this.db.$transaction([
-        this.db.scimToken.update({ where: { id }, data: { revokedAt: new Date() } }),
-        this.#audit(organizationId, userId, 'scim.token_revoked', 'scim_token', id),
-      ]);
+      await this.db.$transaction(async (tx) => {
+        await tx.scimToken.update({ where: { id }, data: { revokedAt: new Date() } });
+        await this.#audit(tx, organizationId, userId, 'scim.token_revoked', 'scim_token', id);
+      });
   }
 
   // ───────────── Users ─────────────
@@ -291,12 +294,10 @@ export class ScimService {
         },
       });
       await this.#applyMembership(tx, organizationId, id, active);
-      await tx.auditLog.create({
-        data: this.#auditData(organizationId, 'scim.user_created', 'user', user.id, {
-          scimId: id,
-          userName: input.userName,
-          active,
-        }),
+      await this.#audit(tx, organizationId, null, 'scim.user_created', 'user', user.id, {
+        scimId: id,
+        userName: input.userName,
+        active,
       });
     });
     return id;
@@ -337,11 +338,9 @@ export class ScimService {
     await this.db.$transaction(async (tx) => {
       if (row.active) await this.#applyMembership(tx, organizationId, id, false);
       await tx.scimUser.delete({ where: { id } });
-      await tx.auditLog.create({
-        data: this.#auditData(organizationId, 'scim.user_deleted', 'user', row.userId, {
-          scimId: id,
-          userName: row.userName,
-        }),
+      await this.#audit(tx, organizationId, null, 'scim.user_deleted', 'user', row.userId, {
+        scimId: id,
+        userName: row.userName,
       });
     });
     this.snapshots.schedule('scim user delete');
@@ -392,12 +391,10 @@ export class ScimService {
     });
     const elsewhere = await tx.membership.count({ where: { userId } });
     if (elsewhere === 0) await tx.user.update({ where: { id: userId }, data: { isActive: false } });
-    await tx.auditLog.create({
-      data: this.#auditData(organizationId, 'scim.user_deactivated', 'user', userId, {
-        scimId: scimUserId,
-        revokedKeys: revoked.count,
-        accountDisabled: elsewhere === 0,
-      }),
+    await this.#audit(tx, organizationId, null, 'scim.user_deactivated', 'user', userId, {
+      scimId: scimUserId,
+      revokedKeys: revoked.count,
+      accountDisabled: elsewhere === 0,
     });
   }
 
@@ -583,36 +580,16 @@ export class ScimService {
 
   // ───────────── Audit ─────────────
 
-  #auditData(
-    organizationId: string,
-    action: string,
-    targetType: string,
-    targetId: string,
-    diff?: object,
-  ) {
-    return {
-      id: prefixedId('aud'),
-      organizationId,
-      action,
-      targetType,
-      targetId,
-      ...(diff ? { diff: diff as never } : {}),
-    };
-  }
-
+  /** `userId` is the administrator for token changes; null for the identity provider's own calls. */
   #audit(
+    db: AuditClient,
     organizationId: string,
-    userId: string,
+    userId: string | null,
     action: string,
     targetType: string,
     targetId: string,
     diff?: object,
   ) {
-    return this.db.auditLog.create({
-      data: {
-        ...this.#auditData(organizationId, action, targetType, targetId, diff),
-        actorUserId: userId,
-      },
-    });
+    return recordAudit(db, { organizationId, userId }, { action, targetType, targetId, diff });
   }
 }

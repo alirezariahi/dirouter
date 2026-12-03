@@ -25,6 +25,7 @@ import {
 import { DiRouterError, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { ENV, type Env } from '../env.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
@@ -67,19 +68,15 @@ export class GrowthService {
     return this.prisma.client;
   }
 
-  async #audit(ctx: OrgContext, action: string, targetType: string, targetId: string, diff = {}) {
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: ctx.organizationId,
-        actorUserId: ctx.userId,
-        ...(ctx.ip ? { ip: ctx.ip } : {}),
-        action,
-        targetType,
-        targetId,
-        diff,
-      },
-    });
+  #audit(
+    db: AuditClient,
+    ctx: OrgContext,
+    action: string,
+    targetType: string,
+    targetId: string,
+    diff = {},
+  ) {
+    return recordAudit(db, ctx, { action, targetType, targetId, diff });
   }
 
   // ───────────── Coupons ─────────────
@@ -117,22 +114,25 @@ export class GrowthService {
     const id = prefixedId('cpn');
     const percent = input.kind === 'percent';
     try {
-      const row = await this.db.coupon.create({
-        data: {
-          id,
-          code: normalizeCouponCode(input.code),
-          kind: input.kind,
-          percent: percent ? (input.percent ?? null) : null,
-          amountUsd: percent ? null : (input.amountUsd ?? null),
-          maxDiscountUsd: percent ? (input.maxDiscountUsd ?? null) : null,
-          minTopupUsd: input.minTopupUsd ?? '0',
-          maxRedemptions: input.maxRedemptions ?? null,
-          perOrganization: input.perOrganization ?? 1,
-          expiresAt: input.expiresAt ? new Date(input.expiresAt) : null,
-          createdById: ctx.userId,
-        },
+      const row = await this.db.$transaction(async (tx) => {
+        const created = await tx.coupon.create({
+          data: {
+            id,
+            code: normalizeCouponCode(input.code),
+            kind: input.kind,
+            percent: percent ? (input.percent ?? null) : null,
+            amountUsd: percent ? null : (input.amountUsd ?? null),
+            maxDiscountUsd: percent ? (input.maxDiscountUsd ?? null) : null,
+            minTopupUsd: input.minTopupUsd ?? '0',
+            maxRedemptions: input.maxRedemptions ?? null,
+            perOrganization: input.perOrganization ?? 1,
+            expiresAt: input.expiresAt ? new Date(input.expiresAt) : null,
+            createdById: ctx.userId,
+          },
+        });
+        await this.#audit(tx, ctx, 'billing.coupon_created', 'coupon', id, input);
+        return created;
       });
-      await this.#audit(ctx, 'billing.coupon_created', 'coupon', id, input);
       return this.#couponView(row);
     } catch (error) {
       if ((error as { code?: string }).code === 'P2002')
@@ -153,17 +153,20 @@ export class GrowthService {
   ) {
     const found = await this.db.coupon.findUnique({ where: { id } });
     if (!found) throw new DiRouterError('not_found', { message: 'Coupon not found' });
-    const row = await this.db.coupon.update({
-      where: { id },
-      data: {
-        ...(input.active !== undefined ? { active: input.active } : {}),
-        ...(input.maxRedemptions !== undefined ? { maxRedemptions: input.maxRedemptions } : {}),
-        ...(input.expiresAt !== undefined
-          ? { expiresAt: input.expiresAt ? new Date(input.expiresAt) : null }
-          : {}),
-      },
+    const row = await this.db.$transaction(async (tx) => {
+      const updated = await tx.coupon.update({
+        where: { id },
+        data: {
+          ...(input.active !== undefined ? { active: input.active } : {}),
+          ...(input.maxRedemptions !== undefined ? { maxRedemptions: input.maxRedemptions } : {}),
+          ...(input.expiresAt !== undefined
+            ? { expiresAt: input.expiresAt ? new Date(input.expiresAt) : null }
+            : {}),
+        },
+      });
+      await this.#audit(tx, ctx, 'billing.coupon_updated', 'coupon', id, input);
+      return updated;
     });
-    await this.#audit(ctx, 'billing.coupon_updated', 'coupon', id, input);
     return this.#couponView(row);
   }
 
@@ -262,7 +265,10 @@ export class GrowthService {
     if (!terms.enabled)
       throw new DiRouterError('validation_failed', { message: 'Referrals are switched off' });
     const refuse = async (reason: string): Promise<never> => {
-      await this.#audit(ctx, 'billing.referral_refused', 'organization', org.id, { reason });
+      // Nothing changes on a refusal: the audit row is the only write.
+      await this.#audit(this.db, ctx, 'billing.referral_refused', 'organization', org.id, {
+        reason,
+      });
       throw new DiRouterError('validation_failed', { message: CANNOT_CLAIM });
     };
     const owner = await this.db.referralCode.findUnique({
@@ -276,16 +282,18 @@ export class GrowthService {
     });
     if (paid > 0) return refuse('already a paying customer');
     try {
-      const referral = await this.db.referral.create({
-        data: {
-          id: prefixedId('ref'),
+      await this.db.$transaction(async (tx) => {
+        const referral = await tx.referral.create({
+          data: {
+            id: prefixedId('ref'),
+            referrerOrganizationId: owner.organizationId,
+            referredOrganizationId: org.id,
+            code: owner.code,
+          },
+        });
+        await this.#audit(tx, ctx, 'billing.referral_claimed', 'referral', referral.id, {
           referrerOrganizationId: owner.organizationId,
-          referredOrganizationId: org.id,
-          code: owner.code,
-        },
-      });
-      await this.#audit(ctx, 'billing.referral_claimed', 'referral', referral.id, {
-        referrerOrganizationId: owner.organizationId,
+        });
       });
       return { claimed: true };
     } catch (error) {

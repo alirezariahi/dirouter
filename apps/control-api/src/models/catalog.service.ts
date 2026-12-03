@@ -9,12 +9,13 @@
  * whatever was last synced successfully.
  */
 import { QUEUES } from '@dirouter/contracts';
-import { approveCatalogProposal, type Prisma } from '@dirouter/db';
+import { applyCatalogProposal, type Prisma } from '@dirouter/db';
 import { type CatalogEntry, catalog } from '@dirouter/model-catalog/catalog';
-import { DiRouterError, prefixedId } from '@dirouter/shared';
+import { DiRouterError } from '@dirouter/shared';
 import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { Queue } from 'bullmq';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import { ValkeyService } from '../infra/valkey.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
@@ -149,16 +150,18 @@ export class CatalogService implements OnModuleDestroy {
       if (k === 'sources' && Array.isArray(v) && v.length === 0) delete merged.sources;
       else merged[k] = v;
     }
-    await this.db.catalogSyncSetting.upsert({
-      where: { id: 'global' },
-      create: { id: 'global', settings: merged as Prisma.InputJsonObject, updatedBy: ctx.userId },
-      update: {
-        settings: merged as Prisma.InputJsonObject,
-        updatedBy: ctx.userId,
-        updatedAt: new Date(),
-      },
+    await this.db.$transaction(async (tx) => {
+      await tx.catalogSyncSetting.upsert({
+        where: { id: 'global' },
+        create: { id: 'global', settings: merged as Prisma.InputJsonObject, updatedBy: ctx.userId },
+        update: {
+          settings: merged as Prisma.InputJsonObject,
+          updatedBy: ctx.userId,
+          updatedAt: new Date(),
+        },
+      });
+      await this.#audit(tx, ctx, 'catalog.sync_settings_updated', 'catalog', 'global', merged);
     });
-    await this.#audit(ctx, 'catalog.sync_settings_updated', 'catalog', 'global', merged);
     return (await this.status()).settings;
   }
 
@@ -172,7 +175,8 @@ export class CatalogService implements OnModuleDestroy {
       {},
       { attempts: 1, removeOnComplete: 100, removeOnFail: 100 },
     );
-    await this.#audit(ctx, 'catalog.sync_requested', 'catalog', 'global');
+    // No database change to pair with: the job is already queued, so the audit row stands alone.
+    await this.#audit(this.db, ctx, 'catalog.sync_requested', 'catalog', 'global');
     return { queued: true, jobId: job.id ?? null };
   }
 
@@ -199,19 +203,27 @@ export class CatalogService implements OnModuleDestroy {
   }
 
   async approve(ctx: OrgContext, id: string) {
-    const result = await approveCatalogProposal(this.db, id, ctx.userId);
+    const result = await this.db.$transaction(async (tx) => {
+      const approved = await applyCatalogProposal(tx, id, ctx.userId);
+      if (approved)
+        await this.#audit(tx, ctx, 'catalog.price_approved', 'catalog_proposal', id, approved);
+      return approved;
+    });
     if (!result) throw this.#notPending(id);
-    await this.#audit(ctx, 'catalog.price_approved', 'catalog_proposal', id, result);
     return { id, status: 'approved' as const, ...result };
   }
 
   async reject(ctx: OrgContext, id: string) {
-    const updated = await this.db.catalogPriceProposal.updateMany({
-      where: { id, status: 'pending' },
-      data: { status: 'rejected', decidedById: ctx.userId, decidedAt: new Date() },
+    const rejected = await this.db.$transaction(async (tx) => {
+      const updated = await tx.catalogPriceProposal.updateMany({
+        where: { id, status: 'pending' },
+        data: { status: 'rejected', decidedById: ctx.userId, decidedAt: new Date() },
+      });
+      if (updated.count === 0) return false;
+      await this.#audit(tx, ctx, 'catalog.price_rejected', 'catalog_proposal', id);
+      return true;
     });
-    if (updated.count === 0) throw this.#notPending(id);
-    await this.#audit(ctx, 'catalog.price_rejected', 'catalog_proposal', id);
+    if (!rejected) throw this.#notPending(id);
     return { id, status: 'rejected' as const };
   }
 
@@ -219,24 +231,14 @@ export class CatalogService implements OnModuleDestroy {
     return new DiRouterError('not_found', { message: `No pending price proposal ${id}` });
   }
 
-  async #audit(
+  #audit(
+    db: AuditClient,
     ctx: OrgContext,
     action: string,
     targetType: string,
     targetId: string,
     diff?: object,
   ) {
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: ctx.organizationId,
-        actorUserId: ctx.userId,
-        ...(ctx.ip ? { ip: ctx.ip } : {}),
-        action,
-        targetType,
-        targetId,
-        ...(diff ? { diff: JSON.parse(JSON.stringify(diff)) as Prisma.InputJsonObject } : {}),
-      },
-    });
+    return recordAudit(db, ctx, { action, targetType, targetId, diff });
   }
 }

@@ -13,9 +13,10 @@
  *   or rollback whose settings differ from the current ones) requires the OWNER role.
  */
 import { ConfigSnapshot, GatewaySettings } from '@dirouter/contracts';
-import { DiRouterError, ForbiddenError, prefixedId, ssrfGuardEnforced } from '@dirouter/shared';
+import { DiRouterError, ForbiddenError, ssrfGuardEnforced } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { ENV, type Env } from '../env.js';
 import { assertGuardrailUrls } from '../guardrails/guardrails.service.js';
 import { PrismaService } from '../infra/prisma.service.js';
@@ -176,19 +177,8 @@ export class ConfigService {
       this.#invalid(`invalid guardrail address at ${first.path}: ${first.message}`, issues);
   }
 
-  async #audit(org: OrgContext, action: string, targetId: string, diff: object) {
-    await this.prisma.client.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: org.organizationId,
-        actorUserId: org.userId,
-        ...(org.ip ? { ip: org.ip } : {}),
-        action,
-        targetType: 'config',
-        targetId,
-        diff,
-      },
-    });
+  #audit(db: AuditClient, org: OrgContext, action: string, targetId: string, diff: object) {
+    return recordAudit(db, org, { action, targetType: 'config', targetId, diff });
   }
 
   async rollback(org: OrgContext, version: number, reason: string) {
@@ -222,7 +212,8 @@ export class ConfigService {
       parsed.data,
       `rollback to v${String(version)}: ${reason}`,
     );
-    await this.#audit(org, 'config.rolled_back', String(published), {
+    // SnapshotService commits the image in its own transaction; the audit row follows it.
+    await this.#audit(this.prisma.client, org, 'config.rolled_back', String(published), {
       rolledBackTo: version,
       reason,
       settingsChanged: settingsChange,
@@ -264,7 +255,8 @@ export class ConfigService {
             "updated_at" = now()`;
     const version = await this.snapshots.rebuild('gateway settings updated');
     // Paths only: a proxy URL may carry credentials, so values stay out of the audit trail.
-    await this.#audit(org, 'config.settings_updated', 'global', {
+    // The row records the version the rebuild published, so it can only follow that commit.
+    await this.#audit(this.prisma.client, org, 'config.settings_updated', 'global', {
       version,
       changed: diff(before, input ?? {})
         .map((change) => change.path)
@@ -309,7 +301,8 @@ export class ConfigService {
         })),
       );
     const version = await this.snapshots.publishSnapshot(parsed.data, `import: ${reason}`);
-    await this.#audit(org, 'config.imported', String(version), {
+    // SnapshotService commits the image in its own transaction; the audit row follows it.
+    await this.#audit(this.prisma.client, org, 'config.imported', String(version), {
       reason,
       settingsChanged: settingsChange,
     });

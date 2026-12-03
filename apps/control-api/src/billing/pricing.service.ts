@@ -19,6 +19,7 @@ import { volumeTiersProblem } from '@dirouter/routing';
 import { DiRouterError, parseUsd, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
 import { storedVolumeTiers } from '../snapshot/snapshot.service.js';
@@ -46,25 +47,15 @@ export class PricingService {
     return this.prisma.client;
   }
 
-  async #audit(
+  #audit(
+    db: AuditClient,
     ctx: OrgContext,
     action: string,
     targetType: string,
     targetId: string,
     diff?: object,
   ) {
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: ctx.organizationId,
-        actorUserId: ctx.userId,
-        ...(ctx.ip ? { ip: ctx.ip } : {}),
-        action,
-        targetType,
-        targetId,
-        ...(diff ? { diff } : {}),
-      },
-    });
+    return recordAudit(db, ctx, { action, targetType, targetId, diff });
   }
 
   // ───────────── Customer groups ─────────────
@@ -94,18 +85,20 @@ export class PricingService {
     },
   ) {
     const id = prefixedId('cgr');
-    await this.#unique(() =>
-      this.db.customerGroup.create({
-        data: {
-          id,
-          name: input.name,
-          multiplier: input.multiplier,
-          description: input.description ?? null,
-          ...(input.volumeTiers ? { volumeTiers: volumeTiersData(input.volumeTiers) } : {}),
-        },
-      }),
-    );
-    await this.#audit(ctx, 'billing.group_created', 'customer_group', id, input);
+    await this.db.$transaction(async (tx) => {
+      await this.#unique(() =>
+        tx.customerGroup.create({
+          data: {
+            id,
+            name: input.name,
+            multiplier: input.multiplier,
+            description: input.description ?? null,
+            ...(input.volumeTiers ? { volumeTiers: volumeTiersData(input.volumeTiers) } : {}),
+          },
+        }),
+      );
+      await this.#audit(tx, ctx, 'billing.group_created', 'customer_group', id, input);
+    });
     return (await this.groups()).find((g) => g.id === id);
   }
 
@@ -120,39 +113,47 @@ export class PricingService {
     },
   ) {
     await this.#group(id);
-    await this.#unique(() =>
-      this.db.customerGroup.update({
-        where: { id },
-        data: {
-          ...(input.name !== undefined ? { name: input.name } : {}),
-          ...(input.multiplier !== undefined ? { multiplier: input.multiplier } : {}),
-          ...(input.description !== undefined ? { description: input.description } : {}),
-          ...(input.volumeTiers !== undefined
-            ? { volumeTiers: volumeTiersData(input.volumeTiers) }
-            : {}),
-        },
-      }),
-    );
-    await this.#audit(ctx, 'billing.group_updated', 'customer_group', id, input);
+    await this.db.$transaction(async (tx) => {
+      await this.#unique(() =>
+        tx.customerGroup.update({
+          where: { id },
+          data: {
+            ...(input.name !== undefined ? { name: input.name } : {}),
+            ...(input.multiplier !== undefined ? { multiplier: input.multiplier } : {}),
+            ...(input.description !== undefined ? { description: input.description } : {}),
+            ...(input.volumeTiers !== undefined
+              ? { volumeTiers: volumeTiersData(input.volumeTiers) }
+              : {}),
+          },
+        }),
+      );
+      await this.#audit(tx, ctx, 'billing.group_updated', 'customer_group', id, input);
+    });
     return (await this.groups()).find((g) => g.id === id);
   }
 
   async deleteGroup(ctx: OrgContext, id: string) {
     await this.#group(id);
     // Members fall back to list price (the foreign key sets their group to null).
-    await this.db.customerGroup.delete({ where: { id } });
-    await this.#audit(ctx, 'billing.group_deleted', 'customer_group', id);
+    await this.db.$transaction(async (tx) => {
+      await tx.customerGroup.delete({ where: { id } });
+      await this.#audit(tx, ctx, 'billing.group_deleted', 'customer_group', id);
+    });
   }
 
   async setOrganizationGroup(ctx: OrgContext, organizationId: string, groupId: string | null) {
     if (groupId) await this.#group(groupId);
-    const updated = await this.db.organization.updateMany({
-      where: { id: organizationId, deletedAt: null, isPlatform: false },
-      data: { customerGroupId: groupId },
+    await this.db.$transaction(async (tx) => {
+      const updated = await tx.organization.updateMany({
+        where: { id: organizationId, deletedAt: null, isPlatform: false },
+        data: { customerGroupId: groupId },
+      });
+      if (updated.count === 0)
+        throw new DiRouterError('not_found', { message: 'Organization not found' });
+      await this.#audit(tx, ctx, 'billing.group_assigned', 'organization', organizationId, {
+        groupId,
+      });
     });
-    if (updated.count === 0)
-      throw new DiRouterError('not_found', { message: 'Organization not found' });
-    await this.#audit(ctx, 'billing.group_assigned', 'organization', organizationId, { groupId });
     return { organizationId, customerGroupId: groupId };
   }
 
@@ -193,18 +194,20 @@ export class PricingService {
     input: { name: string; priceUsd: string; includedUsd: string; active?: boolean | undefined },
   ) {
     const id = prefixedId('pln');
-    await this.#unique(() =>
-      this.db.plan.create({
-        data: {
-          id,
-          name: input.name,
-          priceUsd: input.priceUsd,
-          includedUsd: input.includedUsd,
-          active: input.active ?? true,
-        },
-      }),
-    );
-    await this.#audit(ctx, 'billing.plan_created', 'plan', id, input);
+    await this.db.$transaction(async (tx) => {
+      await this.#unique(() =>
+        tx.plan.create({
+          data: {
+            id,
+            name: input.name,
+            priceUsd: input.priceUsd,
+            includedUsd: input.includedUsd,
+            active: input.active ?? true,
+          },
+        }),
+      );
+      await this.#audit(tx, ctx, 'billing.plan_created', 'plan', id, input);
+    });
     return (await this.plans()).find((p) => p.id === id);
   }
 
@@ -221,18 +224,20 @@ export class PricingService {
   ) {
     const found = await this.db.plan.findUnique({ where: { id } });
     if (!found) throw new DiRouterError('not_found', { message: 'Plan not found' });
-    await this.#unique(() =>
-      this.db.plan.update({
-        where: { id },
-        data: {
-          ...(input.name !== undefined ? { name: input.name } : {}),
-          ...(input.priceUsd !== undefined ? { priceUsd: input.priceUsd } : {}),
-          ...(input.includedUsd !== undefined ? { includedUsd: input.includedUsd } : {}),
-          ...(input.active !== undefined ? { active: input.active } : {}),
-        },
-      }),
-    );
-    await this.#audit(ctx, 'billing.plan_updated', 'plan', id, input);
+    await this.db.$transaction(async (tx) => {
+      await this.#unique(() =>
+        tx.plan.update({
+          where: { id },
+          data: {
+            ...(input.name !== undefined ? { name: input.name } : {}),
+            ...(input.priceUsd !== undefined ? { priceUsd: input.priceUsd } : {}),
+            ...(input.includedUsd !== undefined ? { includedUsd: input.includedUsd } : {}),
+            ...(input.active !== undefined ? { active: input.active } : {}),
+          },
+        }),
+      );
+      await this.#audit(tx, ctx, 'billing.plan_updated', 'plan', id, input);
+    });
     return (await this.plans()).find((p) => p.id === id);
   }
 
@@ -310,7 +315,8 @@ export class PricingService {
         changeSubscriptionPlan(this.db, org.id, planId, now),
       );
       if (change.wallet) await this.wallets.mirror([change.wallet]);
-      await this.#audit(ctx, 'billing.plan_changed', 'subscription', existing.id, {
+      // Outside the change's transaction: changeSubscriptionPlan opens its own and takes no client.
+      await this.#audit(this.db, ctx, 'billing.plan_changed', 'subscription', existing.id, {
         fromPlanId: change.fromPlanId,
         toPlanId: change.toPlanId,
         ...change.proration,
@@ -343,7 +349,8 @@ export class PricingService {
         message: `The plan costs USD ${dec(plan.priceUsd)}; top up the wallet first`,
       });
     }
-    await this.#audit(ctx, 'billing.subscribed', 'subscription', id, { planId });
+    // Outside: startSubscriptionPeriod commits in its own transaction and takes no client.
+    await this.#audit(this.db, ctx, 'billing.subscribed', 'subscription', id, { planId });
     return this.subscription(org.id);
   }
 
@@ -369,12 +376,20 @@ export class PricingService {
 
   /** Ends the subscription when the current (already paid) period ends. */
   async cancel(ctx: OrgContext) {
-    const updated = await this.db.subscription.updateMany({
-      where: { organizationId: ctx.organizationId, status: { not: 'CANCELLED' } },
-      data: { cancelAtPeriodEnd: true },
+    await this.db.$transaction(async (tx) => {
+      const updated = await tx.subscription.updateMany({
+        where: { organizationId: ctx.organizationId, status: { not: 'CANCELLED' } },
+        data: { cancelAtPeriodEnd: true },
+      });
+      if (updated.count === 0) throw new DiRouterError('not_found', { message: 'No subscription' });
+      await this.#audit(
+        tx,
+        ctx,
+        'billing.subscription_cancelled',
+        'organization',
+        ctx.organizationId,
+      );
     });
-    if (updated.count === 0) throw new DiRouterError('not_found', { message: 'No subscription' });
-    await this.#audit(ctx, 'billing.subscription_cancelled', 'organization', ctx.organizationId);
     return this.subscription(ctx.organizationId);
   }
 }

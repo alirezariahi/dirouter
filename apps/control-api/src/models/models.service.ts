@@ -18,6 +18,7 @@ import { chargeUnits, listPriceUnits, salePriceProblem } from '@dirouter/routing
 import { DiRouterError, formatUsd, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
 import { CatalogService } from './catalog.service.js';
@@ -387,51 +388,54 @@ export class ModelsService {
     // Likewise for the service tier prices (card 31.5).
     const serviceTiers =
       input.pricing?.serviceTiers ?? (priceOverride ? undefined : entry?.pricing.serviceTiers);
-    if (!pricing.inputPerMTok || !pricing.outputPerMTok)
+    const { inputPerMTok, outputPerMTok } = pricing;
+    if (!inputPerMTok || !outputPerMTok)
       throw invalid(
         'pricing.inputPerMTok and pricing.outputPerMTok are required (or a catalogKey)',
       );
     const slug = input.slug ?? `${provider.slug}/${input.upstreamModel}`;
     await this.#nameFree(ctx, slug);
     const id = prefixedId('mdl');
-    await this.db.model.create({
-      data: {
-        id,
-        organizationId: ctx.organizationId,
-        providerId: provider.id,
-        slug,
-        upstreamModel: input.upstreamModel,
-        displayName: input.displayName ?? null,
-        enabled: input.enabled ?? true,
-        contextWindow: input.contextWindow ?? entry?.contextWindow ?? null,
-        maxOutputTokens: input.maxOutputTokens ?? entry?.maxOutputTokens ?? null,
-        inputPrice: pricing.inputPerMTok,
-        outputPrice: pricing.outputPerMTok,
-        cacheReadPrice: pricing.cacheReadPerMTok ?? null,
-        cacheWritePrice: pricing.cacheWritePerMTok ?? null,
-        reasoningPrice: pricing.reasoningPerMTok ?? null,
-        imagePrice: pricing.perImageUsd ?? null,
-        charPrice: pricing.perMCharUsd ?? null,
-        secondPrice: pricing.perSecondUsd ?? null,
-        requestPrice: pricing.perRequestUsd ?? null,
-        searchPrice: pricing.perSearchUsd ?? null,
-        audioInputPrice: pricing.audioInputPerMTok ?? null,
-        audioOutputPrice: pricing.audioOutputPerMTok ?? null,
-        ...(tiers && tiers.length > 0 ? { pricingTiers: tiers } : {}),
-        batchDiscount: pricing.batchDiscount ?? null,
-        ...(serviceTiers && Object.keys(serviceTiers).length > 0
-          ? { serviceTierPrices: serviceTiers }
-          : {}),
-        deprecationDate: entry?.deprecationDate ? new Date(entry.deprecationDate) : null,
-        priceOverride,
-        capabilities: { ...entry?.capabilities, ...input.capabilities },
-        catalogKey: input.catalogKey ?? null,
-        isPublic: input.isPublic ?? false,
-        ...saleData(input.sale),
-        ...policyData(input.requestPolicy),
-      },
+    await this.db.$transaction(async (tx) => {
+      await tx.model.create({
+        data: {
+          id,
+          organizationId: ctx.organizationId,
+          providerId: provider.id,
+          slug,
+          upstreamModel: input.upstreamModel,
+          displayName: input.displayName ?? null,
+          enabled: input.enabled ?? true,
+          contextWindow: input.contextWindow ?? entry?.contextWindow ?? null,
+          maxOutputTokens: input.maxOutputTokens ?? entry?.maxOutputTokens ?? null,
+          inputPrice: inputPerMTok,
+          outputPrice: outputPerMTok,
+          cacheReadPrice: pricing.cacheReadPerMTok ?? null,
+          cacheWritePrice: pricing.cacheWritePerMTok ?? null,
+          reasoningPrice: pricing.reasoningPerMTok ?? null,
+          imagePrice: pricing.perImageUsd ?? null,
+          charPrice: pricing.perMCharUsd ?? null,
+          secondPrice: pricing.perSecondUsd ?? null,
+          requestPrice: pricing.perRequestUsd ?? null,
+          searchPrice: pricing.perSearchUsd ?? null,
+          audioInputPrice: pricing.audioInputPerMTok ?? null,
+          audioOutputPrice: pricing.audioOutputPerMTok ?? null,
+          ...(tiers && tiers.length > 0 ? { pricingTiers: tiers } : {}),
+          batchDiscount: pricing.batchDiscount ?? null,
+          ...(serviceTiers && Object.keys(serviceTiers).length > 0
+            ? { serviceTierPrices: serviceTiers }
+            : {}),
+          deprecationDate: entry?.deprecationDate ? new Date(entry.deprecationDate) : null,
+          priceOverride,
+          capabilities: { ...entry?.capabilities, ...input.capabilities },
+          catalogKey: input.catalogKey ?? null,
+          isPublic: input.isPublic ?? false,
+          ...saleData(input.sale),
+          ...policyData(input.requestPolicy),
+        },
+      });
+      await this.#audit(tx, ctx, 'model.created', 'model', id, { slug });
     });
-    await this.#audit(ctx, 'model.created', 'model', id, { slug });
     return this.modelView(await this.loadModel(ctx, id));
   }
 
@@ -453,67 +457,73 @@ export class ModelsService {
         : undefined;
     if (input.followCatalog === true && !follow)
       throw invalid('followCatalog needs a catalogKey and no explicit pricing');
-    await this.db.model.update({
-      where: { id },
-      data: {
-        ...(input.slug !== undefined ? { slug: input.slug } : {}),
-        ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
-        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
-        ...(input.contextWindow !== undefined ? { contextWindow: input.contextWindow } : {}),
-        ...(input.maxOutputTokens !== undefined ? { maxOutputTokens: input.maxOutputTokens } : {}),
-        ...(p.inputPerMTok ? { inputPrice: p.inputPerMTok } : {}),
-        ...(p.outputPerMTok ? { outputPrice: p.outputPerMTok } : {}),
-        ...(p.cacheReadPerMTok ? { cacheReadPrice: p.cacheReadPerMTok } : {}),
-        ...(p.cacheWritePerMTok ? { cacheWritePrice: p.cacheWritePerMTok } : {}),
-        ...(p.reasoningPerMTok ? { reasoningPrice: p.reasoningPerMTok } : {}),
-        ...(p.perImageUsd ? { imagePrice: p.perImageUsd } : {}),
-        ...(p.perMCharUsd ? { charPrice: p.perMCharUsd } : {}),
-        ...(p.perSecondUsd ? { secondPrice: p.perSecondUsd } : {}),
-        ...(p.perRequestUsd ? { requestPrice: p.perRequestUsd } : {}),
-        ...(p.perSearchUsd ? { searchPrice: p.perSearchUsd } : {}),
-        ...(p.audioInputPerMTok ? { audioInputPrice: p.audioInputPerMTok } : {}),
-        ...(p.audioOutputPerMTok ? { audioOutputPrice: p.audioOutputPerMTok } : {}),
-        ...(p.tiers
-          ? {
-              pricingTiers:
-                p.tiers.length > 0 ? (p.tiers as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
-            }
-          : {}),
-        ...(p.batchDiscount ? { batchDiscount: p.batchDiscount } : {}),
-        ...(p.serviceTiers
-          ? {
-              serviceTierPrices:
-                Object.keys(p.serviceTiers).length > 0
-                  ? (p.serviceTiers as Prisma.InputJsonValue)
-                  : Prisma.DbNull,
-            }
-          : {}),
-        ...(input.capabilities
-          ? {
-              capabilities: {
-                ...(m.capabilities as object),
-                ...input.capabilities,
-              },
-            }
-          : {}),
-        ...(input.isPublic !== undefined ? { isPublic: input.isPublic } : {}),
-        ...saleData(input.sale, m.saleRules),
-        ...policyData(input.requestPolicy),
-        ...(input.catalogKey !== undefined ? { catalogKey: input.catalogKey } : {}),
-        // A manual price no longer follows the catalog (card 27.5): the model keeps its catalog key
-        // (deprecation dates and the follow-catalog switch still work), but syncs and approved
-        // price changes leave the price alone.
-        ...(manualPrice && catalogKey ? { priceOverride: true } : {}),
-        ...(follow
-          ? {
-              ...modelPriceColumns(follow.pricing),
-              priceOverride: false,
-              deprecationDate: follow.deprecationDate ? new Date(follow.deprecationDate) : null,
-            }
-          : {}),
-      },
+    await this.db.$transaction(async (tx) => {
+      await tx.model.update({
+        where: { id },
+        data: {
+          ...(input.slug !== undefined ? { slug: input.slug } : {}),
+          ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
+          ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+          ...(input.contextWindow !== undefined ? { contextWindow: input.contextWindow } : {}),
+          ...(input.maxOutputTokens !== undefined
+            ? { maxOutputTokens: input.maxOutputTokens }
+            : {}),
+          ...(p.inputPerMTok ? { inputPrice: p.inputPerMTok } : {}),
+          ...(p.outputPerMTok ? { outputPrice: p.outputPerMTok } : {}),
+          ...(p.cacheReadPerMTok ? { cacheReadPrice: p.cacheReadPerMTok } : {}),
+          ...(p.cacheWritePerMTok ? { cacheWritePrice: p.cacheWritePerMTok } : {}),
+          ...(p.reasoningPerMTok ? { reasoningPrice: p.reasoningPerMTok } : {}),
+          ...(p.perImageUsd ? { imagePrice: p.perImageUsd } : {}),
+          ...(p.perMCharUsd ? { charPrice: p.perMCharUsd } : {}),
+          ...(p.perSecondUsd ? { secondPrice: p.perSecondUsd } : {}),
+          ...(p.perRequestUsd ? { requestPrice: p.perRequestUsd } : {}),
+          ...(p.perSearchUsd ? { searchPrice: p.perSearchUsd } : {}),
+          ...(p.audioInputPerMTok ? { audioInputPrice: p.audioInputPerMTok } : {}),
+          ...(p.audioOutputPerMTok ? { audioOutputPrice: p.audioOutputPerMTok } : {}),
+          ...(p.tiers
+            ? {
+                pricingTiers:
+                  p.tiers.length > 0
+                    ? (p.tiers as unknown as Prisma.InputJsonValue)
+                    : Prisma.DbNull,
+              }
+            : {}),
+          ...(p.batchDiscount ? { batchDiscount: p.batchDiscount } : {}),
+          ...(p.serviceTiers
+            ? {
+                serviceTierPrices:
+                  Object.keys(p.serviceTiers).length > 0
+                    ? (p.serviceTiers as Prisma.InputJsonValue)
+                    : Prisma.DbNull,
+              }
+            : {}),
+          ...(input.capabilities
+            ? {
+                capabilities: {
+                  ...(m.capabilities as object),
+                  ...input.capabilities,
+                },
+              }
+            : {}),
+          ...(input.isPublic !== undefined ? { isPublic: input.isPublic } : {}),
+          ...saleData(input.sale, m.saleRules),
+          ...policyData(input.requestPolicy),
+          ...(input.catalogKey !== undefined ? { catalogKey: input.catalogKey } : {}),
+          // A manual price no longer follows the catalog (card 27.5): the model keeps its catalog key
+          // (deprecation dates and the follow-catalog switch still work), but syncs and approved
+          // price changes leave the price alone.
+          ...(manualPrice && catalogKey ? { priceOverride: true } : {}),
+          ...(follow
+            ? {
+                ...modelPriceColumns(follow.pricing),
+                priceOverride: false,
+                deprecationDate: follow.deprecationDate ? new Date(follow.deprecationDate) : null,
+              }
+            : {}),
+        },
+      });
+      await this.#audit(tx, ctx, 'model.updated', 'model', id, input);
     });
-    await this.#audit(ctx, 'model.updated', 'model', id, input);
     return this.modelView(await this.loadModel(ctx, id));
   }
 
@@ -525,11 +535,13 @@ export class ModelsService {
     const aliased = await this.db.modelAlias.count({ where: { modelId: id } });
     if (used + aliased > 0)
       throw new DiRouterError('conflict', { message: 'Model is used by a combo or alias' });
-    await this.db.model.update({
-      where: { id },
-      data: { deletedAt: new Date(), enabled: false, slug: `deleted-${id}` },
+    await this.db.$transaction(async (tx) => {
+      await tx.model.update({
+        where: { id },
+        data: { deletedAt: new Date(), enabled: false, slug: `deleted-${id}` },
+      });
+      await this.#audit(tx, ctx, 'model.deleted', 'model', id);
     });
-    await this.#audit(ctx, 'model.deleted', 'model', id);
   }
 
   /**
@@ -571,7 +583,8 @@ export class ModelsService {
       updated++;
     }
     const version = await this.catalogs.version();
-    if (updated > 0) await this.#audit(ctx, 'catalog.synced', 'catalog', version, { updated });
+    if (updated > 0)
+      await this.#audit(this.db, ctx, 'catalog.synced', 'catalog', version, { updated });
     return { catalogVersion: version, updated };
   }
 
@@ -613,17 +626,19 @@ export class ModelsService {
     await this.#checkTarget(ctx, input);
     await this.#nameFree(ctx, input.slug);
     const id = prefixedId('als');
-    await this.db.modelAlias.create({
-      data: {
-        id,
-        organizationId: ctx.organizationId,
-        slug: input.slug,
-        modelId: input.modelId ?? null,
-        comboId: input.comboId ?? null,
-        ...policyData(input.requestPolicy),
-      },
+    await this.db.$transaction(async (tx) => {
+      await tx.modelAlias.create({
+        data: {
+          id,
+          organizationId: ctx.organizationId,
+          slug: input.slug,
+          modelId: input.modelId ?? null,
+          comboId: input.comboId ?? null,
+          ...policyData(input.requestPolicy),
+        },
+      });
+      await this.#audit(tx, ctx, 'alias.created', 'alias', id, input);
     });
-    await this.#audit(ctx, 'alias.created', 'alias', id, input);
     return (await this.aliases(ctx)).find((a) => a.id === id);
   }
 
@@ -645,26 +660,30 @@ export class ModelsService {
       await this.#checkTarget(ctx, input);
     if (input.slug && input.slug !== a.slug)
       await this.#nameFree(ctx, input.slug, { kind: 'alias', id });
-    await this.db.modelAlias.update({
-      where: { id },
-      data: {
-        ...(input.slug ? { slug: input.slug } : {}),
-        ...(input.modelId !== undefined || input.comboId !== undefined
-          ? { modelId: input.modelId ?? null, comboId: input.comboId ?? null }
-          : {}),
-        ...policyData(input.requestPolicy),
-      },
+    await this.db.$transaction(async (tx) => {
+      await tx.modelAlias.update({
+        where: { id },
+        data: {
+          ...(input.slug ? { slug: input.slug } : {}),
+          ...(input.modelId !== undefined || input.comboId !== undefined
+            ? { modelId: input.modelId ?? null, comboId: input.comboId ?? null }
+            : {}),
+          ...policyData(input.requestPolicy),
+        },
+      });
+      await this.#audit(tx, ctx, 'alias.updated', 'alias', id, input);
     });
-    await this.#audit(ctx, 'alias.updated', 'alias', id, input);
     return (await this.aliases(ctx)).find((x) => x.id === id);
   }
 
   async deleteAlias(ctx: OrgContext, id: string) {
-    const r = await this.db.modelAlias.deleteMany({
-      where: { id, organizationId: ctx.organizationId },
+    await this.db.$transaction(async (tx) => {
+      const r = await tx.modelAlias.deleteMany({
+        where: { id, organizationId: ctx.organizationId },
+      });
+      if (r.count === 0) throw notFound('Alias');
+      await this.#audit(tx, ctx, 'alias.deleted', 'alias', id);
     });
-    if (r.count === 0) throw notFound('Alias');
-    await this.#audit(ctx, 'alias.deleted', 'alias', id);
   }
 
   // ───── combo ─────
@@ -719,31 +738,33 @@ export class ModelsService {
     await this.#checkTargets(ctx, input.targets);
     await this.#nameFree(ctx, input.slug);
     const id = prefixedId('cmb');
-    await this.db.combo.create({
-      data: {
-        id,
-        organizationId: ctx.organizationId,
-        slug: input.slug,
-        strategy: STRATEGY_TO_DB[input.strategy ?? 'priority'],
-        fallbackOn: input.fallbackOn ?? [],
-        retryMaxAttempts: input.retryMaxAttempts ?? 2,
-        sticky: input.sticky ?? false,
-        isPublic: input.isPublic ?? false,
-        ...(input.hedging ? { hedging: input.hedging } : {}),
-        ...(input.timeouts ? { timeouts: input.timeouts } : {}),
-        targets: {
-          create: input.targets.map((t, i) => ({
-            id: prefixedId('ct'),
-            modelId: t.modelId,
-            order: t.order ?? i,
-            weight: t.weight ?? 1,
-          })),
+    await this.db.$transaction(async (tx) => {
+      await tx.combo.create({
+        data: {
+          id,
+          organizationId: ctx.organizationId,
+          slug: input.slug,
+          strategy: STRATEGY_TO_DB[input.strategy ?? 'priority'],
+          fallbackOn: input.fallbackOn ?? [],
+          retryMaxAttempts: input.retryMaxAttempts ?? 2,
+          sticky: input.sticky ?? false,
+          isPublic: input.isPublic ?? false,
+          ...(input.hedging ? { hedging: input.hedging } : {}),
+          ...(input.timeouts ? { timeouts: input.timeouts } : {}),
+          targets: {
+            create: input.targets.map((t, i) => ({
+              id: prefixedId('ct'),
+              modelId: t.modelId,
+              order: t.order ?? i,
+              weight: t.weight ?? 1,
+            })),
+          },
         },
-      },
-    });
-    await this.#audit(ctx, 'combo.created', 'combo', id, {
-      slug: input.slug,
-      targets: input.targets.length,
+      });
+      await this.#audit(tx, ctx, 'combo.created', 'combo', id, {
+        slug: input.slug,
+        targets: input.targets.length,
+      });
     });
     return this.comboView(await this.loadCombo(ctx, id));
   }
@@ -795,10 +816,10 @@ export class ModelsService {
           })),
         });
       }
-    });
-    await this.#audit(ctx, 'combo.updated', 'combo', id, {
-      ...input,
-      targets: input.targets?.length,
+      await this.#audit(tx, ctx, 'combo.updated', 'combo', id, {
+        ...input,
+        targets: input.targets?.length,
+      });
     });
     return this.comboView(await this.loadCombo(ctx, id));
   }
@@ -807,32 +828,24 @@ export class ModelsService {
     await this.loadCombo(ctx, id);
     if ((await this.db.modelAlias.count({ where: { comboId: id } })) > 0)
       throw new DiRouterError('conflict', { message: 'Combo is used by an alias' });
-    await this.db.combo.update({
-      where: { id },
-      data: { deletedAt: new Date(), slug: `deleted-${id}` },
+    await this.db.$transaction(async (tx) => {
+      await tx.combo.update({
+        where: { id },
+        data: { deletedAt: new Date(), slug: `deleted-${id}` },
+      });
+      await this.#audit(tx, ctx, 'combo.deleted', 'combo', id);
     });
-    await this.#audit(ctx, 'combo.deleted', 'combo', id);
   }
 
-  async #audit(
+  #audit(
+    db: AuditClient,
     ctx: OrgContext,
     action: string,
     targetType: string,
     targetId: string,
     diff?: object,
   ) {
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: ctx.organizationId,
-        actorUserId: ctx.userId,
-        ...(ctx.ip ? { ip: ctx.ip } : {}),
-        action,
-        targetType,
-        targetId,
-        ...(diff ? { diff: JSON.parse(JSON.stringify(diff)) as Prisma.InputJsonObject } : {}),
-      },
-    });
+    return recordAudit(db, ctx, { action, targetType, targetId, diff });
   }
 }
 

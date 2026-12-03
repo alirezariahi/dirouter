@@ -9,6 +9,7 @@ import { costTierOf, DEFAULT_COST_TIERS, matchesModel } from '@dirouter/routing'
 import { prefixedId } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
 import { SnapshotService } from '../snapshot/snapshot.service.js';
@@ -107,11 +108,10 @@ export class AutoRoutingPoliciesService {
 
   async putOrganization(org: OrgContext, input: AutoPolicyInput) {
     this.#check(input);
-    const row = await this.#upsert(org, 'organization', org.organizationId, input);
-    await this.#audit(org, 'auto_policy.organization_set', org.organizationId, {
-      costTier: row.costTier,
-      locked: row.locked,
-    });
+    const row = await this.#upsert(org, 'organization', org.organizationId, input, (saved) => ({
+      action: 'auto_policy.organization_set',
+      diff: { costTier: saved.costTier, locked: saved.locked },
+    }));
     return viewAutoPolicy(row);
   }
 
@@ -153,17 +153,21 @@ export class AutoRoutingPoliciesService {
           `locked by an administrator: ${outside.join(', ')} is outside the organization's allowed models`,
         );
     }
-    const row = await this.#upsert(org, 'key', keyId, { ...input, locked: false });
-    await this.#audit(org, 'auto_policy.key_set', keyId, { costTier: row.costTier });
+    const row = await this.#upsert(org, 'key', keyId, { ...input, locked: false }, (saved) => ({
+      action: 'auto_policy.key_set',
+      diff: { costTier: saved.costTier },
+    }));
     return viewAutoPolicy(row);
   }
 
   async remove(org: OrgContext, scope: 'organization' | 'key', scopeId: string) {
-    const deleted = await this.db.autoRoutingPolicy.deleteMany({
-      where: { organizationId: org.organizationId, scope, scopeId },
+    await this.db.$transaction(async (tx) => {
+      const deleted = await tx.autoRoutingPolicy.deleteMany({
+        where: { organizationId: org.organizationId, scope, scopeId },
+      });
+      if (deleted.count === 0) throw notFound('automatic routing policy');
+      await this.#audit(tx, org, `auto_policy.${scope}_deleted`, scopeId);
     });
-    if (deleted.count === 0) throw notFound('automatic routing policy');
-    await this.#audit(org, `auto_policy.${scope}_deleted`, scopeId);
     this.snapshots.schedule('auto routing policy deleted', 0);
   }
 
@@ -172,6 +176,10 @@ export class AutoRoutingPoliciesService {
     scope: 'organization' | 'key',
     scopeId: string,
     input: AutoPolicyInput,
+    audit: (saved: { costTier: string | null; locked: boolean }) => {
+      action: string;
+      diff: object;
+    },
   ) {
     const data = {
       costTier: input.costTier ?? null,
@@ -180,35 +188,29 @@ export class AutoRoutingPoliciesService {
       locked: input.locked ?? false,
       reasoningEffort: input.reasoningEffort ?? 'auto',
     };
-    const row = await this.db.autoRoutingPolicy.upsert({
-      where: {
-        organizationId_scope_scopeId: { organizationId: org.organizationId, scope, scopeId },
-      },
-      create: {
-        id: prefixedId('arp'),
-        organizationId: org.organizationId,
-        scope,
-        scopeId,
-        ...data,
-      },
-      update: data,
+    const row = await this.db.$transaction(async (tx) => {
+      const saved = await tx.autoRoutingPolicy.upsert({
+        where: {
+          organizationId_scope_scopeId: { organizationId: org.organizationId, scope, scopeId },
+        },
+        create: {
+          id: prefixedId('arp'),
+          organizationId: org.organizationId,
+          scope,
+          scopeId,
+          ...data,
+        },
+        update: data,
+      });
+      const { action, diff } = audit(saved);
+      await this.#audit(tx, org, action, scopeId, diff);
+      return saved;
     });
     this.snapshots.schedule('auto routing policy set', 0);
     return row;
   }
 
-  async #audit(org: OrgContext, action: string, targetId: string, diff?: object) {
-    await this.db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: org.organizationId,
-        actorUserId: org.userId,
-        ...(org.ip ? { ip: org.ip } : {}),
-        action,
-        targetType: 'routing_policy',
-        targetId,
-        ...(diff ? { diff } : {}),
-      },
-    });
+  #audit(db: AuditClient, org: OrgContext, action: string, targetId: string, diff?: object) {
+    return recordAudit(db, org, { action, targetType: 'routing_policy', targetId, diff });
   }
 }

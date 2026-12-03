@@ -4,10 +4,11 @@
  * gateway reads the levels from the snapshot, so every change is followed by a rebuild.
  */
 import { BodyCaptureLevel, BodyCaptureScope, DEFAULT_BODY_MAX_BYTES } from '@dirouter/contracts';
-import { DiRouterError, prefixedId } from '@dirouter/shared';
+import { DiRouterError } from '@dirouter/shared';
 import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
 
+import { recordAudit } from '../audit/record-audit.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
 import { SnapshotService } from '../snapshot/snapshot.service.js';
@@ -66,26 +67,22 @@ export class BodiesService {
       scope: body.scope,
       scopeId: body.scopeId,
     };
-    if (body.level === 'inherit') {
-      await this.#db.bodyCaptureSetting.deleteMany({ where: id });
-    } else {
-      await this.#db.bodyCaptureSetting.upsert({
-        where: { organizationId_scope_scopeId: id },
-        create: { ...id, level: body.level, updatedById: org.userId },
-        update: { level: body.level, updatedById: org.userId },
-      });
-    }
-    await this.#db.auditLog.create({
-      data: {
-        id: prefixedId('aud'),
-        organizationId: org.organizationId,
-        actorUserId: org.userId,
-        ...(org.ip ? { ip: org.ip } : {}),
+    await this.#db.$transaction(async (tx) => {
+      if (body.level === 'inherit') {
+        await tx.bodyCaptureSetting.deleteMany({ where: id });
+      } else {
+        await tx.bodyCaptureSetting.upsert({
+          where: { organizationId_scope_scopeId: id },
+          create: { ...id, level: body.level, updatedById: org.userId },
+          update: { level: body.level, updatedById: org.userId },
+        });
+      }
+      await recordAudit(tx, org, {
         action: 'body_capture.updated',
         targetType: body.scope,
         targetId: body.scopeId,
         diff: { level: body.level },
-      },
+      });
     });
     const version = await this.snapshots.rebuild('body capture level changed');
     return { ...body, configVersion: version };
