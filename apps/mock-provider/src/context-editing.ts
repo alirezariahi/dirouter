@@ -8,6 +8,7 @@
  *   tool uses (default 3) and the tools named in `exclude_tools`; each cleared result is replaced
  *   by a short placeholder, and with `clear_tool_inputs` the call's input is cleared as well;
  * - with `clear_at_least`, nothing is cleared unless at least that many tokens would be;
+ * - `clear_thinking_20251015` (Claude Code's) drops the thinking of earlier assistant turns;
  * - the answer reports what was applied in `context_management.applied_edits`.
  *
  * The mock counts tokens as JSON length / 4, like the rest of the mock. The `no_context_management`
@@ -22,8 +23,49 @@ type Message = { role?: unknown; content?: unknown };
 
 export interface AppliedEdit {
   type: string;
-  cleared_tool_uses: number;
+  cleared_tool_uses?: number;
+  cleared_thinking_turns?: number;
   cleared_input_tokens: number;
+}
+
+/**
+ * `clear_thinking_20251015` (what Claude Code sends): drops the thinking blocks of earlier
+ * assistant turns, keeping the last `keep` turns with thinking (`{type: 'thinking_turns', value}`,
+ * default 1, or `'all'` to keep everything).
+ */
+function clearThinking(
+  current: Record<string, unknown>,
+  edit: Record<string, unknown>,
+  tokens: (value: unknown) => number,
+): { body: Record<string, unknown>; applied?: AppliedEdit } {
+  const keepSpec = edit.keep;
+  if (keepSpec === 'all') return { body: current };
+  const keep = valueOf(keepSpec, 'thinking_turns', 1);
+  const messages = structuredClone(
+    Array.isArray(current.messages) ? (current.messages as Message[]) : [],
+  );
+  const withThinking = messages.filter(
+    (m) =>
+      m.role === 'assistant' &&
+      Array.isArray(m.content) &&
+      (m.content as Block[]).some((b) => b.type === 'thinking' || b.type === 'redacted_thinking'),
+  );
+  const clearable = withThinking.slice(0, Math.max(0, withThinking.length - keep));
+  if (clearable.length === 0) return { body: current };
+  for (const message of clearable)
+    message.content = (message.content as Block[]).filter(
+      (b) => b.type !== 'thinking' && b.type !== 'redacted_thinking',
+    );
+  const next: Record<string, unknown> = { ...current, messages };
+  return {
+    body: next,
+    applied: {
+      type: 'clear_thinking_20251015',
+      cleared_thinking_turns: clearable.length,
+      cleared_input_tokens:
+        tokens([current.system, current.messages]) - tokens([next.system, next.messages]),
+    },
+  };
 }
 
 export type ContextEditingOutcome =
@@ -57,6 +99,12 @@ export function applyContextManagement(
   delete current.context_management;
   const applied: AppliedEdit[] = [];
   for (const edit of edits) {
+    if (edit.type === 'clear_thinking_20251015') {
+      const cleared = clearThinking(current, edit, tokens);
+      current = cleared.body;
+      if (cleared.applied) applied.push(cleared.applied);
+      continue;
+    }
     if (edit.type !== 'clear_tool_uses_20250919')
       return { error: `context_management.edits: unknown strategy '${String(edit.type)}'` };
     const trigger = valueOf(edit.trigger, 'input_tokens', 100_000);
