@@ -8,6 +8,9 @@ import {
   MCP_APPROVAL_JOB,
   MCP_CALLS_QUEUE,
   mcpApprovalJobId,
+  usdToUnits,
+  walletHoldsKey,
+  walletKey,
   type McpApprovalEvent,
   mcpApprovalKey,
 } from '@dirouter/contracts';
@@ -16,7 +19,7 @@ import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { type Controls, KEYS, type McpKit, ORG, startMcpKit } from '../testing/mcp-kit.js';
+import { type Controls, KEYS, type McpKit, ORG, startMcpKit, WALLET } from '../testing/mcp-kit.js';
 import { McpCallSink } from './call-sink.js';
 import { argumentsHash } from './mask.js';
 
@@ -46,6 +49,18 @@ interface MockCall {
   server: string;
   tool: string;
 }
+
+/** A tool_call guardrail that redacts credentials in tool arguments. */
+const REDACT_SECRETS = {
+  id: 'g-redact',
+  organizationId: ORG,
+  name: 'Redact secrets',
+  enabled: true,
+  stage: 'tool_call' as const,
+  type: 'secret' as const,
+  config: {},
+  action: 'redact' as const,
+};
 
 describe.skipIf(!VALKEY_URL)('approval of sensitive tool calls (card 38.5)', () => {
   let kit: McpKit;
@@ -199,34 +214,33 @@ describe.skipIf(!VALKEY_URL)('approval of sensitive tool calls (card 38.5)', () 
     expect(await decide(event.id, 'approved')).toBe('ok');
     expect((await answer).body?.result?.content?.[0]?.text).toBe(text);
     expect((await upstreamCalls()).length).toBe(before + 1);
+  });
 
-    // A guardrail that rewrites the arguments after the approval: what would run is not what was
-    // approved, so it does not run.
-    kit.setGuardrails([
-      {
-        id: 'g-redact',
-        organizationId: ORG,
-        name: 'Redact secrets',
-        enabled: true,
-        stage: 'tool_call',
-        type: 'secret',
-        config: {},
-        action: 'redact',
-      },
-    ]);
+  it('with a redacting guardrail, the approver approves and the server gets the redacted arguments', async () => {
+    const SECRET = 'sk-proj-AbCdEfGhIjKlMnOpQrStUvWx0123456789';
+    kit.setGuardrails([REDACT_SECRETS]);
     try {
-      const seen2 = events.length;
-      const rewritten = kit.rpc(KEYS.ops, 'tools/call', {
+      const before = (await upstreamCalls()).length;
+      const seen = events.length;
+      const answer = kit.rpc(KEYS.ops, 'tools/call', {
         name: 'github__echo',
         arguments: { text: `deploy prod with ${SECRET}` },
       });
-      const second = await requested('echo', seen2);
-      expect(await decide(second.id, 'approved')).toBe('ok');
-      const refused = await rewritten;
-      expect(refused.body?.error?.code).toBe(-32003);
-      expect(refused.body?.error?.message).toMatch(/differ from those that were approved/);
+      // The guardrail ran first: the approver sees the arguments as they will run.
+      const event = await requested('echo', seen);
+      const redacted = { text: 'deploy prod with [REDACTED]' };
+      expect(event.arguments).toEqual(redacted);
+      expect(event.argumentsHash).toBe(argumentsHash(redacted));
+      expect(await decide(event.id, 'approved')).toBe('ok');
+      const done = await answer;
+      // `echo` returns what the server received.
+      expect(done.body?.result?.content?.[0]?.text).toBe('deploy prod with [REDACTED]');
       expect((await upstreamCalls()).length).toBe(before + 1);
-      expect(kit.records.at(-1)).toMatchObject({ status: 'denied', approvalId: second.id });
+      expect(kit.records.at(-1)).toMatchObject({
+        status: 'success',
+        approvalId: event.id,
+        arguments: redacted,
+      });
     } finally {
       kit.setGuardrails([]);
     }
@@ -378,6 +392,46 @@ describe.skipIf(!VALKEY_URL)('a call a modern server asks input for, in rounds (
     const limited = await call({ action: 'plain again' });
     expect(limited.status).toBe(429);
     expect(limited.body?.error?.code).toBe(-32004);
+  });
+
+  it('a redacted, approved call cannot run with other arguments in a later round', async () => {
+    const SECRET = 'sk-proj-AbCdEfGhIjKlMnOpQrStUvWx0123456789';
+    kit.setGuardrails([REDACT_SECRETS]);
+    // The wallet key pays for the priced tool.
+    await redis.del(walletKey(WALLET), walletHoldsKey(WALLET));
+    await redis.hset(walletKey(WALLET), 'balance', usdToUnits('10'), 'version', 1, 'held', 0);
+    try {
+      const args = { action: 'ship', note: `token ${SECRET}` };
+      const pending = call(args, {}, kit, KEYS.wallet);
+      const event = await until(() =>
+        events.find((e) => e.tool === 'twice' && e.virtualKeyId === 'vk-wallet'),
+      );
+      expect(event.arguments).toEqual({ action: 'ship', note: 'token [REDACTED]' });
+      await redis.eval(MCP_APPROVAL_DECIDE_LUA, 1, mcpApprovalKey(event.id), 'approved', 'u', '');
+      const first = await pending;
+      expect(first.body?.result).toMatchObject({ resultType: 'input_required' });
+      const retry = (next: Record<string, unknown>) =>
+        call(
+          next,
+          {
+            inputResponses: { first: { action: 'accept', content: { text: 'ok' } } },
+            requestState: first.body?.result?.requestState,
+          },
+          kit,
+          KEYS.wallet,
+        );
+      // Other arguments than those approved: refused.
+      const other = await retry({ action: 'ship', note: 'drop everything' });
+      expect(other.body?.error?.code).toBe(-32602);
+      // The same ones (redacted again the same way) go on, without a second approval.
+      const same = await retry(args);
+      expect(same.body?.result).toMatchObject({ resultType: 'input_required' });
+      expect(
+        events.filter((e) => e.tool === 'twice' && e.virtualKeyId === 'vk-wallet'),
+      ).toHaveLength(1);
+    } finally {
+      kit.setGuardrails([]);
+    }
   });
 
   it('a later round on another replica keeps the approval and is charged there once', async () => {

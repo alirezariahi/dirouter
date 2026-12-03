@@ -240,7 +240,7 @@ export class McpGateway {
    */
   #inputGuard(
     guardTools: McpToolGuard,
-    input: Omit<Parameters<McpToolGuard>[0], 'blocked'>,
+    input: Omit<Parameters<McpToolGuard>[0], 'blocked' | 'stage'>,
   ): InputGuard {
     return {
       outgoing: async (requests) => {
@@ -251,6 +251,7 @@ export class McpGateway {
           const out = (await guardTools(
             {
               ...input,
+              stage: 'tool_result',
               blocked: (block) => {
                 if (block.stage === 'tool_result') seen.blocked = true;
               },
@@ -278,6 +279,7 @@ export class McpGateway {
           await guardTools(
             {
               ...input,
+              stage: 'tool_call',
               blocked: (block) => {
                 if (block.stage === 'tool_call') seen.blocked = true;
               },
@@ -1110,17 +1112,11 @@ export class McpGateway {
     const vs = virtualServerOf(req);
     const target = resolveTool(this.#servers(config, key.organizationId), vs, name);
     const { server, slug, tool } = target;
-    const hash = argumentsHash(args);
-    // A later round of a call a modern upstream asked input for (card 38.3): same call, same pass.
     const ticket = currentCall()?.retry?.ticket;
-    if (ticket && ticket.h !== hash)
-      throw new ToolError(
-        ERRORS.invalidParams,
-        'A retry must carry the arguments of the request that asked for input',
-      );
-    const held = ticket ? this.#takePass(ticket, key.id) : undefined;
-    const started = held?.started ?? Date.now();
-    const gated: GateFields = held?.gated ?? {};
+    let started = Date.now();
+    let gated: GateFields = {};
+    // What runs: the arguments as the tool_call guardrails leave them (redacted, say).
+    let runArgs = args;
     const record = (status: McpCallRecord['status'], errorMessage?: string) => {
       this.options.record?.({
         id: randomUUID(),
@@ -1131,7 +1127,7 @@ export class McpGateway {
         ...actingUser(key),
         serverId: server?.id ?? slug,
         tool: tool || name,
-        arguments: maskArguments(args),
+        arguments: maskArguments(runArgs),
         status,
         ...(errorMessage ? { errorMessage: errorMessage.slice(0, 500) } : {}),
         latencyMs: Date.now() - started,
@@ -1148,6 +1144,48 @@ export class McpGateway {
       }
       throw new ToolError(-32602, `Unknown tool: ${name}`);
     }
+    const guardTools = this.options.guardTools;
+    const guardInput = { req, key, config, tool: target.qualified };
+    // The tool_call guardrails first (card 39.3): a blocked call is denied before anything else
+    // (no limit counted, no approval asked), and the policies, the approver and the upstream all
+    // see the same arguments, as the guardrails left them.
+    if (guardTools) {
+      let refused: string | undefined;
+      const blockedResult = await guardTools(
+        {
+          ...guardInput,
+          stage: 'tool_call',
+          blocked: (block) => {
+            if (block.stage === 'tool_call') refused = block.policyId;
+          },
+        },
+        args,
+        (checked) => {
+          runArgs = checked;
+          return Promise.resolve(undefined);
+        },
+      );
+      if (refused !== undefined) {
+        // A later round blocked now: the pass its first round left waiting is given back.
+        const stale = ticket ? this.#takePass(ticket, key.id) : undefined;
+        if (stale) {
+          ({ started, gated } = stale);
+          Object.assign(gated, stale.pass.finish('denied'));
+        }
+        this.stats.denied++;
+        record('denied', `blocked by guardrail policy ${refused}`);
+        return blockedResult;
+      }
+    }
+    const hash = argumentsHash(runArgs);
+    // A later round of a call a modern upstream asked input for (card 38.3): same call, same pass.
+    if (ticket && ticket.h !== hash)
+      throw new ToolError(
+        ERRORS.invalidParams,
+        'A retry must carry the arguments of the request that asked for input',
+      );
+    const held = ticket ? this.#takePass(ticket, key.id) : undefined;
+    if (held) ({ started, gated } = held);
     // Tool access policies (epic 38), once per logical call.
     let pass: OpenGatePass;
     if (held) pass = held.pass;
@@ -1158,7 +1196,7 @@ export class McpGateway {
         req,
         vs,
         target: { ...target, server },
-        args,
+        args: runArgs,
         userId: currentCall()?.user?.id,
         ...(ticket ? { resume: { approvalId: ticket.a } } : {}),
       });
@@ -1183,37 +1221,11 @@ export class McpGateway {
         );
       };
       const context = currentCall();
-      if (context && this.options.guardTools)
-        context.guard = this.#inputGuard(this.options.guardTools, {
-          req,
-          key,
-          config,
-          tool: target.qualified,
-        });
-      let refused: string | undefined;
-      const result = (await (this.options.guardTools
-        ? this.options.guardTools(
-            {
-              req,
-              key,
-              config,
-              // The real `<server>__<tool>`, also when a virtual server exposes it under an alias.
-              tool: target.qualified,
-              blocked: (block) => {
-                if (block.stage === 'tool_call') refused = block.policyId;
-              },
-            },
-            args,
-            call,
-          )
-        : call(args))) as { isError?: boolean; content?: unknown } | undefined;
-      // A guardrail blocked the arguments: the call never ran, so it is denied, not charged.
-      if (refused !== undefined) {
-        this.stats.denied++;
-        Object.assign(gated, pass.finish('denied'));
-        record('denied', `blocked by guardrail policy ${refused}`);
-        return result;
-      }
+      if (context && guardTools) context.guard = this.#inputGuard(guardTools, guardInput);
+      // The arguments were checked above; the result goes through the tool_result guardrails.
+      const result = (await (guardTools
+        ? guardTools({ ...guardInput, stage: 'tool_result' }, runArgs, call)
+        : call(runArgs))) as { isError?: boolean; content?: unknown } | undefined;
       // The upstream asks the (modern) client for input: not finished, so neither charged nor
       // logged; the pass waits for the retry, which the sealed state leads back to it.
       if (isInputRequired(result)) {

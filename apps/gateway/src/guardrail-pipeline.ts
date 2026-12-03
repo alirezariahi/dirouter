@@ -355,6 +355,8 @@ export type McpToolGuard = (
      * without a charge), at `tool_result` the tool ran but its result is withheld.
      */
     blocked?: (block: { stage: 'tool_call' | 'tool_result'; policyId: string }) => void;
+    /** Only this stage (the other one ran, or runs, on its own); both by default. */
+    stage?: 'tool_call' | 'tool_result';
   },
   args: Record<string, unknown>,
   forward: (args: Record<string, unknown>) => Promise<unknown>,
@@ -450,10 +452,10 @@ function mcpResultRequest(result: Record<string, unknown>): {
  * learns the call was refused instead of reading what the tool returned.
  */
 export function mcpToolGuard(deps: ProxyDeps): McpToolGuard {
-  return async ({ req, key, config, tool, blocked }, args, forward) => {
+  return async ({ req, key, config, tool, blocked, stage }, args, forward) => {
     const policies = policiesFor(config.snapshot.guardrails, key);
-    const onCall = covers(policies, 'tool_call');
-    const onResult = covers(policies, 'tool_result');
+    const onCall = stage !== 'tool_result' && covers(policies, 'tool_call');
+    const onResult = stage !== 'tool_call' && covers(policies, 'tool_result');
     if (!onCall && !onResult) return forward(args);
     const ctx = guardContext(req, deps, req.id, key, policies);
     let forwarded = args;
