@@ -2,8 +2,9 @@
  * Cache purges across replicas (card 43.1). control-api deletes the purged entries from Valkey and
  * appends the purge to a log with a sequence number (`purgeExactCache` in @dirouter/shared). Each
  * replica polls the sequence and drops the matching entries of its in-memory cache; if it fell
- * further behind than the log reaches, it drops its whole in-memory cache (Valkey still has every
- * entry that was not purged). Nothing here runs on the request path.
+ * further behind than the log reaches, or the sequence went backwards (Valkey lost its data), it
+ * drops its whole in-memory cache (Valkey still has every entry that was not purged). Nothing here
+ * runs on the request path.
  */
 import { purgesSince } from '@dirouter/shared';
 import type { Logger } from '@dirouter/shared';
@@ -41,11 +42,20 @@ export class CachePurgeSync {
         this.#seen = log.seq;
         return;
       }
-      if (log.seq <= since) {
-        // The sequence went backwards (Valkey was flushed): start counting again.
+      if (log.seq < since) {
+        // The sequence went backwards: Valkey was flushed or restarted without its data, so the
+        // log of the purges in between is gone too. Whatever this replica holds may have been
+        // purged meanwhile; drop it all and start counting again.
+        this.options.cache.clearLocal();
+        this.stats.cleared++;
+        this.options.logger.info(
+          { since, seq: log.seq },
+          'cache purge sequence went backwards; in-memory cache cleared',
+        );
         this.#seen = log.seq;
         return;
       }
+      if (log.seq === since) return;
       if (!log.complete) {
         this.options.cache.clearLocal();
         this.stats.cleared++;

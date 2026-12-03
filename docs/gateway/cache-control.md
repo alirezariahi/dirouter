@@ -68,7 +68,7 @@ Each exact-cache entry is stored under a key that carries its scope: `dirouter:c
 1. increments `dirouter:cache:purge:seq` and pushes the purge onto `dirouter:cache:purge:log` (the last 1000 purges are kept);
 2. deletes the matching Valkey entries with `SCAN MATCH` and `UNLINK`, so no replica can read them from Valkey any more.
 
-Every gateway replica also keeps recent answers in memory. Each one polls the sequence every second, reads the purges it has not seen and drops the matching in-memory entries. A replica that fell further behind than the log reaches drops its whole in-memory cache. So a purge takes effect on every replica within about a second. A gateway without Valkey (`VALKEY_URL` unset, single-node development only) cannot receive purges.
+Every gateway replica also keeps recent answers in memory. Each one polls the sequence every second, reads the purges it has not seen and drops the matching in-memory entries. A replica that fell further behind than the log reaches drops its whole in-memory cache, and so does a replica that sees the sequence go backwards (Valkey was flushed or restarted without its data, and the purges in between were lost with it). So a purge takes effect on every replica within about a second. A gateway without Valkey (`VALKEY_URL` unset, single-node development only) cannot receive purges.
 
 If Valkey is down, the API answers 503 and nothing is purged.
 
@@ -78,12 +78,13 @@ The **Response cache** page (Monitor → Response cache) shows, for the chosen r
 
 ## Verification
 
-| Behaviour                                                         | Test                                                                                                                   |
-| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Force refresh gets a fresh answer and updates the cache           | `apps/gateway/src/cache-control.test.ts` › "force refresh gets a fresh answer and updates the cache" (JSON and stream) |
-| Two namespaces never see each other's answers                     | `apps/gateway/src/cache-control.test.ts` › "two namespaces never see each other's answers"                             |
-| A purge reaches every replica, in Valkey and in memory            | `apps/gateway/src/cache-purge.test.ts` (two gateway instances on one Valkey)                                           |
-| The TTL cap bounds what is stored                                 | `apps/gateway/src/cache-purge.test.ts` › "stores answers in Valkey under the organization cap …"                       |
-| The API purges by project, model and namespace and logs the purge | `apps/control-api/src/cache-control/cache-control.integration.test.ts`                                                 |
-| A purge removes semantic entries too (never by namespace)         | `apps/control-api/src/cache-control/cache-control.integration.test.ts` › "purges the semantic cache too …"             |
-| The page shows hit rate and savings, saves the cap, purges        | `apps/dashboard/src/pages/cache.test.tsx`                                                                              |
+| Behaviour                                                          | Test                                                                                                                   |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| Force refresh gets a fresh answer and updates the cache            | `apps/gateway/src/cache-control.test.ts` › "force refresh gets a fresh answer and updates the cache" (JSON and stream) |
+| Two namespaces never see each other's answers                      | `apps/gateway/src/cache-control.test.ts` › "two namespaces never see each other's answers"                             |
+| A purge reaches every replica, in Valkey and in memory             | `apps/gateway/src/cache-purge.test.ts` (two gateway instances on one Valkey)                                           |
+| A replica clears its memory when the purge sequence goes backwards | `apps/gateway/src/cache-purge-sync.test.ts` › "clears the in-memory cache when the sequence goes backwards …"          |
+| The TTL cap bounds what is stored                                  | `apps/gateway/src/cache-purge.test.ts` › "stores answers in Valkey under the organization cap …"                       |
+| The API purges by project, model and namespace and logs the purge  | `apps/control-api/src/cache-control/cache-control.integration.test.ts`                                                 |
+| A purge removes semantic entries too (never by namespace)          | `apps/control-api/src/cache-control/cache-control.integration.test.ts` › "purges the semantic cache too …"             |
+| The page shows hit rate and savings, saves the cap, purges         | `apps/dashboard/src/pages/cache.test.tsx`                                                                              |
