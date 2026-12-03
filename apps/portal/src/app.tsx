@@ -1,5 +1,5 @@
 /** Layout and routes. `/` and the auth pages are public; `/app/*` needs a session. */
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 
 import { useDisplayCurrency } from './lib/cost';
 import { useI18n } from './lib/i18n';
@@ -13,13 +13,7 @@ import { navigate, usePath } from './lib/router';
 import { me, restore, signOut } from './lib/session';
 import { useUnreadCount } from './lib/unread';
 import { AuthPage, OAuthCallbackPage } from './pages/auth';
-import { BillingPage } from './pages/billing';
 import { ComparePage } from './pages/compare';
-import { ByokPage } from './pages/byok';
-import { ConnectionsPage } from './pages/connections';
-import { HomePage } from './pages/home';
-import { InvoicesPage } from './pages/invoices';
-import { KeysPage } from './pages/keys';
 import { MarketPage } from './pages/market';
 import { PhoneNotice } from './pages/phone';
 import { ModelPage } from './pages/model';
@@ -27,7 +21,20 @@ import { ModelsPage } from './pages/models';
 import { AnnouncementBanner, NotificationsPage } from './pages/notifications';
 import { StatusPage } from './pages/status';
 import { VerifyEmailPage, VerifyNotice } from './pages/verify';
-import { UsagePage } from './pages/usage';
+
+// The signed-in pages load on first visit, so the public pages (market, models, status) do not
+// download the account, billing and invoice code.
+const BillingPage = lazy(() => import('./pages/billing').then((m) => ({ default: m.BillingPage })));
+const ByokPage = lazy(() => import('./pages/byok').then((m) => ({ default: m.ByokPage })));
+const ConnectionsPage = lazy(() =>
+  import('./pages/connections').then((m) => ({ default: m.ConnectionsPage })),
+);
+const HomePage = lazy(() => import('./pages/home').then((m) => ({ default: m.HomePage })));
+const InvoicesPage = lazy(() =>
+  import('./pages/invoices').then((m) => ({ default: m.InvoicesPage })),
+);
+const KeysPage = lazy(() => import('./pages/keys').then((m) => ({ default: m.KeysPage })));
+const UsagePage = lazy(() => import('./pages/usage').then((m) => ({ default: m.UsagePage })));
 
 export function App() {
   const { t, toggle } = useI18n();
@@ -102,23 +109,25 @@ export function App() {
         <>
           <VerifyNotice />
           <PhoneNotice onVerified={signedIn} />
-          {path === '/app/keys' ? (
-            <KeysPage verified={user.verified ?? user.emailVerified} />
-          ) : path === '/app/billing' ? (
-            <BillingPage />
-          ) : path === '/app/usage' ? (
-            <UsagePage />
-          ) : path === '/app/byok' ? (
-            <ByokPage />
-          ) : path === '/app/connections' ? (
-            <ConnectionsPage />
-          ) : path === '/app/invoices' ? (
-            <InvoicesPage />
-          ) : path === '/app/notifications' ? (
-            <NotificationsPage />
-          ) : (
-            <HomePage />
-          )}
+          <Suspense fallback={null}>
+            {path === '/app/keys' ? (
+              <KeysPage verified={user.verified ?? user.emailVerified} />
+            ) : path === '/app/billing' ? (
+              <BillingPage />
+            ) : path === '/app/usage' ? (
+              <UsagePage />
+            ) : path === '/app/byok' ? (
+              <ByokPage />
+            ) : path === '/app/connections' ? (
+              <ConnectionsPage />
+            ) : path === '/app/invoices' ? (
+              <InvoicesPage />
+            ) : path === '/app/notifications' ? (
+              <NotificationsPage />
+            ) : (
+              <HomePage />
+            )}
+          </Suspense>
         </>
       );
   else page = <MarketPage signedIn={Boolean(user)} />;

@@ -12,6 +12,7 @@ export default mergeConfig(
       globals: false,
       css: false,
       testTimeout: 30_000,
+      setupFiles: ['./src/test-setup.ts'],
       coverage: testCoverage(),
     },
   }),

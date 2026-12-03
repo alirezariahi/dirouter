@@ -152,7 +152,8 @@ describe('portal', () => {
     navigate('/app/keys', true);
     renderApp();
     expect(await screen.findByText('Your email address is not verified yet.')).toBeTruthy();
-    expect(screen.getByText('Verify your email address before creating keys.')).toBeTruthy();
+    // The keys page loads on first visit.
+    expect(await screen.findByText('Verify your email address before creating keys.')).toBeTruthy();
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Create key' }).disabled).toBe(
       true,
     );
