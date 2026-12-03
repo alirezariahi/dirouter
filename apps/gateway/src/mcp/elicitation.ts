@@ -54,6 +54,8 @@ export interface CallContext {
   passThroughInput: boolean;
   /** `inputResponses` and the upstream's own `requestState` of a retry, for the upstream. */
   retry?: { inputResponses?: unknown; requestState?: string | undefined } | undefined;
+  /** Who the caller is, for per-user connections (card 38.1). */
+  user?: { id?: string | undefined; token?: string | undefined } | undefined;
 }
 
 const storage = new AsyncLocalStorage<CallContext>();

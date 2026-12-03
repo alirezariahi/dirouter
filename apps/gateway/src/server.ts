@@ -60,6 +60,7 @@ import { McpGateway } from './mcp/gateway.js';
 import { mcpToolGuard } from './guardrail-pipeline.js';
 import { virtualServerHandler } from './mcp/toolset.js';
 import { probeMcpServer } from './mcp/probe.js';
+import { type McpUserTokens, VaultClient } from './mcp/vault.js';
 import { A2aAgent } from './a2a/agent.js';
 import { RateLimiter } from './rate-limiter.js';
 import { ExactCache, SemanticCacheClient } from './cache.js';
@@ -117,6 +118,11 @@ export interface GatewayOptions {
   recordMcpApproval?: (event: McpApprovalEvent) => void;
   /** How often a tool call waiting for approval polls it; only shortened for tests. */
   mcpApprovalPollMs?: number;
+  /**
+   * Token vault of per-user MCP connections (card 38.1); by default the control API's, reached
+   * with `controlApiUrl` and `internalToken`.
+   */
+  mcpUserTokens?: McpUserTokens;
   /** Log lines to export over OTLP when settings.tracing.logs is on (card 24.3). */
   otlpLogs?: OtlpLogBuffer;
   /** Tests only: OTLP export tick. */
@@ -665,6 +671,15 @@ export function buildGateway(opts: GatewayOptions) {
     budgets: deps.budgets,
     wallets: deps.wallets,
     emitUsage: deliverUsage,
+    userTokens:
+      opts.mcpUserTokens ??
+      (opts.controlApiUrl && opts.internalToken
+        ? new VaultClient({
+            baseUrl: opts.controlApiUrl,
+            internalToken: opts.internalToken,
+            logger: opts.logger,
+          })
+        : undefined),
   });
   app.route({
     method: ['POST', 'GET', 'DELETE'],

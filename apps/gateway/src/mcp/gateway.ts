@@ -13,7 +13,9 @@
  *   `resources/read` (or a template the client expanded) finds its server again. Prompts follow
  *   the key allowlist by name; resources need the whole server (`<server>__*`, `*` or no list).
  * - An upstream protected by OAuth 2.1 is reached with the organization's shared credential;
- *   tokens are discovered, obtained and renewed by `McpOAuthSession`.
+ *   tokens are discovered, obtained and renewed by `McpOAuthSession`. A server set to per-user
+ *   OAuth (card 38.1) is reached with the caller's own connection from the token vault instead
+ *   (see vault.ts), one upstream client and one list cache per user.
  * - Protocol versions (card 38.3, protocol.ts): modern clients (2026-07-28) send their version and
  *   capabilities on every request; legacy clients (2025-11-25 down to 2024-11-05) initialize.
  *   Elicitation, sampling and roots requests of upstream servers reach the caller in whichever
@@ -83,8 +85,11 @@ import {
   withoutInvalidTools,
 } from './protocol.js';
 import { McpUpstream, McpUpstreamError } from './upstream.js';
+import { type McpUserTokens, UserTokenAuth } from './vault.js';
 
 const TOOL_CACHE_MS = 60_000;
+/** Per-user upstream clients kept per replica; the oldest is dropped beyond this. */
+const MAX_USER_UPSTREAMS = 2_000;
 const CAPABILITIES = {
   tools: { listChanged: false },
   resources: { listChanged: false, subscribe: false },
@@ -154,6 +159,8 @@ export interface McpGatewayOptions {
   budgets?: BudgetGuard | undefined;
   wallets?: WalletGuard | undefined;
   emitUsage?: ((event: UsageEvent) => void) | undefined;
+  /** The token vault of per-user connections (card 38.1); without it such servers are unusable. */
+  userTokens?: McpUserTokens | undefined;
 }
 
 export class McpGateway {
@@ -289,6 +296,18 @@ export class McpGateway {
         ),
       };
     }
+    // Who the caller is, for servers that connect every user on their own (card 38.1).
+    let userId = key.userId;
+    const userToken = req.headers['x-dirouter-user-token'];
+    if (typeof userToken === 'string' && userToken && this.options.userTokens) {
+      const resolved = await this.options.userTokens.resolveUser(key.organizationId, userToken);
+      if (!resolved)
+        return {
+          status: 401,
+          body: rpcError(message.id, -32001, 'X-DiRouter-User-Token is invalid or expired'),
+        };
+      userId = resolved;
+    }
     const channel =
       protocol.era === 'legacy' && !batch
         ? new SseClientChannel(reply, this.#relay, key.id, {})
@@ -297,6 +316,7 @@ export class McpGateway {
       protocol,
       ask: channel?.ask,
       passThroughInput: protocol.era === 'modern',
+      user: { id: userId },
     };
     const answer = await runInCall(context, () => this.#dispatch(config, key, message, req));
     if (!answer) return undefined;
@@ -403,8 +423,8 @@ export class McpGateway {
     }
     if (outcome.kind === 'error') {
       const error = outcome.error;
-      // A URL the user must open first (2025-11-25 servers): the modern form is an
-      // `input_required` URL elicitation; the retry runs the request again.
+      // A URL the user must open first (2025-11-25 servers, and per-user connections): the modern
+      // form is an `input_required` URL elicitation; the retry runs the request again.
       if (
         (error instanceof McpUpstreamError || error instanceof RelayedError) &&
         error.code === ERRORS.urlElicitationRequired
@@ -558,20 +578,69 @@ export class McpGateway {
     return parsed;
   }
 
-  #listKey(_config: LoadedConfig, server: McpServer, method: ListMethod): string {
-    return `${server.id}|${method}`;
+  /**
+   * Whose connection a server is used with: the server's own (`server.id`), or for per-user OAuth
+   * (card 38.1) the caller's (`server.id|u:<user>`). Upstream clients and list caches are kept per
+   * scope, so one user never sees what another user's connection returned.
+   */
+  #scope(config: LoadedConfig, server: McpServer): string {
+    if (!this.#oauthConfig(config, server)?.perUser) return server.id;
+    const user = currentCall()?.user?.id;
+    if (!user)
+      throw new McpUpstreamError(
+        `MCP server '${server.slug}' connects every user with their own account; this key has no user (create it as a member, or send X-DiRouter-User-Token)`,
+      );
+    return `${server.id}|u:${user}`;
   }
 
-  /** One client per server, rebuilt when its address, transport or headers change. */
+  #listKey(config: LoadedConfig, server: McpServer, method: ListMethod): string {
+    try {
+      return `${this.#scope(config, server)}|${method}`;
+    } catch {
+      return `${server.id}|nobody|${method}`;
+    }
+  }
+
+  /** One client per server (and user), rebuilt when its address, transport or headers change. */
   #upstream(config: LoadedConfig, server: McpServer): McpUpstream {
     const fingerprint = `${server.transport}|${server.url}|${server.headers ?? ''}|${server.oauth ?? ''}|${String(server.timeoutMs)}`;
-    const cached = this.#upstreams.get(server.id);
+    const scope = this.#scope(config, server);
+    const cached = this.#upstreams.get(scope);
     if (cached?.fingerprint === fingerprint) return cached.client;
     cached?.client.reset();
     const headers = server.headers
       ? (JSON.parse(config.secret(`mcp:${server.id}`, server.headers)) as Record<string, string>)
       : {};
     const oauthConfig = this.#oauthConfig(config, server);
+    const userId = scope === server.id ? undefined : currentCall()?.user?.id;
+    if (userId) {
+      const client = new McpUpstream(
+        {
+          url: server.url,
+          transport: server.transport,
+          headers,
+          timeoutMs: server.timeoutMs,
+          auth: new UserTokenAuth(this.options.userTokens, {
+            organizationId: server.organizationId,
+            serverId: server.id,
+            serverSlug: server.slug,
+            userId,
+          }),
+          fetch: tenantFetch(server.organizationId),
+        },
+        this.options.logger,
+      );
+      // Many users: keep the most recent ones.
+      if (this.#upstreams.size >= MAX_USER_UPSTREAMS) {
+        const oldest = [...this.#upstreams.keys()].find((k) => k.includes('|u:'));
+        if (oldest) {
+          this.#upstreams.get(oldest)?.client.reset();
+          this.#upstreams.delete(oldest);
+        }
+      }
+      this.#upstreams.set(scope, { fingerprint, client });
+      return client;
+    }
     const oauth =
       oauthConfig && server.oauth
         ? new McpOAuthSession({
