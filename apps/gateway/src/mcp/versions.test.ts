@@ -178,6 +178,8 @@ describe('MCP protocol versions and elicitation (card 38.3)', () => {
         server('mcp-legacy', 'old', '/mcp/elicit'),
         server('mcp-modern', 'new', '/mcp-modern/m'),
         server('mcp-modern-sse', 'newsse', '/mcp-modern/m-sse'),
+        // A server with a short timeout, for a caller slower to answer than that.
+        { ...server('mcp-slow', 'slow', '/mcp/elicit'), timeoutMs: 300 },
       ],
       settings: {},
     };
@@ -423,6 +425,27 @@ describe('MCP protocol versions and elicitation (card 38.3)', () => {
       requestState: asked.body.result?.requestState,
     });
     expect(finished.body.result?.content?.[0]?.text).toBe('confirmed: yes');
+  });
+
+  it("a server's timeout does not cut short its wait for the caller's input", async () => {
+    const client = await legacyClient('2025-06-18', { elicitation: {} });
+    const res = await client.send('tools/call', {
+      name: 'slow__confirm',
+      arguments: { action: 'wait' },
+    });
+    let final: Rpc | undefined;
+    for await (const message of events(res)) {
+      if (message.method === 'elicitation/create') {
+        // The person takes longer than the server's 300 ms timeout to answer.
+        await new Promise((r) => setTimeout(r, 1_000));
+        await post(
+          { jsonrpc: '2.0', id: message.id, result: { action: 'accept', content: { ok: true } } },
+          client.headers,
+        );
+      } else if (message.id !== undefined) final = message;
+    }
+    expect(final?.error).toBeUndefined();
+    expect(final?.result?.content?.[0]?.text).toBe('confirmed: yes');
   });
 
   it('passes sampling through and declines what the client cannot do', async () => {

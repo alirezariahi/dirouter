@@ -320,6 +320,8 @@ type WireOutcome =
   | { kind: 'input'; requests: InputRequests; x?: string };
 
 const CHANNEL = 'mcp:relay:';
+/** How long a held call or a relayed request waits for its caller, by default. */
+export const INPUT_WAIT_MS = 5 * 60_000;
 const ID_PREFIX = 'dr~';
 
 export interface InputRelayOptions {
@@ -350,7 +352,7 @@ export class InputRelay {
   constructor(private readonly options: InputRelayOptions) {
     const safe = options.instance.replace(/[^A-Za-z0-9-]/g, '-').slice(0, 40);
     this.node = `${safe}-${randomBytes(4).toString('hex')}`;
-    this.#waitMs = options.waitMs ?? 5 * 60_000;
+    this.#waitMs = options.waitMs ?? INPUT_WAIT_MS;
   }
 
   /** Subscribes this replica's channel (once, lazily); without Valkey everything stays local. */

@@ -25,6 +25,7 @@ import { type Logger, OAuthError } from '@dirouter/shared';
 import {
   askWithin,
   currentCall,
+  INPUT_WAIT_MS,
   type InputRequests,
   refusal,
   toInputResponses,
@@ -111,6 +112,39 @@ async function* sseEvents(
       }
       if (data.length > 0) yield { event, data: data.join('\n') };
     }
+  }
+}
+
+/**
+ * The timeout of one upstream request: the server's `timeoutMs` until the answer starts and between
+ * two events of its stream, but while the server waits for the caller's input (an elicitation or
+ * sampling request on the stream) as long as the caller may take to answer (card 38.3).
+ */
+class Deadline {
+  readonly #controller = new AbortController();
+  #timer: NodeJS.Timeout | undefined;
+
+  constructor(ms: number) {
+    this.arm(ms);
+  }
+
+  get signal(): AbortSignal {
+    return this.#controller.signal;
+  }
+
+  /** From now on the request may take `ms` more. */
+  arm(ms: number): void {
+    clearTimeout(this.#timer);
+    this.#timer = setTimeout(() => {
+      this.#controller.abort(
+        new DOMException('The upstream did not answer in time', 'TimeoutError'),
+      );
+    }, ms);
+    this.#timer.unref();
+  }
+
+  clear(): void {
+    clearTimeout(this.#timer);
   }
 }
 
@@ -325,28 +359,34 @@ export class McpUpstream {
       const args = isRecord(params.arguments) ? params.arguments : {};
       if (annotations) Object.assign(headers, paramHeaderValues(annotations, args));
     }
-    const res = await this.#post(this.target.url, body, headers, false);
-    const type = res.headers.get('content-type') ?? '';
-    if (type.includes('text/event-stream') && res.body) {
-      for await (const event of sseEvents(res.body)) {
-        const message = JSON.parse(event.data) as JsonRpcMessage;
-        // A modern server sends no requests on the stream; notifications are not relayed.
-        if (message.id === id && message.method === undefined) {
-          await res.body.cancel().catch(() => undefined);
-          return message as JsonRpcResponse;
+    const deadline = new Deadline(this.target.timeoutMs);
+    try {
+      const res = await this.#post(this.target.url, body, headers, false, deadline);
+      const type = res.headers.get('content-type') ?? '';
+      if (type.includes('text/event-stream') && res.body) {
+        for await (const event of sseEvents(res.body)) {
+          deadline.arm(this.target.timeoutMs);
+          const message = JSON.parse(event.data) as JsonRpcMessage;
+          // A modern server sends no requests on the stream; notifications are not relayed.
+          if (message.id === id && message.method === undefined) {
+            await res.body.cancel().catch(() => undefined);
+            return message as JsonRpcResponse;
+          }
         }
+        if (!strict) return undefined;
+        throw new McpUpstreamError('stream ended without a response');
       }
+      const json: unknown = type.includes('json')
+        ? await res.json().catch(() => undefined)
+        : undefined;
+      if (json === undefined) await res.body?.cancel().catch(() => undefined);
+      if (isRecord(json) && ('result' in json || 'error' in json))
+        return json as unknown as JsonRpcResponse;
       if (!strict) return undefined;
-      throw new McpUpstreamError('stream ended without a response');
+      throw new McpUpstreamError(`upstream answered HTTP ${String(res.status)}`);
+    } finally {
+      deadline.clear();
     }
-    const json: unknown = type.includes('json')
-      ? await res.json().catch(() => undefined)
-      : undefined;
-    if (json === undefined) await res.body?.cancel().catch(() => undefined);
-    if (isRecord(json) && ('result' in json || 'error' in json))
-      return json as unknown as JsonRpcResponse;
-    if (!strict) return undefined;
-    throw new McpUpstreamError(`upstream answered HTTP ${String(res.status)}`);
   }
 
   /** Records the `x-mcp-header` annotations of listed tools. */
@@ -422,6 +462,7 @@ export class McpUpstream {
     body: string,
     extraHeaders: Record<string, string>,
     withSession = true,
+    deadline?: Deadline,
   ): Promise<Response> {
     for (let attempt = 0; ; attempt++) {
       const auth = await this.#auth();
@@ -433,7 +474,7 @@ export class McpUpstream {
           method: 'POST',
           headers,
           body,
-          signal: AbortSignal.timeout(this.target.timeoutMs),
+          signal: deadline?.signal ?? AbortSignal.timeout(this.target.timeoutMs),
         });
       } catch (error) {
         throw new McpUpstreamError(
@@ -466,32 +507,46 @@ export class McpUpstream {
     const body = JSON.stringify({ jsonrpc: '2.0', id, method, params });
     if (this.target.transport === 'sse') return this.#sendOverStream(id, body, extraHeaders);
 
-    const res = await this.#post(this.target.url, body, extraHeaders);
-    if (res.status === 404 && this.#session && method !== 'initialize') {
-      await res.body?.cancel();
-      throw new SessionExpired();
-    }
-    if (!res.ok) {
-      const text = (await res.text()).slice(0, 200);
-      throw new McpUpstreamError(`upstream answered HTTP ${String(res.status)}: ${text}`);
-    }
-    const session = res.headers.get('mcp-session-id');
-    if (method === 'initialize' && session) this.#session = session;
-    const type = res.headers.get('content-type') ?? '';
-    if (type.includes('text/event-stream') && res.body) {
-      for await (const event of sseEvents(res.body)) {
-        const message = JSON.parse(event.data) as JsonRpcMessage;
-        if (message.id === id && message.method === undefined) {
-          await res.body.cancel().catch(() => undefined);
-          return message as JsonRpcResponse;
-        }
-        // A server request related to this call (card 38.3): ask the caller, answer, read on.
-        if (typeof message.method === 'string' && message.id !== undefined && message.id !== null)
-          await this.#answerServer(message, this.target.url);
+    const deadline = new Deadline(this.target.timeoutMs);
+    try {
+      const res = await this.#post(this.target.url, body, extraHeaders, true, deadline);
+      if (res.status === 404 && this.#session && method !== 'initialize') {
+        await res.body?.cancel();
+        throw new SessionExpired();
       }
-      throw new McpUpstreamError('stream ended without a response');
+      if (!res.ok) {
+        const text = (await res.text()).slice(0, 200);
+        throw new McpUpstreamError(`upstream answered HTTP ${String(res.status)}: ${text}`);
+      }
+      const session = res.headers.get('mcp-session-id');
+      if (method === 'initialize' && session) this.#session = session;
+      const type = res.headers.get('content-type') ?? '';
+      if (type.includes('text/event-stream') && res.body) {
+        for await (const event of sseEvents(res.body)) {
+          deadline.arm(this.target.timeoutMs);
+          const message = JSON.parse(event.data) as JsonRpcMessage;
+          if (message.id === id && message.method === undefined) {
+            await res.body.cancel().catch(() => undefined);
+            return message as JsonRpcResponse;
+          }
+          // A server request related to this call (card 38.3): ask the caller, answer, read on.
+          // The server waits for the caller meanwhile: its timeout does not cut the wait short.
+          if (
+            typeof message.method === 'string' &&
+            message.id !== undefined &&
+            message.id !== null
+          ) {
+            deadline.arm(INPUT_WAIT_MS + this.target.timeoutMs);
+            await this.#answerServer(message, this.target.url);
+            deadline.arm(this.target.timeoutMs);
+          }
+        }
+        throw new McpUpstreamError('stream ended without a response');
+      }
+      return (await res.json()) as JsonRpcResponse;
+    } finally {
+      deadline.clear();
     }
-    return (await res.json()) as JsonRpcResponse;
   }
 
   // ───────────── HTTP+SSE (2024-11-05) ─────────────
