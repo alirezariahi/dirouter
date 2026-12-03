@@ -1,6 +1,10 @@
 /**
  * Guardrail policies (card 15.2): list, enable/disable, delete and create, with a live test that
  * shows what a sample text would do under the draft settings before anything is saved.
+ *
+ * Sprint 7: external services, webhooks, judges and topics (cards 39.1, 39.2 and 39.5), tool
+ * stages (39.3), monitor mode, platform baseline policies a tenant can only make stricter, and the
+ * hit statistics (39.4).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -15,7 +19,9 @@ import { listOf, useFormat } from '../lib/s2-format';
 import type { SubmitEvent } from '../lib/form';
 import { errorMessage, fieldError } from '../lib/errors';
 import { can, currentOrg, useSession } from '../lib/session';
-import { configOf } from '../lib/s2-helpers';
+import { configOf, SERVICE_TYPES } from '../lib/s2-helpers';
+import { ServiceFields } from './guardrail-fields';
+import { GuardrailStats } from './guardrail-stats';
 
 const TYPES = [
   'regex',
@@ -26,9 +32,14 @@ const TYPES = [
   'max_input_tokens',
   'json_schema',
   'moderation',
+  'external',
+  'webhook',
+  'judge',
+  'topic',
 ] as const;
-const STAGES = ['request', 'response', 'both'] as const;
+const STAGES = ['request', 'response', 'both', 'tool_call', 'tool_result', 'tools', 'all'] as const;
 const ACTIONS = ['block', 'redact', 'flag'] as const;
+const ACTION_RANK = { flag: 0, redact: 1, block: 2 } as const;
 const PII = ['email', 'credit_card', 'iban', 'national_id', 'phone'] as const;
 type GuardrailType = (typeof TYPES)[number];
 
@@ -39,6 +50,11 @@ interface Policy {
   stage: (typeof STAGES)[number];
   type: GuardrailType;
   action: (typeof ACTIONS)[number];
+  mode?: 'enforce' | 'monitor';
+  baseline?: boolean;
+  /** A platform baseline seen by another organization (card 39.4). */
+  readOnly?: boolean;
+  override?: { action: (typeof ACTIONS)[number] | null; mode: 'enforce' | null };
 }
 interface Preview {
   blocked: boolean;
@@ -69,6 +85,27 @@ interface Draft {
   failMode: 'open' | 'closed';
   timeoutMs: string;
   message: string;
+  enforcement: 'enforce' | 'monitor';
+  baseline: boolean;
+  secret: string;
+  provider: string;
+  endpoint: string;
+  projectId: string;
+  location: string;
+  templateId: string;
+  region: string;
+  guardrailId: string;
+  guardrailVersion: string;
+  severityThreshold: string;
+  language: string;
+  anonymizerUrl: string;
+  cacheTtlSeconds: string;
+  costPerCallUsd: string;
+  url: string;
+  instruction: string;
+  allowed: string;
+  forbidden: string;
+  sampleRate: string;
 }
 /** Limits enforced by the API (guardrails controller and regex-safety). */
 const MAX_PATTERN = 1000;
@@ -103,6 +140,27 @@ const EMPTY: Draft = {
   failMode: 'open',
   timeoutMs: '2000',
   message: '',
+  enforcement: 'enforce',
+  baseline: false,
+  secret: '',
+  provider: 'lakera',
+  endpoint: '',
+  projectId: '',
+  location: '',
+  templateId: '',
+  region: '',
+  guardrailId: '',
+  guardrailVersion: '',
+  severityThreshold: '',
+  language: '',
+  anonymizerUrl: '',
+  cacheTtlSeconds: '',
+  costPerCallUsd: '',
+  url: '',
+  instruction: '',
+  allowed: '',
+  forbidden: '',
+  sampleRate: '',
 };
 
 export default function GuardrailsPage() {
@@ -113,14 +171,15 @@ export default function GuardrailsPage() {
   const org = currentOrg();
   // Creating, changing and even testing a policy needs `guardrails:write`: the test runs a
   // caller-supplied pattern on the server.
-  const canWrite = can(
-    user?.organizations.find((o) => o.id === org?.id),
-    'guardrails:write',
-  );
+  const membership = user?.organizations.find((o) => o.id === org?.id);
+  const canWrite = can(membership, 'guardrails:write');
+  const platform = membership?.isPlatform === true;
   const base = `/orgs/${org?.id ?? ''}/guardrails`;
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [sample, setSample] = useState('');
   const [localError, setLocalError] = useState<string>();
+  /** A webhook's generated signing secret, shown once after it is created. */
+  const [shownSecret, setShownSecret] = useState<string>();
 
   const query = useQuery({
     queryKey: ['guardrails', org?.id],
@@ -153,15 +212,35 @@ export default function GuardrailsPage() {
           type: draft.type,
           stage: draft.stage,
           action: draft.action,
+          mode: draft.enforcement,
           config,
           ...(draft.message.trim() ? { message: draft.message.trim() } : {}),
+          ...(platform && draft.baseline ? { baseline: true } : {}),
+          ...(SERVICE_TYPES.has(draft.type) && draft.secret.trim()
+            ? { secret: draft.secret.trim() }
+            : {}),
         },
       }),
-    onSuccess: () => {
+    onSuccess: (created) => {
+      const secret = (created as { secret?: unknown } | undefined)?.secret;
+      setShownSecret(typeof secret === 'string' ? secret : undefined);
       setDraft(EMPTY);
       preview.reset();
       void done();
     },
+  });
+  const tighten = useMutation({
+    mutationFn: (input: { id: string; action?: string; mode?: 'enforce'; reset?: boolean }) =>
+      input.reset
+        ? api<unknown>(`${base}/${input.id}/tighten`, { method: 'DELETE' })
+        : api<unknown>(`${base}/${input.id}/tighten`, {
+            method: 'POST',
+            body: {
+              ...(input.action ? { action: input.action } : {}),
+              ...(input.mode ? { mode: input.mode } : {}),
+            },
+          }),
+    onSuccess: done,
   });
   const toggle = useMutation({
     mutationFn: (policy: Policy) =>
@@ -188,6 +267,7 @@ export default function GuardrailsPage() {
     (patternError ? undefined : (create.error ?? (sampleError ? undefined : preview.error))) ??
     toggle.error ??
     remove.error ??
+    tighten.error ??
     query.error;
   const result = preview.data;
   const redactedText =
@@ -215,18 +295,91 @@ export default function GuardrailsPage() {
                 className="flex flex-wrap items-center justify-between gap-2 rounded border border-border px-3 py-2 text-sm"
               >
                 <div>
-                  <p className="font-medium">{policy.name}</p>
+                  <p className="font-medium">
+                    {policy.name}
+                    {policy.baseline || policy.readOnly ? (
+                      <span className="ms-2 rounded bg-border/50 px-1 text-xs">
+                        {t('s2.guardrails.baselineBadge')}
+                      </span>
+                    ) : null}
+                    {policy.mode === 'monitor' ? (
+                      <span className="ms-2 rounded bg-border/50 px-1 text-xs">
+                        {t('s2.guardrails.monitorBadge')}
+                      </span>
+                    ) : null}
+                  </p>
                   <p className="text-xs text-muted">
                     {t(`s2.guardrails.types.${policy.type}`)} ·{' '}
                     {t(`s2.guardrails.stages.${policy.stage}`)} ·{' '}
                     {t(`s2.guardrails.actions.${policy.action}`)}
                   </p>
+                  {policy.readOnly ? (
+                    <p className="text-xs text-muted">{t('s2.guardrails.baselineReadOnly')}</p>
+                  ) : null}
+                  {policy.override?.action || policy.override?.mode ? (
+                    <p className="text-xs">
+                      {t('s2.guardrails.tightened', {
+                        action: [
+                          policy.override.action
+                            ? t(`s2.guardrails.actions.${policy.override.action}`)
+                            : '',
+                          policy.override.mode ? t('s2.guardrails.enforcements.enforce') : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · '),
+                      })}
+                    </p>
+                  ) : null}
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-muted">
                     {policy.enabled ? t('s2.common.enabled') : t('s2.common.disabled')}
                   </span>
-                  {canWrite ? (
+                  {canWrite && policy.readOnly ? (
+                    <>
+                      <select
+                        aria-label={t('s2.guardrails.tightenAction')}
+                        className={`${selectClass} h-7 text-xs`}
+                        value={policy.override?.action ?? policy.action}
+                        disabled={tighten.isPending}
+                        onChange={(event) => {
+                          tighten.mutate({ id: policy.id, action: event.target.value });
+                        }}
+                      >
+                        {ACTIONS.filter((a) => ACTION_RANK[a] >= ACTION_RANK[policy.action]).map(
+                          (action) => (
+                            <option key={action} value={action}>
+                              {t(`s2.guardrails.actions.${action}`)}
+                            </option>
+                          ),
+                        )}
+                      </select>
+                      {policy.mode === 'monitor' && !policy.override?.mode ? (
+                        <Button
+                          variant="outline"
+                          className="h-7 px-2 text-xs"
+                          disabled={tighten.isPending}
+                          onClick={() => {
+                            tighten.mutate({ id: policy.id, mode: 'enforce' });
+                          }}
+                        >
+                          {t('s2.guardrails.tightenEnforce')}
+                        </Button>
+                      ) : null}
+                      {policy.override ? (
+                        <Button
+                          variant="outline"
+                          className="h-7 px-2 text-xs"
+                          disabled={tighten.isPending}
+                          onClick={() => {
+                            tighten.mutate({ id: policy.id, reset: true });
+                          }}
+                        >
+                          {t('s2.guardrails.untighten')}
+                        </Button>
+                      ) : null}
+                    </>
+                  ) : canWrite ? (
                     <>
                       <Button
                         variant="outline"
@@ -256,6 +409,20 @@ export default function GuardrailsPage() {
           </ul>
         )}
       </Section>
+
+      {org ? <GuardrailStats base={base} platform={platform} /> : null}
+
+      {shownSecret ? (
+        <div
+          data-testid="guardrail-secret-once"
+          className="rounded border border-border p-3 text-sm"
+        >
+          <p className="font-medium">{t('s2.guardrails.webhookSecretShown')}</p>
+          <code dir="ltr" className="break-all text-xs">
+            {shownSecret}
+          </code>
+        </div>
+      ) : null}
 
       {canWrite ? null : (
         <p data-testid="guardrails-read-only" className="text-sm text-muted">
@@ -334,7 +501,39 @@ export default function GuardrailsPage() {
                   ))}
                 </select>
               </label>
+              <label htmlFor="guardrail-enforcement" className="flex flex-col gap-1 text-sm">
+                <span className="font-medium">{t('s2.guardrails.enforcement')}</span>
+                <select
+                  id="guardrail-enforcement"
+                  className={selectClass}
+                  value={draft.enforcement}
+                  onChange={(event) => {
+                    set('enforcement', event.target.value as Draft['enforcement']);
+                  }}
+                >
+                  <option value="enforce">{t('s2.guardrails.enforcements.enforce')}</option>
+                  <option value="monitor">{t('s2.guardrails.enforcements.monitor')}</option>
+                </select>
+              </label>
             </div>
+            {platform ? (
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  name="guardrail-baseline"
+                  checked={draft.baseline}
+                  onChange={(event) => {
+                    set('baseline', event.target.checked);
+                  }}
+                />
+                <span>
+                  <span className="font-medium">{t('s2.guardrails.baseline')}</span>
+                  <span className="block text-xs text-muted">
+                    {t('s2.guardrails.baselineHelp')}
+                  </span>
+                </span>
+              </label>
+            ) : null}
 
             {draft.type === 'regex' ? (
               <p className="text-xs text-muted">{t('s2.guardrails.patternHelp')}</p>
@@ -489,6 +688,7 @@ export default function GuardrailsPage() {
                 </p>
               </div>
             ) : null}
+            <ServiceFields draft={draft} set={set} />
             <Field
               name="guardrail-message"
               label={t('s2.guardrails.message')}

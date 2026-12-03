@@ -27,7 +27,64 @@ export interface GuardrailDraft {
   mode?: string;
   failMode?: string;
   timeoutMs?: string;
+  /** `external` (card 39.1): the service and its settings. */
+  provider?: string;
+  endpoint?: string;
+  projectId?: string;
+  location?: string;
+  templateId?: string;
+  region?: string;
+  guardrailId?: string;
+  guardrailVersion?: string;
+  severityThreshold?: string;
+  language?: string;
+  anonymizerUrl?: string;
+  cacheTtlSeconds?: string;
+  costPerCallUsd?: string;
+  /** `webhook` (card 39.2). */
+  url?: string;
+  /** `judge` and `topic` (card 39.5); topics one per line. */
+  instruction?: string;
+  allowed?: string;
+  forbidden?: string;
+  sampleRate?: string;
 }
+
+/** External guardrail services (card 39.1). */
+export const EXTERNAL_PROVIDERS = [
+  'lakera',
+  'model_armor',
+  'bedrock',
+  'azure_content_safety',
+  'presidio',
+] as const;
+
+/** Guardrail types whose calls have a timeout and a fail mode (cards 39.1, 39.2 and 39.5). */
+export const SERVICE_TYPES: ReadonlySet<string> = new Set([
+  'external',
+  'webhook',
+  'judge',
+  'topic',
+]);
+
+/** Settings of each external guardrail service the form shows (card 39.1). */
+export const EXTERNAL_FIELDS: Readonly<Record<string, readonly (keyof GuardrailDraft)[]>> = {
+  lakera: ['endpoint', 'projectId'],
+  model_armor: ['projectId', 'location', 'templateId', 'endpoint'],
+  bedrock: ['region', 'guardrailId', 'guardrailVersion', 'endpoint'],
+  azure_content_safety: ['endpoint', 'severityThreshold'],
+  presidio: ['endpoint', 'language', 'anonymizerUrl'],
+};
+
+const lines = (text: string | undefined) =>
+  (text ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+const numberOf = (text: string | undefined) =>
+  text !== undefined && text.trim() !== '' && Number.isFinite(Number(text))
+    ? Number(text)
+    : undefined;
 
 /** Rollup and ledger totals agree when they differ by less than a hundredth of a cent. */
 export function reconciles(rollupUsd: string, ledgerUsd: string): boolean {
@@ -322,6 +379,34 @@ export function configOf(draft: GuardrailDraft): Record<string, unknown> {
       return draft.model?.trim()
         ? { classifier: { model: draft.model.trim(), ...callLimits(draft) } }
         : {};
+    case 'external': {
+      const provider = draft.provider ?? 'lakera';
+      const out: Record<string, unknown> = { provider, ...callLimits(draft) };
+      for (const field of EXTERNAL_FIELDS[provider] ?? []) {
+        const value = (draft[field] ?? '').trim();
+        if (value === '') continue;
+        out[field] = field === 'severityThreshold' ? Number(value) : value;
+      }
+      const ttl = numberOf(draft.cacheTtlSeconds);
+      if (ttl !== undefined) out.cacheTtlSeconds = Math.round(ttl);
+      const cost = numberOf(draft.costPerCallUsd);
+      if (cost !== undefined) out.costPerCallUsd = cost;
+      return out;
+    }
+    case 'webhook':
+      return { url: (draft.url ?? '').trim(), ...callLimits(draft) };
+    case 'judge':
+    case 'topic': {
+      const rate = numberOf(draft.sampleRate);
+      return {
+        model: draft.model?.trim() ?? '',
+        ...(draft.type === 'judge'
+          ? { instruction: (draft.instruction ?? '').trim() }
+          : { allowed: lines(draft.allowed), forbidden: lines(draft.forbidden) }),
+        ...(rate !== undefined ? { sampleRate: rate } : {}),
+        ...callLimits(draft),
+      };
+    }
     default:
       return {};
   }

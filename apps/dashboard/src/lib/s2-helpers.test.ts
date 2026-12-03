@@ -43,6 +43,69 @@ describe('guardrail config', () => {
     expect(configOf({ ...draft, type: 'secret' })).toEqual({});
   });
 
+  it('builds the config of services, webhooks, judges and topics (sprint 7)', () => {
+    expect(
+      configOf({
+        ...draft,
+        type: 'external',
+        provider: 'bedrock',
+        region: ' us-east-1 ',
+        guardrailId: 'gr-1',
+        endpoint: '',
+        projectId: 'ignored for bedrock',
+        cacheTtlSeconds: '60',
+        costPerCallUsd: '0.002',
+        timeoutMs: '800',
+        failMode: 'closed',
+      }),
+    ).toEqual({
+      provider: 'bedrock',
+      region: 'us-east-1',
+      guardrailId: 'gr-1',
+      cacheTtlSeconds: 60,
+      costPerCallUsd: 0.002,
+      timeoutMs: 800,
+      failMode: 'closed',
+    });
+    expect(
+      configOf({
+        ...draft,
+        type: 'external',
+        provider: 'azure_content_safety',
+        endpoint: 'https://x',
+        severityThreshold: '2',
+      }),
+    ).toEqual({
+      provider: 'azure_content_safety',
+      endpoint: 'https://x',
+      severityThreshold: 2,
+      failMode: 'open',
+    });
+    expect(configOf({ ...draft, type: 'webhook', url: ' https://hooks.example.com ' })).toEqual({
+      url: 'https://hooks.example.com',
+      failMode: 'open',
+    });
+    expect(
+      configOf({
+        ...draft,
+        type: 'topic',
+        model: 'small',
+        allowed: 'Our product\n\n محصول ما ',
+        forbidden: '',
+        sampleRate: '0.5',
+      }),
+    ).toEqual({
+      model: 'small',
+      allowed: ['Our product', 'محصول ما'],
+      forbidden: [],
+      sampleRate: 0.5,
+      failMode: 'open',
+    });
+    expect(
+      configOf({ ...draft, type: 'judge', model: 'small', instruction: ' No refunds. ' }),
+    ).toEqual({ model: 'small', instruction: 'No refunds.', failMode: 'open' });
+  });
+
   it('throws on invalid JSON Schema text so nothing half-valid is sent', () => {
     expect(() => configOf({ ...draft, type: 'json_schema', schema: '{oops' })).toThrow();
   });
