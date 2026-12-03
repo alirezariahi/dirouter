@@ -299,7 +299,8 @@ describe('context editing through the gateway (mock provider)', () => {
     );
     const sent = (await mockStats()).last.at(-2) ?? {};
     expect(sent.context_management).toBeUndefined();
-  });
+    // 82 requests with large bodies: a deadline, not a speed requirement.
+  }, 60_000);
 
   it('sends the configuration upstream for an OpenAI-format client too', async () => {
     const history = sessionRequests(8, 'claude').at(-1) ?? {};
