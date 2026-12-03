@@ -14,7 +14,7 @@ A client decides per request how the exact response cache treats it, and an orga
 | `x-dirouter-cache-ttl: <seconds>`                            | Keep this answer that long instead of the configured `ttlSeconds`. `0` means do not store it. At most 30 days, and never more than the organization's cap.                  |
 
 - A namespace is 1 to 64 characters of letters, digits, `.`, `_` and `-`. Anything else, and a TTL that is not a whole number from 0 to 2592000, is refused with a 400 before any provider is called.
-- The semantic cache has no namespaces: a request with a namespace never reads or writes it.
+- The semantic cache has no namespaces: a request with a namespace never reads or writes it. The TTL header and the organization's cap apply to what is stored in the semantic cache as well.
 - Isolation by project and organization stays as before; the namespace narrows it further inside a project.
 
 ```bash
@@ -29,7 +29,7 @@ curl https://api.example.com/v1/chat/completions \
 
 ## The organization's TTL cap
 
-`maxTtlSeconds` bounds every TTL of the organization's answers: the gateway setting `cache.exact.ttlSeconds` and the client's `x-dirouter-cache-ttl`. It is set on the cache page or with the API, and reaches the gateway with the next config snapshot (it travels on each key as `cacheMaxTtlSeconds`).
+`maxTtlSeconds` bounds every TTL of the organization's answers: the gateway settings `cache.exact.ttlSeconds` and `cache.semantic.ttlSeconds`, and the client's `x-dirouter-cache-ttl`. It is set on the cache page or with the API, and reaches the gateway with the next config snapshot (it travels on each key as `cacheMaxTtlSeconds`).
 
 ```http
 GET /api/v1/orgs/:orgId/cache/settings          → { "maxTtlSeconds": 3600 }      (config:read)

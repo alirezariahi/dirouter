@@ -2125,7 +2125,9 @@ async function runRoute(
           !ctx.cacheBypass &&
           cacheNamespace === '' &&
           !canonical.stream &&
-          isSemanticCacheable(canonical)
+          isSemanticCacheable(canonical) &&
+          // The client's TTL and the organization's cap hold here too (card 43.1).
+          effectiveTtlSeconds(semantic.ttlSeconds, cacheTtl, key) > 0
         )
           void deps.semanticCache.store({
             organizationId: key.organizationId,
@@ -2135,7 +2137,7 @@ async function runRoute(
             model: canonical.model,
             text: semanticText(canonical),
             response: outcome.response,
-            ttlSeconds: semantic.ttlSeconds,
+            ttlSeconds: effectiveTtlSeconds(semantic.ttlSeconds, cacheTtl, key),
           });
         const encoded = encodeResponse(api, outcome.response, canonical.model, canonical.tools);
         reply.status(200).send(
