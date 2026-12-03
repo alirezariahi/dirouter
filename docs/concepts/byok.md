@@ -61,6 +61,8 @@ The separation holds in the other direction too. A customer key is another accou
 
 A twin is built only from keys whose organization is the organization of the virtual key that authenticated the request. The snapshot carries each key with its organization, the gateway indexes them per organization, and there is no lookup of a customer key by provider alone. The control plane publishes a key only for a provider of the platform organization, so a key cannot attach to another customer's provider either. In control-api every key query is filtered by the organization of the route, which the caller must be a member of; another organization's key id answers `404`.
 
+A twin carries nothing of the platform's own credentials either: it gets the customer's key as its only credential, no credential headers, and the platform provider's `options` without any credential-like entry (a session token such as Bedrock's `options.sessionToken`, extra `headers`, API keys, access keys, secrets, passwords, cookies, private keys, `auth…` values other than `authMode`). Options that only say how the provider is reached (region, API version, preset, `authMode`) stay.
+
 ### Which paths
 
 | Path                                                                                      | Customer keys                                                                      |

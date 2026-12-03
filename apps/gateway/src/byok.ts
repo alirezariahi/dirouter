@@ -65,6 +65,23 @@ function keyIndex(snapshot: ConfigSnapshot): KeyIndex {
 
 const served = new WeakMap<object, CustomerKeyConfig>();
 
+/**
+ * Provider options that carry or add credentials of the platform's own account: a session token
+ * (Bedrock signs with `options.sessionToken` when the secret has none), extra headers (auth
+ * headers of a gateway in front of the provider), keys, secrets, passwords, cookies. A twin calls
+ * with the customer's key alone, so none of them goes along. `authMode` only says how a key is
+ * used and stays.
+ */
+const CREDENTIAL_OPTION =
+  /token$|secret|password|passwd|credential|cookie|header|bearer|signature|private[-_]?key|api[-_]?key|access[-_]?key|^key$|^auth(?!mode$)/i;
+
+/** The platform provider's options without anything credential-like (see CREDENTIAL_OPTION). */
+export function twinOptions(options: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(options).filter(([name]) => !CREDENTIAL_OPTION.test(name)),
+  );
+}
+
 /** The customer key a candidate calls with, when it is a BYOK twin. */
 export function byokKeyOf(candidate: Candidate | undefined): CustomerKeyConfig | undefined {
   return candidate ? served.get(candidate.credential) : undefined;
@@ -159,7 +176,13 @@ export function byokPlan(
     };
     served.set(credential, customerKey);
     // The platform's budgets on its own upstream account do not count a customer's key.
-    const { proxy: platformProxy, budgets: _platformBudgets, ...provider } = candidate.provider;
+    const {
+      proxy: platformProxy,
+      budgets: _platformBudgets,
+      ...platformProvider
+    } = candidate.provider;
+    // Nothing of the platform's credentials goes with the customer's key.
+    const provider = { ...platformProvider, options: twinOptions(platformProvider.options) };
     twins.push({
       model: candidate.model,
       provider: customerKey.baseUrl

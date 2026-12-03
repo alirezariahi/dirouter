@@ -730,6 +730,74 @@ describe("BYOK endpoints and the platform's outbound proxy", () => {
   });
 });
 
+describe("a twin carries none of the platform's credentials", () => {
+  it('drops every credential-like provider option and keeps the others', () => {
+    const snapshot = {
+      byok: {
+        feePercent: FEE,
+        keys: [
+          {
+            id: 'cpk-x',
+            organizationId: 'org-x',
+            providerId: 'bedrock',
+            secret: 'enc',
+            fallback: false,
+          },
+        ],
+      },
+    } as unknown as ConfigSnapshot;
+    const options = {
+      // Credentials of the platform's own account: never with the customer's key.
+      sessionToken: 'platform-session-token',
+      headers: { 'x-api-key': 'platform-header-secret' },
+      apiKey: 'platform-api-key',
+      api_key: 'platform-api-key',
+      accessKeyId: 'AKIAPLATFORM',
+      secretAccessKey: 'platform-secret',
+      clientSecret: 'platform-client-secret',
+      password: 'platform-password',
+      authorization: 'Bearer platform',
+      authToken: 'platform-auth-token',
+      cookie: 'session=platform',
+      privateKey: 'platform-private-key',
+      // How the provider is reached: kept.
+      region: 'us-east-1',
+      preset: 'openai',
+      apiVersion: '2024-10-21',
+      authMode: 'api-key',
+      maxTokensField: 'max_completion_tokens',
+      supportsStreamOptions: false,
+      structuredOutput: 'tool',
+    };
+    const platform = {
+      model: { id: 'm-x' },
+      provider: {
+        id: 'bedrock',
+        organizationId: PLATFORM,
+        type: 'bedrock',
+        baseUrl: 'https://bedrock-runtime.us-east-1.amazonaws.com',
+        options,
+        credentials: [],
+      },
+      credential: { id: 'platform-cred', headers: {} },
+    } as unknown as Candidate;
+    const [twin] = byokPlan(snapshot, { organizationId: 'org-x' }, [platform])?.candidates ?? [];
+    if (!twin) throw new Error('no twin');
+    expect(twin.provider.options).toEqual({
+      region: 'us-east-1',
+      preset: 'openai',
+      apiVersion: '2024-10-21',
+      authMode: 'api-key',
+      maxTokensField: 'max_completion_tokens',
+      supportsStreamOptions: false,
+      structuredOutput: 'tool',
+    });
+    expect(JSON.stringify(twin)).not.toMatch(/platform-|AKIAPLATFORM/);
+    // The platform's own candidate is untouched.
+    expect(platform.provider.options.sessionToken).toBe('platform-session-token');
+  });
+});
+
 describe('BYOK execution order', () => {
   const candidate = { model: { id: 'm' } } as Candidate;
   const plan = (fallback: boolean, platform = fallback) => ({
