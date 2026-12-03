@@ -39,6 +39,8 @@ import type { McpToolGuard } from '../guardrail-pipeline.js';
 import { tenantFetch } from '../upstream.js';
 import { maskArguments } from './mask.js';
 import { McpOAuthSession } from './oauth.js';
+import { listedByPolicy } from './policy.js';
+import { type GateFields, ToolGate } from './tool-gate.js';
 import { listVirtualTools, resolveTool, toolsetOnly, virtualServerOf } from './toolset.js';
 import { CLIENT_PROTOCOL, McpUpstream, McpUpstreamError } from './upstream.js';
 
@@ -99,6 +101,8 @@ export class McpGateway {
   >();
   readonly #lists = new Map<string, { fingerprint: string; until: number; items: Item[] }>();
   readonly stats = { requests: 0, calls: 0, denied: 0, upstreamErrors: 0 };
+  /** Policies on tool calls (epic 38). */
+  readonly #gate = new ToolGate();
 
   constructor(private readonly options: McpGatewayOptions) {}
 
@@ -323,19 +327,23 @@ export class McpGateway {
     req: FastifyRequest,
   ): Promise<Tool[]> {
     const vs = virtualServerOf(req);
-    if (vs)
-      return (await listVirtualTools(vs, this.#servers(config, key.organizationId), key, (server) =>
-        this.#serverList(config, server, 'tools/list').catch((error: unknown) => {
-          this.stats.upstreamErrors++;
-          this.options.logger.warn({ err: error, server: server.slug }, 'MCP tools/list failed');
-          return [];
-        }),
-      )) as Tool[];
-    const tools = await this.#gather(config, key, 'tools/list', (server, tool) => ({
-      ...tool,
-      name: `${server.slug}${MCP_TOOL_SEPARATOR}${String(tool.name)}`,
-    }));
-    return (tools as Tool[]).filter((tool) => mcpToolAllowed(key.mcpTools, tool.name));
+    const servers = this.#servers(config, key.organizationId);
+    const tools = vs
+      ? ((await listVirtualTools(vs, servers, key, (server) =>
+          this.#serverList(config, server, 'tools/list').catch((error: unknown) => {
+            this.stats.upstreamErrors++;
+            this.options.logger.warn({ err: error, server: server.slug }, 'MCP tools/list failed');
+            return [];
+          }),
+        )) as Tool[])
+      : (
+          (await this.#gather(config, key, 'tools/list', (server, tool) => ({
+            ...tool,
+            name: `${server.slug}${MCP_TOOL_SEPARATOR}${String(tool.name)}`,
+          }))) as Tool[]
+        ).filter((tool) => mcpToolAllowed(key.mcpTools, tool.name));
+    // Tool access policies (card 38.4): a tool denied to this caller is not listed.
+    return listedByPolicy(config.snapshot, key, req, vs, tools, (n) => resolveTool(servers, vs, n));
   }
 
   /** Resources, resource templates and prompts, namespaced and filtered by the allowlist. */
@@ -499,6 +507,7 @@ export class McpGateway {
     const target = resolveTool(this.#servers(config, key.organizationId), vs, name);
     const { server, slug, tool } = target;
     const started = Date.now();
+    const gated: GateFields = {};
     const record = (status: McpCallRecord['status'], errorMessage?: string) => {
       this.options.record?.({
         id: randomUUID(),
@@ -514,6 +523,7 @@ export class McpGateway {
         latencyMs: Date.now() - started,
         gatewayInstance: this.options.instance,
         ...(vs ? { virtualServerId: vs.id } : {}),
+        ...gated,
       });
     };
     // A tool outside the allowlist looks exactly like one that does not exist.
@@ -523,6 +533,21 @@ export class McpGateway {
         record('denied');
       }
       throw new ToolError(-32602, `Unknown tool: ${name}`);
+    }
+    // Tool access policies (epic 38).
+    const pass = await this.#gate.enter({
+      config,
+      key,
+      req,
+      vs,
+      target: { ...target, server },
+      args,
+    });
+    Object.assign(gated, pass.fields);
+    if (!pass.ok) {
+      this.stats.denied++;
+      record('denied', pass.error.message);
+      throw pass.error;
     }
     this.stats.calls++;
     try {
@@ -536,6 +561,7 @@ export class McpGateway {
         ? this.options.guardTools({ req, key, config, tool: name }, args, call)
         : call(args))) as { isError?: boolean; content?: unknown } | undefined;
       const isError = result?.isError === true;
+      pass.finish(isError ? 'error' : 'success');
       record(isError ? 'error' : 'success', isError ? 'tool reported an error' : undefined);
       // Resource links and embedded resources point back through the gateway.
       return result && Array.isArray(result.content)

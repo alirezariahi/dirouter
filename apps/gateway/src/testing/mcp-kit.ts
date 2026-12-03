@@ -10,7 +10,6 @@ import { join } from 'node:path';
 import type {
   ConfigSnapshotInput,
   McpCallRecord,
-  McpControls,
   UsageEvent,
   VirtualKeyConfig,
 } from '@dirouter/contracts';
@@ -33,6 +32,9 @@ export const KEYS = {
   /** Another organization. */
   other: 'dr-mcpkit-other-001',
 } as const;
+
+/** The tool controls of the snapshot, before defaults. */
+export type Controls = ConfigSnapshotInput['mcpControls'];
 
 const logger = createLogger({ service: 'test', level: 'silent' });
 
@@ -64,7 +66,7 @@ export interface McpKit {
   /** The gateway's own MCP client (initialize, session, SSE), pointed at `path`. */
   client(key: string, path: string): McpUpstream;
   /** Replaces the tool controls (a new snapshot version). */
-  setControls(controls: McpControls | undefined): void;
+  setControls(controls: Controls): void;
   close(): Promise<void>;
 }
 
@@ -88,7 +90,7 @@ function key(
 }
 
 export async function startMcpKit(
-  controls: McpControls | undefined,
+  controls: Controls,
   options: Partial<GatewayOptions> = {},
 ): Promise<McpKit> {
   const mock = buildMock();

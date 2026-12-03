@@ -5,6 +5,7 @@
 import { z } from 'zod';
 
 import { IsoDateTime, NonNegativeInt } from './common.js';
+import { McpPolicyTrace } from './mcp-controls.js';
 
 export const MCP_CALLS_QUEUE = 'mcp-calls';
 
@@ -25,6 +26,8 @@ export const McpCallRecord = z.object({
   gatewayInstance: z.string(),
   /** The virtual server (card 38.2) the call came through; absent on /mcp. */
   virtualServerId: z.string().optional(),
+  /** What the tool access policies decided (card 38.4); absent when the organization has none. */
+  policy: McpPolicyTrace.optional(),
 });
 export type McpCallRecord = z.infer<typeof McpCallRecord>;
 

@@ -1,6 +1,6 @@
 /**
- * Controls on MCP tools over HTTP (epic 38): virtual servers (card 38.2), validated, audited and
- * published in the snapshot.
+ * Controls on MCP tools over HTTP (epic 38): virtual servers (card 38.2) and tool access policies
+ * (card 38.4), validated, audited and published in the snapshot.
  */
 import { generateKey } from '@dirouter/shared';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
@@ -47,7 +47,7 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('MCP tool controls over HTTP', () 
     await app
       .get(PrismaService)
       .client.$executeRawUnsafe(
-        'TRUNCATE refresh_tokens, memberships, audit_logs, users, api_keys, projects, teams, mcp_servers, mcp_tool_calls, mcp_virtual_servers, wallet_transactions, wallets, organizations CASCADE',
+        'TRUNCATE refresh_tokens, memberships, audit_logs, users, api_keys, projects, teams, mcp_servers, mcp_tool_calls, mcp_virtual_servers, mcp_tool_policies, wallet_transactions, wallets, organizations CASCADE',
       );
     await app.init();
     await http().ready();
@@ -197,6 +197,98 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('MCP tool controls over HTTP', () 
       expect((await call('DELETE', `mcp/virtual-servers/${id}`)).statusCode).toBe(204);
       expect((await call('GET', `mcp/virtual-servers/${id}`)).statusCode).toBe(404);
       expect((await app.get(SnapshotService).build()).mcpControls).toBeUndefined();
+    });
+  });
+
+  describe('tool access policies (card 38.4)', () => {
+    const deleteForAdmins = {
+      name: 'Delete only for admins',
+      effect: 'deny',
+      condition: "tool.upstream.startsWith('delete') && identity.role != 'admin'",
+      message: 'Only admins may delete',
+    };
+    let id = '';
+
+    it('refuses a condition the gateway could not compile', async () => {
+      const res = await call('POST', 'mcp/policies', { ...deleteForAdmins, condition: 'tool.x' });
+      expect(res.statusCode).toBe(422);
+      expect(res.body).toMatch(/unknown field 'tool.x'/);
+      expect(
+        (
+          await call('POST', 'mcp/policies', {
+            ...deleteForAdmins,
+            condition: "request.model == 'a'",
+          })
+        ).statusCode,
+      ).toBe(422);
+    });
+
+    it("stores a policy, audits it and publishes it with the members' roles", async () => {
+      const res = await call('POST', 'mcp/policies', deleteForAdmins);
+      expect(res.statusCode).toBe(201);
+      id = res.json<{ id: string }>().id;
+      expect(res.json()).toMatchObject({ mode: 'enforce', effect: 'deny', priority: 10 });
+      const controls = (await app.get(SnapshotService).build()).mcpControls;
+      expect(controls?.policies).toEqual([
+        expect.objectContaining({ id, organizationId: org, mode: 'enforce', effect: 'deny' }),
+      ]);
+      expect(controls?.roles).toContainEqual({ organizationId: org, userId, role: 'owner' });
+      expect(
+        await db().auditLog.count({ where: { action: 'mcp_tool_policy.created', targetId: id } }),
+      ).toBe(1);
+    });
+
+    it('evaluates "delete only for the admin role" against sample calls', async () => {
+      const sample = (role: string, tool: string) =>
+        call('POST', 'mcp/policies/evaluate', {
+          identity: { role },
+          tool: { name: tool },
+        });
+      expect((await sample('member', 'github__delete_repo')).json()).toEqual({
+        effect: 'deny',
+        decidedBy: { id, name: 'Delete only for admins' },
+        logOnly: [],
+      });
+      expect((await sample('admin', 'github__delete_repo')).json()).toMatchObject({
+        effect: 'allow',
+        decidedBy: null,
+      });
+      expect((await sample('member', 'github__list_repos')).json()).toMatchObject({
+        effect: 'allow',
+      });
+    });
+
+    it('switches to log-only: the evaluation is recorded, nothing is denied, the change is audited', async () => {
+      const patched = await call('PATCH', `mcp/policies/${id}`, { mode: 'log_only' });
+      expect(patched.json()).toMatchObject({ mode: 'log_only' });
+      const res = await call('POST', 'mcp/policies/evaluate', {
+        identity: { role: 'member' },
+        tool: { name: 'github__delete_repo' },
+      });
+      expect(res.json()).toEqual({
+        effect: 'allow',
+        decidedBy: null,
+        logOnly: [{ id, name: 'Delete only for admins', effect: 'deny' }],
+      });
+      const audit = await db().auditLog.findFirst({
+        where: { action: 'mcp_tool_policy.updated', targetId: id },
+      });
+      expect(audit?.diff).toEqual({ mode: 'log_only' });
+      expect((await app.get(SnapshotService).build()).mcpControls?.policies?.[0]?.mode).toBe(
+        'log_only',
+      );
+    });
+
+    it('tries unsaved policies and deletes', async () => {
+      const res = await call('POST', 'mcp/policies/evaluate', {
+        tool: { name: 'files__write', args: { path: '/etc/hosts' } },
+        policies: [
+          { name: 'no etc', effect: 'deny', condition: "tool.args.path.startsWith('/etc')" },
+        ],
+      });
+      expect(res.json()).toMatchObject({ effect: 'deny', decidedBy: { name: 'no etc' } });
+      expect((await call('DELETE', `mcp/policies/${id}`)).statusCode).toBe(204);
+      expect((await call('GET', 'mcp/policies')).json()).toEqual([]);
     });
   });
 });

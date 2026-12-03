@@ -1,6 +1,7 @@
 /**
  * The `mcpControls` block of the config snapshot (epic 38): virtual servers and toolsets (card
- * 38.2). Absent while no organization has any, so the snapshot of everybody else does not change.
+ * 38.2), and tool access policies with the roles of the members whose keys they judge (card 38.4).
+ * Absent while no organization has any, so the snapshot of everybody else does not change.
  * A stored row that no longer parses is left out rather than breaking the snapshot.
  */
 import { type McpControls, McpVirtualTool } from '@dirouter/contracts';
@@ -17,8 +18,24 @@ export function storedVirtualTools(value: unknown): McpVirtualTool[] {
 }
 
 export async function mcpControlsSnapshot(db: Db): Promise<{ mcpControls?: McpControls }> {
-  const virtualServers = await db.mcpVirtualServer.findMany({ orderBy: { id: 'asc' } });
-  if (virtualServers.length === 0) return {};
+  const [virtualServers, policies] = await Promise.all([
+    db.mcpVirtualServer.findMany({ orderBy: { id: 'asc' } }),
+    db.mcpToolPolicy.findMany({
+      where: { enabled: true },
+      orderBy: [{ priority: 'asc' }, { id: 'asc' }],
+    }),
+  ]);
+  if (virtualServers.length === 0 && policies.length === 0) return {};
+  // `identity.role`: the role of every member of an organization that has policies.
+  const policyOrgs = [...new Set(policies.map((p) => p.organizationId))];
+  const memberships =
+    policyOrgs.length > 0
+      ? await db.membership.findMany({
+          where: { organizationId: { in: policyOrgs } },
+          select: { organizationId: true, userId: true, role: true },
+          orderBy: [{ organizationId: 'asc' }, { userId: 'asc' }],
+        })
+      : [];
   return {
     mcpControls: {
       virtualServers: virtualServers.map((v) => ({
@@ -31,6 +48,22 @@ export async function mcpControlsSnapshot(db: Db): Promise<{ mcpControls?: McpCo
         teamIds: v.teamIds,
         projectIds: v.projectIds,
         keyIds: v.apiKeyIds,
+      })),
+      policies: policies.map((p) => ({
+        id: p.id,
+        organizationId: p.organizationId,
+        name: p.name,
+        enabled: p.enabled,
+        priority: p.priority,
+        mode: p.mode === 'log_only' ? ('log_only' as const) : ('enforce' as const),
+        effect: p.effect === 'allow' ? ('allow' as const) : ('deny' as const),
+        condition: p.condition,
+        ...(p.message ? { message: p.message } : {}),
+      })),
+      roles: memberships.map((m) => ({
+        organizationId: m.organizationId,
+        userId: m.userId,
+        role: m.role.toLowerCase() as 'owner' | 'admin' | 'member' | 'viewer',
       })),
     },
   };

@@ -2,29 +2,29 @@
  * Virtual MCP servers and toolsets (card 38.2) against two fake upstream servers: a toolset made
  * of tools of both, renamed and redescribed, served at /mcp/v/<slug> to the keys it is assigned to.
  */
-import type { McpControls } from '@dirouter/contracts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { KEYS, type McpKit, ORG, SERVERS, startMcpKit } from '../testing/mcp-kit.js';
+import { type Controls, KEYS, type McpKit, ORG, SERVERS, startMcpKit } from '../testing/mcp-kit.js';
 
-const controls: McpControls = {
+const devTools = {
+  id: 'vs-dev',
+  organizationId: ORG,
+  slug: 'dev-tools',
+  name: 'Dev tools',
+  enabled: true,
+  tools: [
+    { serverId: SERVERS.github, tool: 'echo', alias: 'say', description: 'Says it back' },
+    { serverId: SERVERS.files, tool: 'add' },
+    // Gone upstream: left out of the list, never callable.
+    { serverId: SERVERS.files, tool: 'no_such_tool', alias: 'ghost' },
+  ],
+  teamIds: ['t-dev'],
+  projectIds: [],
+  keyIds: [],
+};
+const controls = {
   virtualServers: [
-    {
-      id: 'vs-dev',
-      organizationId: ORG,
-      slug: 'dev-tools',
-      name: 'Dev tools',
-      enabled: true,
-      tools: [
-        { serverId: SERVERS.github, tool: 'echo', alias: 'say', description: 'Says it back' },
-        { serverId: SERVERS.files, tool: 'add' },
-        // Gone upstream: left out of the list, never callable.
-        { serverId: SERVERS.files, tool: 'no_such_tool', alias: 'ghost' },
-      ],
-      teamIds: ['t-dev'],
-      projectIds: [],
-      keyIds: [],
-    },
+    devTools,
     {
       id: 'vs-off',
       organizationId: ORG,
@@ -37,7 +37,7 @@ const controls: McpControls = {
       keyIds: [],
     },
   ],
-};
+} satisfies Controls;
 const PATH = '/mcp/v/dev-tools';
 
 describe('virtual MCP servers (card 38.2)', () => {
@@ -142,7 +142,7 @@ describe('virtual MCP servers (card 38.2)', () => {
     kit.setControls({
       virtualServers: [
         {
-          ...controls.virtualServers[0]!,
+          ...devTools,
           teamIds: [],
           projectIds: ['prj-ops'],
           keyIds: ['vk-narrow'],

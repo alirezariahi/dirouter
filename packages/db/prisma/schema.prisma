@@ -2226,6 +2226,8 @@ model McpToolCall {
   gatewayInstance String   @map("gateway_instance")
   /// The virtual server (card 38.2) the call came through; null on /mcp.
   virtualServerId String?  @map("virtual_server_id")
+  /// What the tool access policies decided (card 38.4), log-only matches included.
+  policy          Json?
 
   @@index([organizationId, occurredAt])
   @@index([apiKeyId, occurredAt])
@@ -2253,6 +2255,29 @@ model McpVirtualServer {
 
   @@unique([organizationId, slug])
   @@map("mcp_virtual_servers")
+}
+
+/// A tool access policy (card 38.4): a condition in the routing rule language over the caller and
+/// the MCP tool, enforced on tools/list and tools/call or only recorded (log_only).
+model McpToolPolicy {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  name           String
+  enabled        Boolean  @default(true)
+  /// Lower runs first.
+  priority       Int      @default(100)
+  /// enforce | log_only
+  mode           String   @default("enforce")
+  /// allow | deny
+  effect         String
+  condition      String
+  /// Shown to the client when the policy denies a call.
+  message        String?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([organizationId, priority])
+  @@map("mcp_tool_policies")
 }
 
 /// A coding-agent setup (card 20.5): tool, main model and the fast model for background tasks.

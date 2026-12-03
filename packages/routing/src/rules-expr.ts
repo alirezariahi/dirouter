@@ -754,6 +754,46 @@ export function expressionProblem(source: string): string | undefined {
   }
 }
 
+export interface CompiledCondition<T> {
+  source: string;
+  /** `root.field` of every variable the condition reads. */
+  uses: string[];
+  /** True only when the condition is true; an error (a missing value) is false. */
+  evaluate(input: T): boolean;
+}
+
+/**
+ * A condition over another set of variables (card 38.4 checks MCP tool calls with it). Throws
+ * ExpressionError when the condition is invalid or not true/false.
+ */
+export function compileConditionExpression<T>(
+  source: string,
+  variables: VariableSet,
+  read: (root: string, name: string) => (input: T) => unknown,
+): CompiledCondition<T> {
+  if (source.length > MAX_EXPRESSION_LENGTH)
+    throw new ExpressionError(
+      `expression is longer than ${String(MAX_EXPRESSION_LENGTH)} characters`,
+      0,
+    );
+  const parser = new Parser(lex(source), variables, read);
+  const node = parser.parse();
+  if (node.type !== 'bool' && node.type !== 'dyn')
+    throw new ExpressionError(`a condition must be true or false, got ${node.type}`, 0);
+  const run = node.run;
+  return {
+    source,
+    uses: [...parser.used],
+    evaluate: (input) => {
+      try {
+        return run(input) === true;
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
 export interface CompiledNumberExpression<T> {
   source: string;
   /** `root.field` of every variable the expression reads. */
