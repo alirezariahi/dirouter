@@ -17,6 +17,7 @@ import { scopeLimitsEn } from './scope-limits';
 import { upstreamServicesEn } from './upstream-services';
 import { playgroundStreamEn } from './playground-stream';
 import { routingPoliciesEn } from './routing-policies';
+import { cachePageEn } from './cache-page';
 
 type Widen<T> = { [K in keyof T]: T[K] extends string ? string : Widen<T[K]> };
 
@@ -45,6 +46,7 @@ export const en: Widen<Messages> = {
     billing: 'Billing',
     mcp: 'MCP & agents',
     endUsers: 'End users',
+    cache: 'Response cache',
   },
   navGroup: {
     monitor: 'Monitor',
@@ -278,4 +280,5 @@ export const en: Widen<Messages> = {
   upstreamServices: upstreamServicesEn,
   playgroundStream: playgroundStreamEn,
   routingPolicies: routingPoliciesEn,
+  cachePage: cachePageEn,
 };

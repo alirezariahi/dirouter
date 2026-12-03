@@ -531,6 +531,11 @@ export const VirtualKeyConfig = z.object({
    * `*`. Empty (the default) means pass-through is off for the key.
    */
   passthroughProviders: z.array(z.string()).default([]),
+  /**
+   * The organization's ceiling on how long an exact-cache answer is kept (card 43.1), in seconds.
+   * It caps both the configured TTL and the client's `x-dirouter-cache-ttl`.
+   */
+  cacheMaxTtlSeconds: z.int().positive().optional(),
 });
 export type VirtualKeyConfig = z.infer<typeof VirtualKeyConfig>;
 

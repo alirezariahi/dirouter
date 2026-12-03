@@ -128,6 +128,12 @@ import {
   semanticText,
   StreamAssembler,
 } from './cache.js';
+import {
+  type CacheDirectives,
+  cacheDirectivesOf,
+  effectiveTtlSeconds,
+  readsCache,
+} from './cache-control.js';
 import { compressRequest } from './compress.js';
 import {
   aliasPolicyFor,
@@ -1208,10 +1214,19 @@ async function proxyRequest(
   // fail-open and time-boxed). A hit skips the provider entirely and is billed at zero. The lookup
   // runs after the rate limit and the budget check, so a throttled or over-budget key gets no
   // answers from the cache either (a hit still counts as one request, with zero tokens).
-  // Clients can opt out per request with `x-dirouter-cache: bypass` or `cache-control: no-cache`.
-  const cacheBypass =
-    String(req.headers['x-dirouter-cache'] ?? '').toLowerCase() === 'bypass' ||
-    (req.headers['cache-control'] ?? '').toLowerCase().includes('no-cache');
+  // Clients can opt out per request with `x-dirouter-cache: bypass` or `cache-control: no-cache`,
+  // force a fresh answer with `refresh`, and choose a namespace and TTL (card 43.1).
+  const cacheDirectives = cacheDirectivesOf(req.headers);
+  if (cacheDirectives instanceof DiRouterError) {
+    admission.cancel();
+    settleWallet('0');
+    sendError(reply, api, cacheDirectives, requestId);
+    finishSpan('error', { 'gateway.error': 'invalid_request' });
+    observeEarly(reply.statusCode);
+    return;
+  }
+  const cacheBypass = cacheDirectives.mode === 'bypass';
+  if (cacheDirectives.mode === 'refresh') void reply.header('x-dirouter-cache', 'refresh');
   const firstCandidate = route.candidates[0] ?? byok?.candidates[0];
   // A cached answer is sold at the platform's price (× sale.cacheMultiplier). With BYOK and no
   // platform candidate to fall back to, the wallet holds only the fee, so such a request is never
@@ -1219,15 +1234,27 @@ async function proxyRequest(
   const cacheAllowed = !byok || byok.platform;
   let cached: CanonicalResponse | undefined;
   let cacheKind: 'exact' | 'semantic' | undefined;
-  if (!cacheBypass && cacheAllowed && firstCandidate) {
+  if (readsCache(cacheDirectives) && cacheAllowed && firstCandidate) {
     if (isCacheable(canonical, settings.cache)) {
-      const cacheKey = cacheKeyFor(key, canonical, firstCandidate.model.id);
+      const cacheKey = cacheKeyFor(
+        key,
+        canonical,
+        firstCandidate.model.id,
+        cacheDirectives.namespace,
+      );
       cached = await deps.cache?.get(cacheKey);
       if (cached) cacheKind = 'exact';
     }
-    // Independent of the exact cache: a project can run the semantic cache alone.
+    // Independent of the exact cache: a project can run the semantic cache alone. It has no
+    // namespaces, so a namespaced request never uses it (card 43.1).
     const semantic = semanticSettingsFor(settings.cache, key.projectId);
-    if (!cached && semantic && deps.semanticCache && isSemanticCacheable(canonical)) {
+    if (
+      !cached &&
+      semantic &&
+      deps.semanticCache &&
+      cacheDirectives.namespace === '' &&
+      isSemanticCacheable(canonical)
+    ) {
       const hit = await deps.semanticCache.lookup({
         organizationId: key.organizationId,
         projectId: key.projectId,
@@ -1403,6 +1430,7 @@ async function proxyRequest(
         clientGone,
         queueOverrides,
         ...(cacheBypass ? { cacheBypass: true } : {}),
+        cacheDirectives,
         ...(sessionKey ? { sessionKey } : {}),
         ...(savedCompressedChars > 0
           ? { savedInputTokens: Math.round(savedCompressedChars / 4) }
@@ -1523,6 +1551,8 @@ async function runRoute(
     sessionKey?: string;
     savedInputTokens?: number;
     cacheBypass?: boolean;
+    /** The client's cache directives (card 43.1). */
+    cacheDirectives?: CacheDirectives;
     /** How an `auto*` alias was resolved (card 20.4). */
     routing?: UsageEvent['routing'];
     /** End user and cost attribution (cards 33.2 and 33.4). */
@@ -1541,6 +1571,9 @@ async function runRoute(
   },
 ): Promise<Spent & { chargeUsd: string }> {
   const { config, key, canonical, route, requestId, started, clientGone } = ctx;
+  // Namespace and TTL of the answer in the exact cache (card 43.1).
+  const cacheNamespace = ctx.cacheDirectives?.namespace ?? '';
+  const cacheTtl = { ttlSeconds: ctx.cacheDirectives?.ttlSeconds };
 
   const settings = config.snapshot.settings;
   const repairKinds = repairKindsFor(req.headers, key);
@@ -2015,14 +2048,16 @@ async function runRoute(
           isCacheable(canonical, cacheSettings) &&
           deps.cache
         ) {
-          const cacheKey = cacheKeyFor(key, canonical, result.candidate.model.id);
-          void deps.cache.set(cacheKey, outcome.response, cacheSettings.exact.ttlSeconds);
+          const cacheKey = cacheKeyFor(key, canonical, result.candidate.model.id, cacheNamespace);
+          const ttl = effectiveTtlSeconds(cacheSettings.exact.ttlSeconds, cacheTtl, key);
+          if (ttl > 0) void deps.cache.set(cacheKey, outcome.response, ttl);
         }
         const semantic = semanticSettingsFor(cacheSettings, key.projectId);
         if (
           semantic &&
           deps.semanticCache &&
           !ctx.cacheBypass &&
+          cacheNamespace === '' &&
           !canonical.stream &&
           isSemanticCacheable(canonical)
         )
@@ -2078,12 +2113,13 @@ async function runRoute(
         streamCache?.exact?.enabled &&
         isCacheable(canonical, streamCache) &&
         outcome.result.usage.outputTokens <= streamCache.exact.maxOutputTokens &&
-        deps.cache
+        deps.cache &&
+        effectiveTtlSeconds(streamCache.exact.ttlSeconds, cacheTtl, key) > 0
       ) {
         void deps.cache.set(
-          cacheKeyFor(key, canonical, result.candidate.model.id),
+          cacheKeyFor(key, canonical, result.candidate.model.id, cacheNamespace),
           outcome.result.response,
-          streamCache.exact.ttlSeconds,
+          effectiveTtlSeconds(streamCache.exact.ttlSeconds, cacheTtl, key),
         );
       }
       ctx.finishSpan('ok', {

@@ -129,6 +129,7 @@ const SPRINT2_PAGES = [
   { path: '/config', load: () => import('./pages/config') },
   { path: '/mcp', load: () => import('./pages/mcp') },
   { path: '/end-users', load: () => import('./pages/end-users') },
+  { path: '/cache', load: () => import('./pages/cache') },
   // sprint2-pages
 ] as const;
 const sprint2 = SPRINT2_PAGES.map((page) =>

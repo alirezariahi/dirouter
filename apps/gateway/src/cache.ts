@@ -16,6 +16,12 @@ import type {
   ModelConfig,
 } from '@dirouter/contracts';
 
+import {
+  type CachePurge,
+  EXACT_CACHE_PREFIX,
+  exactCacheEntryKey,
+  purgeMatches,
+} from '@dirouter/shared';
 import type { Redis } from 'ioredis';
 
 interface Entry {
@@ -32,11 +38,15 @@ export interface ExactCacheOptions {
   prefix?: string;
 }
 
-/** Sampling parameters that make a response reusable (or not). */
+/**
+ * The entry key of a request: its scope (organization, project, model and the client's namespace,
+ * card 43.1) in the clear, so a purge can find it, and a hash of everything that changes the answer.
+ */
 export function cacheKeyFor(
   scope: { organizationId: string; projectId: string },
   canonical: CanonicalRequest,
   modelId: string,
+  namespace = '',
 ): string {
   // The project is part of the key: two projects of one organization never read each other's
   // cached responses, even for byte-identical prompts (card 13.1 isolation).
@@ -44,6 +54,8 @@ export function cacheKeyFor(
     organizationId: scope.organizationId,
     projectId: scope.projectId,
     modelId,
+    // Two namespaces never share an entry (card 43.1).
+    namespace,
     system: canonical.system.map((s) => s.text),
     messages: canonical.messages,
     tools: canonical.tools ?? [],
@@ -62,7 +74,8 @@ export function cacheKeyFor(
     parallelToolCalls: canonical.parallelToolCalls ?? null,
     passthrough: canonical.passthrough ?? null,
   });
-  return createHash('sha256').update(material).digest('base64url');
+  const hash = createHash('sha256').update(material).digest('base64url');
+  return exactCacheEntryKey({ ...scope, modelId, namespace }, hash);
 }
 
 /**
@@ -200,7 +213,7 @@ export class ExactCache {
     this.#redis = options.redis;
     this.#maxEntries = options.maxEntries ?? 1_000;
     this.#now = options.now ?? Date.now;
-    this.#prefix = options.prefix ?? 'dirouter:cache:exact:';
+    this.#prefix = options.prefix ?? EXACT_CACHE_PREFIX;
   }
 
   async get(key: string): Promise<CanonicalResponse | undefined> {
@@ -242,6 +255,25 @@ export class ExactCache {
 
   stats(): { localEntries: number } {
     return { localEntries: this.#local.size };
+  }
+
+  /**
+   * Drops this replica's in-memory entries a purge covers (card 43.1); control-api has already
+   * deleted the Valkey ones. Returns how many were dropped.
+   */
+  purgeLocal(purge: CachePurge): number {
+    let dropped = 0;
+    for (const key of [...this.#local.keys()])
+      if (purgeMatches(key, purge)) {
+        this.#local.delete(key);
+        dropped++;
+      }
+    return dropped;
+  }
+
+  /** Drops every in-memory entry, when this replica cannot tell what was purged. */
+  clearLocal(): void {
+    this.#local.clear();
   }
 }
 

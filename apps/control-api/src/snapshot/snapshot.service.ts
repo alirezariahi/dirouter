@@ -311,6 +311,15 @@ export class SnapshotService implements OnModuleInit, OnModuleDestroy {
           orderBy: { id: 'asc' },
         })
       : [];
+    // Organizations with a ceiling on the exact-cache TTL (card 43.1).
+    const cacheCaps = new Map(
+      (
+        await db.organization.findMany({
+          where: { cacheMaxTtlSeconds: { not: null }, deletedAt: null },
+          select: { id: true, cacheMaxTtlSeconds: true },
+        })
+      ).map((o) => [o.id, o.cacheMaxTtlSeconds ?? undefined] as const),
+    );
     // Organizations that refuse unsupported parameters instead of dropping them (card 31.4).
     const strictParams = new Set(
       (
@@ -531,6 +540,9 @@ export class SnapshotService implements OnModuleInit, OnModuleDestroy {
           ipAllowlist: k.ipAllowlist,
           repair: k.repair.filter((r): r is RepairKind => r === 'json' || r === 'tools'),
           ...(strictParams.has(k.organizationId) ? { dropParams: false } : {}),
+          ...(cacheCaps.get(k.organizationId) !== undefined
+            ? { cacheMaxTtlSeconds: cacheCaps.get(k.organizationId) }
+            : {}),
           ...rateLimit(k),
           budgets: budgetsFor('API_KEY', k.id),
           // Tags and cost center of every request of the key (card 33.4).

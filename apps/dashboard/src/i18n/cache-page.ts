@@ -1,0 +1,98 @@
+/** The cache page (card 43.1): hit rate and savings, the TTL cap and purges, in both languages. */
+export const cachePageFa = {
+  title: 'کش پاسخ',
+  subtitle:
+    'نرخ hit و صرفه‌جویی کش دقیق و معنایی، سقف TTL سازمان و پاک‌سازی کش برای مدل، پروژه یا namespace.',
+  stats: {
+    hitRate: 'نرخ hit',
+    hits: '{{n}} پاسخ از کش',
+    requests: 'درخواست‌ها',
+    saved: 'صرفه‌جویی',
+    savedHint: 'هزینهٔ provider که پاسخ‌های کش‌شده نپرداختند',
+  },
+  kinds: {
+    title: 'بر حسب نوع کش',
+    exact: 'دقیق',
+    semantic: 'معنایی',
+    row: '{{hits}} hit ({{rate}})، صرفه‌جویی {{saved}}',
+    empty: 'در این بازه هیچ پاسخی از کش نیامده است.',
+  },
+  ttl: {
+    title: 'سقف TTL',
+    help: 'هیچ پاسخی بیشتر از این مدت در کش دقیق نمی‌ماند؛ هم TTL تنظیم‌شده و هم هدر x-dirouter-cache-ttl کلاینت زیر این سقف‌اند.',
+    label: 'سقف (ثانیه)',
+    placeholder: 'بدون سقف',
+    save: 'ذخیره',
+    saved: 'سقف TTL ذخیره شد.',
+    current: 'سقف فعلی: {{value}}',
+    none: 'بدون سقف',
+    seconds: '{{n}} ثانیه',
+  },
+  purge: {
+    title: 'پاک‌سازی کش',
+    help: 'پاسخ‌های کش‌شده را بر حسب پروژه، مدل یا namespace پاک می‌کند. روی Valkey بی‌درنگ و روی حافظهٔ همهٔ replicaهای gateway در حدود یک ثانیه اثر می‌کند.',
+    by: 'پاک‌سازی بر اساس',
+    project: 'پروژه',
+    model: 'مدل',
+    namespace: 'namespace',
+    all: 'همهٔ پاسخ‌های سازمان',
+    pick: 'انتخاب کنید',
+    namespacePlaceholder: 'مثلاً tenant-a',
+    submit: 'پاک‌سازی',
+    confirm: 'پاسخ‌های کش‌شده‌ای که با این انتخاب جور درمی‌آیند پاک شوند؟',
+    done: '{{n}} مدخل از Valkey پاک شد؛ همهٔ replicaها نسخهٔ حافظهٔ خود را هم کنار می‌گذارند.',
+  },
+  headers: {
+    title: 'کنترل کش در هر درخواست',
+    body: 'x-dirouter-cache: bypass یا refresh، x-dirouter-cache-namespace و x-dirouter-cache-ttl؛ جزئیات در مستندات «کنترل کش».',
+  },
+} as const;
+
+export const cachePageEn = {
+  title: 'Response cache',
+  subtitle:
+    'Hit rate and savings of the exact and semantic caches, the organization’s TTL cap, and purges by model, project or namespace.',
+  stats: {
+    hitRate: 'Hit rate',
+    hits: '{{n}} answers from the cache',
+    requests: 'Requests',
+    saved: 'Saved',
+    savedHint: 'Provider cost the cached answers did not incur',
+  },
+  kinds: {
+    title: 'By cache kind',
+    exact: 'Exact',
+    semantic: 'Semantic',
+    row: '{{hits}} hits ({{rate}}), saved {{saved}}',
+    empty: 'No answer came from the cache in this range.',
+  },
+  ttl: {
+    title: 'TTL cap',
+    help: 'No answer stays in the exact cache longer than this; both the configured TTL and a client’s x-dirouter-cache-ttl header are capped.',
+    label: 'Cap (seconds)',
+    placeholder: 'No cap',
+    save: 'Save',
+    saved: 'TTL cap saved.',
+    current: 'Current cap: {{value}}',
+    none: 'no cap',
+    seconds: '{{n}} seconds',
+  },
+  purge: {
+    title: 'Purge the cache',
+    help: 'Removes cached answers by project, model or namespace. Valkey is cleared at once; every gateway replica drops its in-memory copies within about a second.',
+    by: 'Purge by',
+    project: 'Project',
+    model: 'Model',
+    namespace: 'Namespace',
+    all: 'Every answer of the organization',
+    pick: 'Choose…',
+    namespacePlaceholder: 'e.g. tenant-a',
+    submit: 'Purge',
+    confirm: 'Remove the cached answers that match this choice?',
+    done: '{{n}} entries removed from Valkey; every replica drops its in-memory copies too.',
+  },
+  headers: {
+    title: 'Cache control per request',
+    body: 'x-dirouter-cache: bypass or refresh, x-dirouter-cache-namespace and x-dirouter-cache-ttl; see the “Cache control” documentation.',
+  },
+} as const;

@@ -43,6 +43,9 @@ model Organization {
   /// Currency the portal shows amounts in (card 35.3): USD | IRT (toman) | IRR (rial). Display
   /// only: the ledger is always in USD (ADR-0008).
   displayCurrency String @default("USD") @map("display_currency")
+  /// Ceiling on how long the gateway keeps an exact-cache answer of this organization (card 43.1),
+  /// in seconds; caps the configured TTL and the client's `x-dirouter-cache-ttl`. Null: no cap.
+  cacheMaxTtlSeconds Int? @map("cache_max_ttl_seconds")
 
   memberships  Membership[]
   invitations  Invitation[]

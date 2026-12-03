@@ -61,6 +61,7 @@ import { probeMcpServer } from './mcp/probe.js';
 import { A2aAgent } from './a2a/agent.js';
 import { RateLimiter } from './rate-limiter.js';
 import { ExactCache, SemanticCacheClient } from './cache.js';
+import { CachePurgeSync } from './cache-purge-sync.js';
 import { handleModerations } from './classifiers.js';
 import { handleCompletions } from './completions.js';
 import { handleEmbeddings, handleGeminiEmbeddings } from './embeddings.js';
@@ -136,6 +137,8 @@ export interface GatewayOptions {
   jobs?: Partial<JobsOptions> & { storage?: BlobStorage; pollerTickMs?: number };
   /** Realtime session limits (card 30.5). */
   realtime?: Partial<RealtimeSettings>;
+  /** Tests only: how often cache purges are polled (card 43.1); default one second. */
+  cachePurgePollMs?: number;
 }
 
 export function buildGateway(opts: GatewayOptions) {
@@ -211,6 +214,16 @@ export function buildGateway(opts: GatewayOptions) {
     emitUsage: deliverUsage,
     redis: opts.limiterRedis,
     signal: shutdown.signal,
+  });
+  // Exact response cache (card 13.1) and the purges other replicas and control-api make (43.1).
+  const exactCache = new ExactCache({
+    ...(opts.limiterRedis ? { redis: opts.limiterRedis } : {}),
+  });
+  const cachePurges = new CachePurgeSync({
+    cache: exactCache,
+    redis: opts.limiterRedis,
+    logger: opts.logger,
+    ...(opts.cachePurgePollMs ? { intervalMs: opts.cachePurgePollMs } : {}),
   });
   const deps = {
     store,
@@ -288,9 +301,7 @@ export function buildGateway(opts: GatewayOptions) {
         TaskType | undefined;
     },
     // Response caches and tracing (cards 13.1, 13.2 and 17.2); settings are read per snapshot.
-    cache: new ExactCache({
-      ...(opts.limiterRedis ? { redis: opts.limiterRedis } : {}),
-    }),
+    cache: exactCache,
     ...(opts.limiterRedis ? { stateRedis: opts.limiterRedis } : {}),
     ...(opts.stateRedis ? { stateRedis: opts.stateRedis } : {}),
     tracer: new Tracer(() => store.current?.snapshot.settings.tracing, opts.logger),
@@ -605,6 +616,7 @@ export function buildGateway(opts: GatewayOptions) {
   app.addHook('onClose', () => {
     mcp.close();
     splits.stop();
+    cachePurges.stop();
   });
 
   // A2A (card 20.3): DiRouter as an agent, and registered external agents behind the same key.
@@ -954,6 +966,7 @@ export function buildGateway(opts: GatewayOptions) {
       await store.start();
       if (opts.limiterRedis) deps.limiter.startNodeCount();
       splits.start();
+      cachePurges.start();
       poller.start();
     },
     /** Number of open proxy requests (including streams). */

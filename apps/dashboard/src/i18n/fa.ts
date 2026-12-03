@@ -16,6 +16,7 @@ import { scopeLimitsFa } from './scope-limits';
 import { upstreamServicesFa } from './upstream-services';
 import { playgroundStreamFa } from './playground-stream';
 import { routingPoliciesFa } from './routing-policies';
+import { cachePageFa } from './cache-page';
 export const fa = {
   app: { name: 'دی‌روتر', tagline: 'درگاه هوشمند مدل‌های زبانی' },
   nav: {
@@ -41,6 +42,7 @@ export const fa = {
     billing: 'صورت‌حساب',
     mcp: 'MCP و ایجنت‌ها',
     endUsers: 'کاربران نهایی',
+    cache: 'کش پاسخ',
   },
   navGroup: {
     monitor: 'پایش',
@@ -275,6 +277,7 @@ export const fa = {
   upstreamServices: upstreamServicesFa,
   playgroundStream: playgroundStreamFa,
   routingPolicies: routingPoliciesFa,
+  cachePage: cachePageFa,
 } as const;
 
 export type Messages = typeof fa;
