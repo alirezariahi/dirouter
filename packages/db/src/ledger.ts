@@ -132,6 +132,30 @@ export interface PostResult {
 
 export type Tx = Parameters<Parameters<PrismaClient['$transaction']>[0]>[0];
 
+/**
+ * A transaction that PostgreSQL gave up on because of another one (deadlock victim `40P01`,
+ * serialization failure `40001`; Prisma reports both as `P2034` or inside a raw query error).
+ * Nothing of it was committed, so running it again is safe and is the right answer.
+ *
+ * Lock order, so that this stays rare: the payment or refund row, then the wallet, then the
+ * wallet's credit grants. Every code path that takes more than one of them takes them this way.
+ */
+export function isRetryableTransactionError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const { code, message, meta } = error as { code?: unknown; message?: unknown; meta?: unknown };
+  if (code === 'P2034') return true;
+  let details = '';
+  try {
+    details = JSON.stringify(meta, (_key, value: unknown) =>
+      typeof value === 'bigint' ? value.toString() : value,
+    );
+  } catch {
+    // A meta object that cannot be printed carries no SQLSTATE we could read anyway.
+  }
+  const text = [code, message, details].filter((part) => typeof part === 'string').join(' ');
+  return /\b(40P01|40001)\b|deadlock detected|could not serialize access/i.test(text);
+}
+
 interface LockedWallet {
   id: string;
   kind: 'customer' | 'system';

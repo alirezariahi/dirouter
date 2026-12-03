@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { assertBalanced, fromUnits, LedgerError, toUnits } from './ledger.js';
+import {
+  assertBalanced,
+  fromUnits,
+  isRetryableTransactionError,
+  LedgerError,
+  toUnits,
+} from './ledger.js';
 
 describe('ledger money', () => {
   it('round-trips amounts at 8 decimals', () => {
@@ -13,6 +19,26 @@ describe('ledger money', () => {
   it('rejects anything that is not a plain decimal', () => {
     for (const v of ['', '1e3', '0.123456789', 'NaN', '1,000', '--1'])
       expect(() => toUnits(v)).toThrow(LedgerError);
+  });
+});
+
+describe('transactions the database rolled back for another one', () => {
+  it('are recognized by Prisma code, SQLSTATE or message, and nothing else is', () => {
+    const error = (fields: object) => Object.assign(new Error('boom'), fields);
+    expect(isRetryableTransactionError(error({ code: 'P2034' }))).toBe(true);
+    expect(isRetryableTransactionError(error({ code: 'P2010', meta: { code: '40P01' } }))).toBe(
+      true,
+    );
+    expect(
+      isRetryableTransactionError(error({ meta: { driverAdapterError: { cause: '40001' } } })),
+    ).toBe(true);
+    expect(isRetryableTransactionError(new Error('ERROR: deadlock detected'))).toBe(true);
+    // A meta object with a bigint in it is still readable.
+    expect(isRetryableTransactionError(error({ meta: { rows: 1n, code: '40P01' } }))).toBe(true);
+    expect(isRetryableTransactionError(error({ code: 'P2002' }))).toBe(false);
+    expect(isRetryableTransactionError(new LedgerError('insufficient_funds', 'no'))).toBe(false);
+    expect(isRetryableTransactionError('40P01')).toBe(false);
+    expect(isRetryableTransactionError(null)).toBe(false);
   });
 });
 

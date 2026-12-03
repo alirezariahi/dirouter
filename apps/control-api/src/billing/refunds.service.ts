@@ -10,6 +10,8 @@
  * 1. In one database transaction the payment row is locked, the limits are checked again and the
  *    credit leaves the wallet (`refund:<id>`: wallet −, `funding` +). The ledger refuses a debit
  *    beyond the plain balance, so a concurrent request or usage charge cannot overdraw it.
+ *    Locks are taken in one order everywhere (refund, payment, wallet, grants); a transaction
+ *    the database still rolls back for a deadlock is run again instead of failing the refund.
  * 2. The money is returned: through the payment provider when its adapter can refund (Stripe;
  *    the refund id is the provider's idempotency key), otherwise by the operator, who records the
  *    payout reference.
@@ -26,6 +28,7 @@
 import {
   fromUnits,
   grantedUnits,
+  isRetryableTransactionError,
   issueCreditNote,
   type LedgerLeg,
   postInTransaction,
@@ -96,6 +99,9 @@ export function refundView(r: RefundRow & { creditNote?: { number: string } | nu
 
 const MANUAL_NEEDS_REFERENCE =
   'this payment provider cannot refund; pay the customer back and give the payout reference';
+
+/** How often the debit transaction is run when the database rolls it back for a deadlock. */
+const DEBIT_ATTEMPTS = 4;
 
 /** Refunds that hold part of a payment: decided ones, and with `pending` also open requests. */
 const HOLDING = ['PROCESSING', 'SUCCEEDED'] as const;
@@ -375,6 +381,9 @@ export class RefundsService {
     const walletId = payment.organization.wallet?.id;
     if (payment.status !== 'SUCCEEDED' || !walletId)
       throw new DiRouterError('validation_failed', { message: 'the payment was not completed' });
+    // The wallet before any of its grants, like a usage charge and the expiry run: a refund that
+    // took a grant first could deadlock with them.
+    await tx.$queryRaw`SELECT 1 FROM "wallets" WHERE "id" = ${walletId} FOR UPDATE`;
     const amount = toUnits(dec(refund.amountUsd));
     const paid = toUnits(dec(payment.amountUsd));
     const held = await this.#held(tx, payment.id, false, refund.id);
@@ -492,17 +501,43 @@ export class RefundsService {
     await this.wallets.mirror(wallets);
   }
 
+  /**
+   * Step 1 in its own transaction. A deadlock or serialization failure rolled everything back,
+   * so the same step is simply run again, a few times with a short pause.
+   */
+  async #debitWithRetry(refundId: string, decidedById: string): Promise<WalletState[]> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.db.$transaction((tx) => this.#debit(tx, refundId, decidedById));
+      } catch (error) {
+        if (!isRetryableTransactionError(error) || attempt >= DEBIT_ATTEMPTS) throw error;
+        this.logger.warn({ refundId, attempt, err: error }, 'refund debit rolled back; retrying');
+        await new Promise((resolve) => setTimeout(resolve, attempt * 50 + Math.random() * 100));
+      }
+    }
+  }
+
   async #execute(refundId: string, by: { userId: string; payoutReference?: string | undefined }) {
     let wallets: WalletState[];
     try {
-      wallets = await this.db.$transaction((tx) => this.#debit(tx, refundId, by.userId));
+      wallets = await this.#debitWithRetry(refundId, by.userId);
     } catch (error) {
-      // Nothing was posted. The request is closed with the reason, so it is not tried forever.
       const problem = ledgerProblem(error);
-      const reason = problem instanceof Error ? problem.message : String(problem);
+      // Only a refusal closes the request (so it is not tried forever). Anything else, a
+      // database that kept deadlocking or went away, says nothing about the refund itself:
+      // nothing was posted and the request stays pending, to be approved again.
+      if (!(problem instanceof DiRouterError)) {
+        this.logger.error({ refundId, err: error }, 'refund debit failed; left pending');
+        throw isRetryableTransactionError(error)
+          ? new DiRouterError('service_unavailable', {
+              message: 'The refund could not be started right now; approve it again',
+              cause: error,
+            })
+          : problem;
+      }
       await this.db.refund.updateMany({
         where: { id: refundId, status: 'PENDING' },
-        data: { status: 'FAILED', failureReason: reason, completedAt: new Date() },
+        data: { status: 'FAILED', failureReason: problem.message, completedAt: new Date() },
       });
       throw problem;
     }

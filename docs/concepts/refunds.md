@@ -25,6 +25,8 @@ Plain credit that did not come from a payment (a gift code without a validity, a
    - The provider refuses: every leg of the debit is posted back (`refund-reversal:<id>`), the credit is in the wallet again and the refund is `failed` with the provider's reason. No credit note is issued.
    - The provider cannot be reached: the refund stays `processing` with the credit out of the wallet. Approving it again repeats the provider call with the same idempotency key.
 
+Step 1 takes its locks in the order every other wallet operation uses: the refund and payment rows, then the wallet, then the wallet's credit grants (a usage charge and the expiry run take the wallet and then the grants). If PostgreSQL still rolls the transaction back as a deadlock victim or for a serialization failure, the step is run again, up to four times. Only a **refusal** (nothing left to refund, the payment not completed, the package used) closes a request as `failed`. A database error says nothing about the refund: nothing was posted, the request stays `pending`, the API answers 503, and approving it again carries it out.
+
 What goes back in the payment's currency is the same share of what was charged, rounded down; the last refund of a payment returns exactly the rest, so partial refunds add up to the payment and never beyond it.
 
 ## Who decides

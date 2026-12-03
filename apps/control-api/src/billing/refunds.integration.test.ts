@@ -6,10 +6,11 @@ import {
   changeSubscriptionPlan,
   chargeUsage,
   grantCreditInTransaction,
+  isRetryableTransactionError,
   SYSTEM_WALLETS,
   toUnits,
 } from '@dirouter/db';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { type BillingTestApp, startBillingApp } from './billing-test-app.js';
 import { refundMinor } from './refunds.service.js';
@@ -476,6 +477,122 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)(
       expect((await refundByOperator({ paymentId: second })).status).toBe(422);
       expect(await t.balance(org)).toBe('11.50000000');
       expect(await ledgerOk()).toMatchObject({ ok: true, totalUsd: '0.00000000' });
+    });
+
+    describe('locking', () => {
+      const pkgBuyer = async (name: string) => {
+        const pkg = await admin<{ id: string }>('POST', 'packages', {
+          name,
+          priceUsd: '10',
+          bonusPercent: '20',
+          validityDays: 30,
+        });
+        const org = `org_refund_${String(++n)}`;
+        const token = await t.customer(org);
+        const paid = await t.pay(org, token, { provider: 'stripe', packageId: pkg.body.id });
+        const wallet = await t.db.wallet.findUniqueOrThrow({ where: { organizationId: org } });
+        const grant = await t.db.creditGrant.findFirstOrThrow({
+          where: { sourceRef: paid.paymentId },
+        });
+        return { org, paymentId: paid.paymentId, walletId: wallet.id, grantId: grant.id };
+      };
+      const waiting = async () => {
+        const [row] = await t.db.$queryRaw<{ n: bigint }[]>`
+          SELECT count(*) AS "n" FROM pg_stat_activity
+           WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+        return Number(row?.n ?? 0);
+      };
+
+      it('a package refund takes the wallet lock before the grant, like a usage charge', async () => {
+        const c = await pkgBuyer('Lock order');
+        let refunding: ReturnType<typeof refundByOperator> | undefined;
+        // What a usage charge does: the wallet first, then its grants.
+        await t.db.$transaction(
+          async (tx) => {
+            await tx.$queryRaw`SELECT 1 FROM "wallets" WHERE "id" = ${c.walletId} FOR UPDATE`;
+            refunding = refundByOperator({ paymentId: c.paymentId });
+            // The refund is now waiting for a lock we hold.
+            for (let i = 0; i < 100 && (await waiting()) === 0; i++)
+              await new Promise((resolve) => setTimeout(resolve, 50));
+            expect(await waiting()).toBeGreaterThan(0);
+            // It must not be holding the grant while it waits: NOWAIT fails if it is, and a
+            // plain lock here would be a deadlock.
+            await tx.$queryRaw`
+              SELECT 1 FROM "credit_grants" WHERE "id" = ${c.grantId} FOR UPDATE NOWAIT`;
+          },
+          { timeout: 20_000 },
+        );
+        expect((await refunding)?.body).toMatchObject({ status: 'succeeded' });
+        expect(await t.balance(c.org)).toBe('0.00000000');
+        expect(await ledgerOk()).toMatchObject({ ok: true, totalUsd: '0.00000000' });
+      });
+
+      it('recognizes a real deadlock as an error to retry, and a refusal as one not to', async () => {
+        const a = await paidCustomer('2');
+        const b = await paidCustomer('2');
+        const lock = (tx: { $queryRaw: typeof t.db.$queryRaw }, id: string) =>
+          tx.$queryRaw`SELECT 1 FROM "wallets" WHERE "id" = ${id} FOR UPDATE`;
+        let bothHold!: () => void;
+        const ready = new Promise<void>((resolve) => (bothHold = resolve));
+        let holding = 0;
+        const cross = (first: string, second: string) =>
+          t.db.$transaction(
+            async (tx) => {
+              await lock(tx, first);
+              if (++holding === 2) bothHold();
+              await ready;
+              await lock(tx, second);
+            },
+            { timeout: 20_000 },
+          );
+        const results = await Promise.allSettled([
+          cross(a.walletId, b.walletId),
+          cross(b.walletId, a.walletId),
+        ]);
+        const failed = results.filter((r) => r.status === 'rejected');
+        expect(failed).toHaveLength(1);
+        expect(isRetryableTransactionError(failed[0]?.reason)).toBe(true);
+        expect(isRetryableTransactionError(new Error('wallet has 0, needs 1'))).toBe(false);
+        expect(isRetryableTransactionError(undefined)).toBe(false);
+      });
+
+      it('a refund whose debit is rolled back by a deadlock is tried again, not failed', async () => {
+        const c = await paidCustomer('9');
+        const deadlock = () =>
+          Promise.reject(
+            Object.assign(new Error('Transaction failed due to a write conflict or a deadlock'), {
+              code: 'P2034',
+            }),
+          );
+        // The first two tries of the debit are deadlock victims; the third goes through.
+        const spy = vi
+          .spyOn(t.db, '$transaction')
+          .mockImplementationOnce(deadlock)
+          .mockImplementationOnce(deadlock);
+        try {
+          const refund = await refundByOperator({ paymentId: c.paymentId, amountUsd: '4' });
+          expect(refund.body).toMatchObject({ status: 'succeeded', failureReason: null });
+          expect(await t.balance(c.org)).toBe('5.00000000');
+
+          // A database that keeps deadlocking does not close the request: it stays pending.
+          spy.mockImplementation(deadlock);
+          const stuck = await refundByOperator({ paymentId: c.paymentId, amountUsd: '1' });
+          expect(stuck.status).toBe(503);
+          spy.mockRestore();
+          const [left] = await t.db.refund.findMany({
+            where: { paymentId: c.paymentId, status: 'PENDING' },
+          });
+          expect(left).toMatchObject({ status: 'PENDING', failureReason: null });
+          expect(await t.balance(c.org)).toBe('5.00000000');
+          // Approving it again carries it out.
+          const approved = await admin<RefundView>('POST', `refunds/${left?.id ?? ''}/approve`, {});
+          expect(approved.body).toMatchObject({ status: 'succeeded', amountUsd: '1.00000000' });
+          expect(await t.balance(c.org)).toBe('4.00000000');
+        } finally {
+          spy.mockRestore();
+        }
+        expect(await ledgerOk()).toMatchObject({ ok: true, totalUsd: '0.00000000' });
+      });
     });
 
     describe('changing plan in the middle of a period', () => {
