@@ -1,7 +1,8 @@
 /**
  * Test kit for the MCP tool controls (epic 38): a gateway in front of two fake MCP servers of the
  * mock provider (`github` and `files`, each with echo, add, whoami, fail and link), keys in two
- * teams, and an MCP client that talks to /mcp or a virtual server's endpoint.
+ * teams, and an MCP client that talks to /mcp or a virtual server's endpoint. On request it adds
+ * the mock's modern (2026-07-28) server as `modern` and guardrail policies.
  */
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,6 +10,7 @@ import { join } from 'node:path';
 
 import type {
   ConfigSnapshotInput,
+  GuardrailPolicy,
   McpCallRecord,
   UsageEvent,
   VirtualKeyConfig,
@@ -21,7 +23,9 @@ import { McpUpstream } from '../mcp/upstream.js';
 
 export const PEPPER = 'p'.repeat(32);
 export const ORG = 'org-mcp';
-export const SERVERS = { github: 'mcp-github', files: 'mcp-files' } as const;
+export const SERVERS = { github: 'mcp-github', files: 'mcp-files', modern: 'mcp-modern' } as const;
+/** The prepaid wallet of `KEYS.wallet`. */
+export const WALLET = 'w-mcpkit';
 export const KEYS = {
   /** Team `t-dev`, created by `u-admin` (an ADMIN). */
   dev: 'dr-mcpkit-dev-00001',
@@ -31,7 +35,15 @@ export const KEYS = {
   narrow: 'dr-mcpkit-narrow-01',
   /** Another organization. */
   other: 'dr-mcpkit-other-001',
+  /** Team `t-dev`, created by `u-admin`, paying from the prepaid wallet `WALLET`. */
+  wallet: 'dr-mcpkit-wallet-01',
 } as const;
+
+export interface KitExtras {
+  /** Adds the mock's modern server (`/mcp-modern/m`) as `modern`. */
+  modern?: boolean;
+  guardrails?: GuardrailPolicy[];
+}
 
 /** The tool controls of the snapshot, before defaults. */
 export type Controls = ConfigSnapshotInput['mcpControls'];
@@ -92,17 +104,18 @@ function key(
 export async function startMcpKit(
   controls: Controls,
   options: Partial<GatewayOptions> = {},
+  extras: KitExtras = {},
 ): Promise<McpKit> {
   const mock = buildMock();
   await mock.listen({ port: 0, host: '127.0.0.1' });
   const ma = mock.server.address();
   const mockRoot = `http://127.0.0.1:${String(typeof ma === 'object' && ma ? ma.port : 0)}`;
-  const server = (id: string, slug: string) => ({
+  const server = (id: string, slug: string, path = `/mcp/${slug}`) => ({
     id,
     organizationId: ORG,
     slug,
     transport: 'streamable-http' as const,
-    url: `${mockRoot}/mcp/${slug}`,
+    url: `${mockRoot}${path}`,
     enabled: true,
   });
   let version = 1;
@@ -123,8 +136,19 @@ export async function startMcpKit(
         mcpTools: ['github__*'],
       }),
       key(KEYS.other, 'vk-other', { organizationId: 'org-other' }),
+      key(KEYS.wallet, 'vk-wallet', {
+        teamId: 't-dev',
+        projectId: 'prj-dev',
+        userId: 'u-admin',
+        walletId: WALLET,
+      }),
     ],
-    mcpServers: [server(SERVERS.github, 'github'), server(SERVERS.files, 'files')],
+    mcpServers: [
+      server(SERVERS.github, 'github'),
+      server(SERVERS.files, 'files'),
+      ...(extras.modern ? [server(SERVERS.modern, 'modern', '/mcp-modern/m')] : []),
+    ],
+    ...(extras.guardrails ? { guardrails: extras.guardrails } : {}),
     settings: {},
     ...(current ? { mcpControls: current } : {}),
   });

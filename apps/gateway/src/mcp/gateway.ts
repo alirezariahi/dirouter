@@ -966,9 +966,29 @@ export class McpGateway {
           { name: tool, arguments: checked },
           this.#identity(server, key, req),
         );
+      let refused: string | undefined;
       const result = (await (this.options.guardTools
-        ? this.options.guardTools({ req, key, config, tool: name }, args, call)
+        ? this.options.guardTools(
+            {
+              req,
+              key,
+              config,
+              tool: name,
+              blocked: (block) => {
+                if (block.stage === 'tool_call') refused = block.policyId;
+              },
+            },
+            args,
+            call,
+          )
         : call(args))) as { isError?: boolean; content?: unknown } | undefined;
+      // A guardrail blocked the arguments: the call never ran, so it is denied, not charged.
+      if (refused !== undefined) {
+        this.stats.denied++;
+        Object.assign(gated, pass.finish('denied'));
+        record('denied', `blocked by guardrail policy ${refused}`);
+        return result;
+      }
       const isError = result?.isError === true;
       Object.assign(gated, pass.finish(isError ? 'error' : 'success'));
       record(isError ? 'error' : 'success', isError ? 'tool reported an error' : undefined);

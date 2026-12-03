@@ -3,10 +3,19 @@
  * answers HTTP 429, and a priced call becomes a usage event of its own (`mcp.tool`) that the worker
  * writes to the usage ledger. Runs with INTEGRATION_VALKEY_URL.
  */
+import { usdToUnits, walletHoldsKey, walletKey } from '@dirouter/contracts';
 import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { type Controls, KEYS, type McpKit, ORG, SERVERS, startMcpKit } from '../testing/mcp-kit.js';
+import {
+  type Controls,
+  KEYS,
+  type McpKit,
+  ORG,
+  SERVERS,
+  startMcpKit,
+  WALLET,
+} from '../testing/mcp-kit.js';
 
 const VALKEY_URL = process.env.INTEGRATION_VALKEY_URL;
 // Rule ids name the counters: a new run never meets the windows of the last one.
@@ -138,5 +147,88 @@ describe.skipIf(!VALKEY_URL)('per-tool limits and prices (card 38.6)', () => {
     const count = kit.usage.length;
     await kit.rpc(KEYS.ops, 'tools/call', { name: 'github__whoami', arguments: {} });
     expect(kit.usage.length).toBe(count);
+  });
+});
+
+describe.skipIf(!VALKEY_URL)('a call a guardrail blocks before it runs (card 39.3)', () => {
+  let kit: McpKit;
+  let redis: Redis;
+  const SECRET = 'sk-proj-AbCdEfGhIjKlMnOpQrStUvWx0123456789';
+  const upstreamCalls = async () =>
+    (await (await fetch(`${kit.mockRoot}/__mcp/calls`)).json()) as MockCall[];
+  /** Waits for a condition, failing at the deadline instead of after a fixed count. */
+  const until = async (check: () => Promise<boolean>, ms = 5_000) => {
+    const deadline = Date.now() + ms;
+    while (!(await check())) {
+      if (Date.now() > deadline) throw new Error('condition not met before the deadline');
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  };
+
+  beforeAll(async () => {
+    redis = new Redis(VALKEY_URL ?? '', { enableOfflineQueue: false, maxRetriesPerRequest: 0 });
+    await new Promise((resolve) => redis.once('ready', resolve));
+    await redis.del(walletKey(WALLET), walletHoldsKey(WALLET));
+    await redis.hset(walletKey(WALLET), 'balance', usdToUnits('1'), 'version', 1, 'held', 0);
+    kit = await startMcpKit(
+      {
+        toolLimits: [
+          { id: `guarded-${RUN}`, organizationId: ORG, tool: 'files__echo', priceUsd: '0.25' },
+        ],
+      },
+      { limiterRedis: redis },
+      {
+        guardrails: [
+          {
+            id: 'g-secret',
+            organizationId: ORG,
+            name: 'No secrets in tool arguments',
+            enabled: true,
+            stage: 'tool_call',
+            type: 'secret',
+            config: {},
+            action: 'block',
+          },
+        ],
+      },
+    );
+  });
+  afterAll(async () => {
+    await kit.close();
+    await redis.del(walletKey(WALLET), walletHoldsKey(WALLET));
+    redis.disconnect();
+  });
+
+  it('is denied, not charged, and its wallet reservation is released', async () => {
+    const before = (await upstreamCalls()).length;
+    const seen = kit.usage.length;
+    const res = await kit.rpc(KEYS.wallet, 'tools/call', {
+      name: 'files__echo',
+      arguments: { text: `deploy with ${SECRET}` },
+    });
+    // The client's model learns why; the server never saw the call.
+    expect(res.body?.result?.isError).toBe(true);
+    expect(res.body?.result?.content?.[0]?.text).toMatch(/No secrets in tool arguments/);
+    expect((await upstreamCalls()).length).toBe(before);
+    expect(kit.records.at(-1)).toMatchObject({
+      tool: 'echo',
+      status: 'denied',
+      errorMessage: 'blocked by guardrail policy g-secret',
+    });
+    expect(kit.records.at(-1)).not.toHaveProperty('costUsd');
+    expect(kit.usage.slice(seen).filter((e) => e.inboundApi === 'mcp.tool')).toEqual([]);
+    await until(async () => (await redis.hlen(walletHoldsKey(WALLET))) === 0);
+    expect(await redis.hget(walletKey(WALLET), 'held')).toBe('0');
+
+    // The same tool with clean arguments runs and is charged.
+    const ok = await kit.rpc(KEYS.wallet, 'tools/call', {
+      name: 'files__echo',
+      arguments: { text: 'clean' },
+    });
+    expect(ok.body?.result?.content?.[0]?.text).toBe('clean');
+    expect(kit.records.at(-1)).toMatchObject({ status: 'success', costUsd: '0.25000000' });
+    expect(kit.usage.slice(seen).filter((e) => e.inboundApi === 'mcp.tool')).toMatchObject([
+      { virtualKeyId: 'vk-wallet', walletId: WALLET, costUsd: '0.25000000' },
+    ]);
   });
 });

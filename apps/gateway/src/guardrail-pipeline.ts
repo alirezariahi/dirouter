@@ -350,6 +350,11 @@ export type McpToolGuard = (
     config: LoadedConfig;
     /** The tool as the client named it (`<server>__<tool>`). */
     tool: string;
+    /**
+     * Told when a policy blocks: at `tool_call` the call was not forwarded (the gateway refuses it
+     * without a charge), at `tool_result` the tool ran but its result is withheld.
+     */
+    blocked?: (block: { stage: 'tool_call' | 'tool_result'; policyId: string }) => void;
   },
   args: Record<string, unknown>,
   forward: (args: Record<string, unknown>) => Promise<unknown>,
@@ -445,7 +450,7 @@ function mcpResultRequest(result: Record<string, unknown>): {
  * learns the call was refused instead of reading what the tool returned.
  */
 export function mcpToolGuard(deps: ProxyDeps): McpToolGuard {
-  return async ({ req, key, config, tool }, args, forward) => {
+  return async ({ req, key, config, tool, blocked }, args, forward) => {
     const policies = policiesFor(config.snapshot.guardrails, key);
     const onCall = covers(policies, 'tool_call');
     const onResult = covers(policies, 'tool_result');
@@ -469,6 +474,7 @@ export function mcpToolGuard(deps: ProxyDeps): McpToolGuard {
       const guard = await runStage(ctx, 'tool_call', { response }, { tool });
       if (guard.blocked) {
         deps.metrics?.reject('guardrail', guard.blocked.policy.type);
+        blocked?.({ stage: 'tool_call', policyId: guard.blocked.policy.id });
         return blockedToolResult(guard.blocked.message);
       }
       if (guard.redactions > 0) forwarded = JSON.parse(part.arguments) as Record<string, unknown>;
@@ -479,6 +485,7 @@ export function mcpToolGuard(deps: ProxyDeps): McpToolGuard {
     const guard = await runStage(ctx, 'tool_result', { request }, { tool });
     if (guard.blocked) {
       deps.metrics?.reject('guardrail', guard.blocked.policy.type);
+      blocked?.({ stage: 'tool_result', policyId: guard.blocked.policy.id });
       return blockedToolResult(guard.blocked.message);
     }
     return guard.redactions > 0 ? writeBack() : result;

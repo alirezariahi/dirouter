@@ -22,7 +22,7 @@ import type { LoadedConfig } from '../config-store.js';
 import { ApprovalBroker } from './approval.js';
 import { maskArguments } from './mask.js';
 import { checkTool, deniedMessage, policyTrace } from './policy.js';
-import { type MeterPass, ToolMeter, type ToolMeterDeps } from './tool-limits.js';
+import { type CallOutcome, type MeterPass, ToolMeter, type ToolMeterDeps } from './tool-limits.js';
 import type { ToolTarget } from './toolset.js';
 import { McpUpstreamError } from './upstream.js';
 
@@ -58,10 +58,11 @@ export type GatePass =
       ok: true;
       fields: GateFields;
       /**
-       * Ends the call: `success`, `error` (the tool reported one) or `failed` (no answer from the
-       * server). Returns the fields it adds to the log entry (the price charged).
+       * Ends the call: `success`, `error` (the tool reported one), `failed` (no answer from the
+       * server) or `denied` (refused before it was forwarded: not charged). Returns the fields it
+       * adds to the log entry (the price charged).
        */
-      finish(outcome: 'success' | 'error' | 'failed'): GateFields;
+      finish(outcome: CallOutcome): GateFields;
     }
   | { ok: false; fields: GateFields; error: ToolGateError };
 
@@ -170,7 +171,7 @@ export class ToolGate {
       } finally {
         socket?.off('close', onClose);
       }
-      if (outcome.status !== 'approved') meter.finish('failed');
+      if (outcome.status !== 'approved') meter.finish('denied');
       if (outcome.id) fields.approvalId = outcome.id;
       if (outcome.status === 'unavailable')
         return refuse(fields, `Tool '${target.name}' needs an approval, which is unavailable`);

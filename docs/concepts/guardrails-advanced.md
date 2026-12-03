@@ -30,7 +30,7 @@ Every policy type applies to the tool stages (card 39.3). `json_schema` only che
 
 **Tool results.** In chat, a `tool_result` policy checks only the tool messages (OpenAI `role: tool`, Anthropic `tool_result` blocks); the user's own message is not its business. A blocked tool result refuses the request before routing. A `request` policy still checks tool results as well, as before.
 
-**MCP gateway.** On `tools/call` the arguments go through `tool_call` before they are forwarded and the result goes through `tool_result` before it is returned. The result's text items, the text of embedded resources and every string in `structuredContent` are checked. A blocked call or result comes back as a tool error result (`isError: true`) with the policy's message, so the client's model learns the call was refused instead of reading what the tool returned. A blocked call is never forwarded.
+**MCP gateway.** On `tools/call` the arguments go through `tool_call` before they are forwarded and the result goes through `tool_result` before it is returned. The result's text items, the text of embedded resources and every string in `structuredContent` are checked. A blocked call or result comes back as a tool error result (`isError: true`) with the policy's message, so the client's model learns the call was refused instead of reading what the tool returned. A blocked call is never forwarded: the call log records it as `denied` with the policy id, and a priced tool is not charged (its wallet reservation is released).
 
 ## External services (`external`)
 

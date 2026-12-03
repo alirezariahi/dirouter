@@ -11,7 +11,9 @@
  *   (`inboundApi` `mcp.tool`, `requestedModel` `mcp:<server>__<tool>`). The worker writes it to the
  *   request log and the usage ledger and posts the charge to the wallet ledger, so tool costs show
  *   in analytics and count in budgets. A call that never got an answer from its server is not
- *   charged; one the tool itself reported as an error is (the work was done).
+ *   charged; one the tool itself reported as an error is (the work was done). A call refused
+ *   before it was forwarded (an approver said no, a guardrail blocked its arguments) is `denied`:
+ *   its slots, budget admission and wallet reservation are released and nothing is published.
  */
 import {
   type ConfigSnapshot,
@@ -47,10 +49,16 @@ export interface MeterRefusal {
   headers: Record<string, string>;
 }
 
+/**
+ * How a call ended: `success`, `error` (the tool reported one), `failed` (no answer from the
+ * server) or `denied` (refused before it was forwarded).
+ */
+export type CallOutcome = 'success' | 'error' | 'failed' | 'denied';
+
 export interface MeterPass {
   ok: true;
   /** Ends the call: releases its slots and, for a priced tool, charges it. Returns the price. */
-  finish(outcome: 'success' | 'error' | 'failed'): string | undefined;
+  finish(outcome: CallOutcome): string | undefined;
 }
 
 /** How specific a limit is, for picking the price: a key's own first, then the exact tool. */
@@ -176,6 +184,12 @@ export class ToolMeter {
         if (done) return undefined;
         done = true;
         slots?.release();
+        if (outcome === 'denied') {
+          // Never forwarded: nothing to charge or publish, the reservation is given back.
+          if (walletId) deps.wallets?.settle(walletId, requestId, '0');
+          admitted.cancel();
+          return undefined;
+        }
         const charged = outcome === 'failed' ? 0n : price;
         const costUsd = formatUsd(charged);
         const event: UsageEvent = {
