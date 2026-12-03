@@ -28,6 +28,7 @@ claude mcp add --transport http dirouter https://api.example.com/mcp \
 - **Log of every call:** organization, project, key, server, tool, masked arguments, outcome (`success`, `error`, `denied`) and latency. `resources/read` is logged as tool `resource:<uri>` and `prompts/get` as `prompt:<name>`. Masking happens in the gateway: keys such as password, token, secret, api_key, authorization and cookie become `***`, and long strings (over 200 characters), arrays and deep values are cut. Records go to the `mcp-calls` queue and the worker writes them to `mcp_tool_calls` (idempotent). Retention is `MCP_CALL_RETENTION_DAYS` days (default 90).
 - **Identity forwarding:** with `forwardIdentity`, the headers `X-DiRouter-Organization-Id`, `X-DiRouter-Project-Id`, `X-DiRouter-Key-Id` and, when present, `X-DiRouter-User` (from the client request) go to the MCP server. They are not signed, so the MCP server should trust them only if nothing but the gateway can reach it.
 - The endpoint is stateless: no session is issued, and `GET` and `DELETE` get 405.
+- **Tool controls** (epic 38): virtual servers with curated toolsets at `/mcp/v/<slug>`, tool access policies with a log-only mode, human approval of sensitive calls, and per-tool limits and prices. See [MCP tool controls](tool-controls.md).
 
 ## Upstream servers
 

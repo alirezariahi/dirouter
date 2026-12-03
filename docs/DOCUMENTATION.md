@@ -13,6 +13,7 @@ All documentation is in English. Detailed guides live in `code/docs/`. See the [
 - Sprint 6 billing: [auto-recharge and the low-balance alert](auto-recharge.md), [payment gateways](payment-gateways.md), [toman pricing and the automatic exchange rate](exchange-rates.md), [legal details and official top-up invoices](official-invoices.md)
 - Sprint 7 guardrails: [external services, custom webhook, tool-call and tool-result stages, platform baseline and monitor mode, hit statistics, judge and topic policies](concepts/guardrails-advanced.md)
 - Sprint 7 cache and context: [cache control and purge](gateway/cache-control.md), [provider-side context editing](gateway/context-editing.md), [context overflow: truncation and summary](gateway/context-overflow.md)
+- Sprint 7 MCP: [MCP tool controls](mcp/tool-controls.md) — virtual servers and toolsets, tool access policies with a log-only mode, human approval of sensitive calls, per-tool limits and prices
 - [Sales operator guide](sales-operator-guide.md) — packages, coupons, referral terms, refunds, the exchange rate, gateways, official invoices and the BYOK fee; the sprint 6 end-to-end flows are in `scripts/e2e/sprint-6.mjs`
 - [Operational runbook](runbook.md) — symptoms, diagnosis, action, and verification for service incidents
 - [Contribution guide](../CONTRIBUTING.md)
