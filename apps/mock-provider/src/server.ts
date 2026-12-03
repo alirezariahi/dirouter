@@ -280,9 +280,10 @@ export function buildServer(options: MockServerOptions = {}) {
     // OpenAI reports the tier it used (card 31.5): the requested one, `auto` meaning `default`.
     const serviceTier =
       body.service_tier && body.service_tier !== 'auto' ? body.service_tier : 'default';
-    // Classifier models used by guardrails (cards 23.2 and 23.3) answer deterministically.
+    // Classifier models used by guardrails (cards 23.2 and 23.3) answer deterministically, unless
+    // the request's directives set the answer text themselves (a judge that misbehaves).
     const verdict = classifierAnswer(model, body.messages);
-    if (verdict !== undefined) s.text = verdict;
+    if (verdict !== undefined && s.text === defaults.text) s.text = verdict;
     // A `web_search` function tool (card 30.8): search first, then answer citing the results.
     const web = webSearchTurn(body.tools, body.messages);
     if (web?.answer !== undefined) s.text = web.answer;

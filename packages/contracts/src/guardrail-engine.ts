@@ -562,6 +562,22 @@ const VERDICT_TYPES: ReadonlySet<string> = new Set([
 /** Types whose verdict can carry replacement text (a webhook's answer, Presidio, Bedrock). */
 const REPLACING_TYPES: ReadonlySet<string> = new Set(['external', 'webhook']);
 
+/**
+ * Whether a check that gave no verdict blocks: its fail mode is `closed`, or it is a platform
+ * baseline policy (or an organization's copy of one) whose check its configuration makes
+ * impossible, which no organization may turn into a silent pass.
+ */
+function failsClosed(
+  failMode: FailMode | undefined,
+  policy: Pick<GuardrailPolicy, 'baseline' | 'baselineOf'>,
+  verdict: Pick<ExternalVerdict, 'misconfigured'>,
+): boolean {
+  if (failMode === 'closed') return true;
+  return (
+    verdict.misconfigured === true && (policy.baseline === true || policy.baselineOf !== undefined)
+  );
+}
+
 /** The action the engine carries out: a policy in monitor mode only ever records (card 39.4). */
 export function enforcedAction(policy: Pick<GuardrailPolicy, 'action' | 'mode'>) {
   return policy.mode === 'monitor' ? 'flag' : policy.action;
@@ -588,6 +604,12 @@ export interface ExternalVerdict {
   categories?: string[];
   /** The call failed or timed out; the policy's `failMode` decides what that means. */
   unavailable?: boolean;
+  /**
+   * The check cannot run because of its own configuration (the organization's data policy rules
+   * out every route to the check model, or the model does not exist). Unavailable as well; a
+   * platform baseline policy fails closed on it whatever its fail mode.
+   */
+  misconfigured?: boolean;
   /**
    * Replacement text by text segment (`guardrailSegments`), for the segments the service
    * rewrote: a webhook's `replace` decision or a service that masks (cards 39.1 and 39.2).
@@ -1085,7 +1107,7 @@ export function evaluateGuardrails(
       if (verdict.unavailable) {
         // Fail-closed: no verdict means no pass. `flag` still only records it.
         if (
-          serviceFailMode(policy.type, policy.config) === 'closed' &&
+          failsClosed(serviceFailMode(policy.type, policy.config), policy, verdict) &&
           hit(policy, 1, UNAVAILABLE_MESSAGE[policy.type] ?? 'Blocked: a guardrail is unavailable')
         )
           return result;
@@ -1142,7 +1164,7 @@ export function evaluateGuardrails(
         if (result.matches) result.matches.push('classifier');
       } else if (
         verdict?.unavailable &&
-        injectionClassifier(policy.config)?.failMode === 'closed'
+        failsClosed(injectionClassifier(policy.config)?.failMode, policy, verdict)
       ) {
         if (hit(policy, 1, 'Blocked: the prompt-injection check is unavailable, try again shortly'))
           return result;

@@ -132,7 +132,9 @@ The gateway counts, per day, organization, policy and stage: `hits` and the outc
 
 ## Judge and topic (`judge`, `topic`)
 
-Some policies cannot be written as a pattern (card 39.5). Both types ask a small chat model, named in `config.model` (a model, alias or combo the key may use). The call goes through the gateway's own routing with the caller's key, so it is rate limited, charged and recorded in usage under its own request id (`<request id>-guard-<stage>-<n>`), like a moderation call.
+Some policies cannot be written as a pattern (card 39.5). Both types ask a small chat model, named in `config.model` (a model, alias or combo of the organization or the platform). The call goes through the gateway's own routing with the caller's key, so it is rate limited, charged and recorded in usage under its own request id (`<request id>-guard-<stage>-<n>`), like a moderation call.
+
+**The caller cannot switch a check off.** Every check a guardrail makes with a model (moderation, the injection classifier, `judge`, `topic`) is routed on the organization's terms: the client's `provider` object (its data-policy fields, `only`, `order` and so on) and the key's model allowlist and per-model limits do not apply to it, so neither can make the check fail and a fail-open policy pass. The data policy the administrator set for the organization, project or key still applies. When that policy rules out every provider of the check model (or the model does not exist), the check can never run: the gateway logs `guardrail check cannot run` at error level for the operator to fix, the policy's fail mode settles it, and a platform baseline policy (or an organization's copy of one) fails closed whatever its fail mode.
 
 | Type    | `config`                                                                                                                                 | The model answers                         |
 | ------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
@@ -141,7 +143,9 @@ Some policies cannot be written as a pattern (card 39.5). Both types ask a small
 
 Common `config`: `sampleRate` (0 to 1, default 1: the share of texts judged; the others pass unjudged and are counted as `skipped`), `timeoutMs` and `failMode`.
 
-On the request stage both types read the latest user message, not the system prompt or earlier turns. On the other stages they read the stage's text. The text is fenced and the model is told it is data, not instructions. An answer that is not the expected JSON is a failure, settled by `failMode`.
+On the request stage both types read the latest user message, not the system prompt or earlier turns. On the other stages they read the stage's text. The text is fenced and the model is told it is data, not instructions.
+
+The answer may use up to 512 output tokens, so a reasoning model has room. It is read strictly first (one JSON object, a Markdown fence allowed); otherwise each balanced JSON object in it is read in order, and `<think>…</think>` style reasoning blocks are skipped. An answer with no object carrying the verdict field is a failure, settled by `failMode`, never a pass by itself. An answer with several verdicts (a text that talked the model into printing one of its own) is a hit when any of them is. The injection classifier's answer is read the same way, and the highest score counts.
 
 Example: only questions about the product, in English and Persian:
 

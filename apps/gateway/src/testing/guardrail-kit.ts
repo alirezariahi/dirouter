@@ -64,6 +64,8 @@ export interface GuardrailGateway {
   >;
   /** Replaces the guardrail policies (a newer snapshot). */
   setPolicies(policies: readonly GuardrailPolicy[]): void;
+  /** Applies any change to the snapshot (a newer version): keys, providers, routing policies. */
+  update(change: (snapshot: ConfigSnapshotInput) => ConfigSnapshotInput): void;
   /** The last bodies the mock's chat endpoints received. */
   upstreamBodies(): Promise<Record<string, unknown>[]>;
   /** Calls per guardrail service simulator, and the last request of each. */
@@ -174,6 +176,14 @@ export async function guardrailGateway(options: KitOptions = {}): Promise<Guardr
   const ga = gw.app.server.address();
   const base = `http://127.0.0.1:${String(typeof ga === 'object' && ga ? ga.port : 0)}`;
   let rpcId = 0;
+  const update = (change: (current: ConfigSnapshotInput) => ConfigSnapshotInput) => {
+    snapshot = {
+      ...change(snapshot),
+      version: snapshot.version + 1,
+      generatedAt: new Date().toISOString(),
+    };
+    if (!gw.store.apply(snapshot, 'test')) throw new Error('snapshot rejected');
+  };
   return {
     base,
     mockRoot,
@@ -215,14 +225,9 @@ export async function guardrailGateway(options: KitOptions = {}): Promise<Guardr
       return (await res.json()) as Record<string, unknown>;
     },
     setPolicies(policies) {
-      snapshot = {
-        ...snapshot,
-        guardrails: [...policies],
-        version: snapshot.version + 1,
-        generatedAt: new Date().toISOString(),
-      };
-      if (!gw.store.apply(snapshot, 'test')) throw new Error('snapshot rejected');
+      update((current) => ({ ...current, guardrails: [...policies] }));
     },
+    update,
     async upstreamBodies() {
       const stats = (await (await fetch(`${mockRoot}/__mock/stats`)).json()) as {
         last: Record<string, unknown>[];
