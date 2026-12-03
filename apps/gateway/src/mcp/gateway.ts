@@ -14,8 +14,13 @@
  *   the key allowlist by name; resources need the whole server (`<server>__*`, `*` or no list).
  * - An upstream protected by OAuth 2.1 is reached with the organization's shared credential;
  *   tokens are discovered, obtained and renewed by `McpOAuthSession`.
+ * - Protocol versions (card 38.3, protocol.ts): modern clients (2026-07-28) send their version and
+ *   capabilities on every request; legacy clients (2025-11-25 down to 2024-11-05) initialize.
+ *   Elicitation, sampling and roots requests of upstream servers reach the caller in whichever
+ *   form it speaks (elicitation.ts).
  *
- * The endpoint is stateless: no session id is issued, every POST stands alone.
+ * The endpoint is stateless: every POST stands alone. A legacy client's session id only carries
+ * what its handshake negotiated, sealed with MASTER_KEY.
  */
 import { randomUUID } from 'node:crypto';
 
@@ -42,15 +47,51 @@ import type { WalletGuard } from '../wallet-guard.js';
 import type { ConfigStore, LoadedConfig } from '../config-store.js';
 import type { McpToolGuard } from '../guardrail-pipeline.js';
 import { tenantFetch } from '../upstream.js';
+import {
+  type CallContext,
+  currentCall,
+  fromInputResponses,
+  InputRelay,
+  type Outcome,
+  openState,
+  PendingCall,
+  RelayedError,
+  runInCall,
+  sealState,
+  SseClientChannel,
+} from './elicitation.js';
 import { maskArguments } from './mask.js';
 import { McpOAuthSession } from './oauth.js';
 import { listedByPolicy } from './policy.js';
 import { type GateFields, gateHttpAnswer, ToolGate } from './tool-gate.js';
 import { listVirtualTools, resolveTool, toolsetOnly, virtualServerOf } from './toolset.js';
-import { CLIENT_PROTOCOL, McpUpstream, McpUpstreamError } from './upstream.js';
+import {
+  checkParamHeaders,
+  clientProtocol,
+  type ClientProtocol,
+  discoverResult,
+  errorStatus,
+  ERRORS,
+  finishErrorCode,
+  finishResult,
+  legacyVersionFor,
+  nameOf,
+  paramHeaders,
+  ProtocolError,
+  sealSession,
+  SERVER_INFO,
+  withoutInvalidTools,
+} from './protocol.js';
+import { McpUpstream, McpUpstreamError } from './upstream.js';
 
-const SUPPORTED_PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const TOOL_CACHE_MS = 60_000;
+const CAPABILITIES = {
+  tools: { listChanged: false },
+  resources: { listChanged: false, subscribe: false },
+  prompts: { listChanged: false },
+};
+const INSTRUCTIONS =
+  'Tools and prompts of the MCP servers registered in DiRouter are named <server>__<name>; their resource URIs are <server>+<uri>.';
 
 interface JsonRpcRequest {
   jsonrpc?: string;
@@ -78,11 +119,15 @@ type Item = Record<string, unknown> & { name?: string };
 
 type McpServer = McpServerConfig & { transport: 'streamable-http' | 'sse' };
 
-const rpcError = (id: JsonRpcRequest['id'], code: number, message: string) => ({
+const rpcError = (id: JsonRpcRequest['id'], code: number, message: string, data?: unknown) => ({
   jsonrpc: '2.0' as const,
   id: id ?? null,
-  error: { code, message },
+  error: { code, message, ...(data !== undefined ? { data } : {}) },
 });
+
+type Answer = ReturnType<typeof rpcError> | { jsonrpc: string; id: unknown; result: unknown };
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 export interface McpGatewayOptions {
   store: ConfigStore;
@@ -93,7 +138,10 @@ export interface McpGatewayOptions {
   record?: (call: McpCallRecord) => void;
   /** Encrypts the OAuth tokens shared through Valkey. */
   keyring: Keyring;
-  /** Shares OAuth tokens between replicas (card 28.1); without it each replica keeps its own. */
+  /**
+   * Shares OAuth tokens between replicas (card 28.1) and relays elicitation answers to the replica
+   * that waits for them (card 38.3); without it each replica keeps its own.
+   */
   redis?: Redis | undefined;
   /** Guardrails on tool-call arguments and tool results (card 39.3), around the upstream call. */
   guardTools?: McpToolGuard | undefined;
@@ -114,16 +162,28 @@ export class McpGateway {
     { fingerprint: string; client: McpUpstream; oauth?: McpOAuthSession }
   >();
   readonly #lists = new Map<string, { fingerprint: string; until: number; items: Item[] }>();
+  readonly #oauthConfigs = new Map<string, McpOAuthConfig>();
+  readonly #relay: InputRelay;
   readonly stats = { requests: 0, calls: 0, denied: 0, upstreamErrors: 0 };
   /** Policies and approvals on tool calls (epic 38). */
   readonly #gate = new ToolGate(() => this.options);
 
-  constructor(private readonly options: McpGatewayOptions) {}
+  constructor(private readonly options: McpGatewayOptions) {
+    this.#relay = new InputRelay({
+      instance: options.instance,
+      logger: options.logger,
+      redis: options.redis,
+      describe: describeError,
+    });
+    // Subscribed up front so a retry or an answer from another replica finds this one.
+    void this.#relay.start();
+  }
 
   /** Closes upstream connections (the HTTP+SSE transport keeps a stream open). */
   close(): void {
     for (const { client } of this.#upstreams.values()) client.reset();
     this.#upstreams.clear();
+    this.#relay.close();
   }
 
   async handle(req: FastifyRequest, reply: FastifyReply): Promise<void> {
@@ -151,18 +211,241 @@ export class McpGateway {
     const batch = Array.isArray(req.body);
     const messages = (batch ? req.body : [req.body]) as JsonRpcRequest[];
     const answers = (
-      await Promise.all(messages.map((m) => this.#dispatch(config, key, m, req)))
+      await Promise.all(messages.map((m) => this.#answer(config, key, m, req, reply, batch)))
     ).filter((a) => a !== undefined);
     if (answers.length === 0) {
       await reply.status(202).send();
       return;
     }
+    const single = answers[0];
+    // The call asked the caller something on an SSE stream: the answer ends that stream.
+    if (!batch && single?.channel?.streaming) {
+      single.channel.finish(single.body);
+      return;
+    }
     // A call refused by a tool's rate limit (card 38.6) is a 429 when it was sent alone.
     const http = batch ? undefined : gateHttpAnswer(req);
     await reply
-      .status(http?.status ?? 200)
+      .status(batch ? 200 : (http?.status ?? single?.status ?? 200))
       .headers(http?.headers ?? {})
-      .send(batch ? answers : answers[0]);
+      .send(batch ? answers.map((a) => a.body) : single?.body);
+  }
+
+  /**
+   * One message of a POST (card 38.3): its protocol era and metadata checked, dispatched in its
+   * call context, and its answer finished for that era.
+   */
+  async #answer(
+    config: LoadedConfig,
+    key: VirtualKeyConfig,
+    message: JsonRpcRequest,
+    req: FastifyRequest,
+    reply: FastifyReply,
+    batch: boolean,
+  ): Promise<{ status: number; body: Answer; channel?: SseClientChannel } | undefined> {
+    // A legacy client's answer to a request the gateway relayed (elicitation, sampling, roots).
+    const response = message as JsonRpcRequest & { result?: unknown; error?: unknown };
+    if (
+      isRecord(response) &&
+      response.method === undefined &&
+      typeof response.id === 'string' &&
+      ('result' in response || 'error' in response)
+    ) {
+      const answer = isRecord(response.result)
+        ? { result: response.result }
+        : {
+            error: isRecord(response.error)
+              ? {
+                  code: typeof response.error.code === 'number' ? response.error.code : -32603,
+                  message:
+                    typeof response.error.message === 'string' ? response.error.message : 'error',
+                }
+              : { code: -32603, message: 'error' },
+          };
+      await this.#relay.deliver(response.id, key.id, answer);
+      return undefined;
+    }
+    let protocol: ClientProtocol;
+    try {
+      protocol = clientProtocol(
+        isRecord(message) ? message : {},
+        req.headers,
+        this.options.keyring,
+        key.id,
+      );
+      if (protocol.era === 'modern' && batch)
+        throw new ProtocolError(400, ERRORS.invalidRequest, 'JSON-RPC batches are not supported');
+      if (protocol.era === 'modern' && message.method === 'tools/call')
+        this.#checkParamHeaders(config, key, message, req);
+    } catch (error) {
+      if (!(error instanceof ProtocolError)) throw error;
+      return {
+        status: error.status,
+        body: rpcError(
+          isRecord(message) ? (message as JsonRpcRequest).id : null,
+          error.code,
+          error.message,
+          error.data,
+        ),
+      };
+    }
+    const channel =
+      protocol.era === 'legacy' && !batch
+        ? new SseClientChannel(reply, this.#relay, key.id, {})
+        : undefined;
+    const context: CallContext = {
+      protocol,
+      ask: channel?.ask,
+      passThroughInput: protocol.era === 'modern',
+    };
+    const answer = await runInCall(context, () => this.#dispatch(config, key, message, req));
+    if (!answer) return undefined;
+    if ('result' in answer) {
+      let result = finishResult(protocol, message.method ?? '', answer.result);
+      if (message.method === 'tools/list' && Array.isArray(result.tools))
+        result = { ...result, tools: withoutInvalidTools(result.tools as Tool[]) };
+      if (message.method === 'initialize' && protocol.era === 'legacy' && !channel?.streaming)
+        void reply.header(
+          'mcp-session-id',
+          sealSession(
+            this.options.keyring,
+            key.id,
+            String(result.protocolVersion),
+            message.params?.capabilities,
+          ),
+        );
+      return { status: 200, body: { ...answer, result }, ...(channel ? { channel } : {}) };
+    }
+    const code = finishErrorCode(protocol, answer.error.code);
+    return {
+      status: errorStatus(protocol, code),
+      body: { ...answer, error: { ...answer.error, code } },
+      ...(channel ? { channel } : {}),
+    };
+  }
+
+  /** A modern `tools/call` must mirror the tool's `x-mcp-header` arguments (when the tool is known). */
+  #checkParamHeaders(
+    config: LoadedConfig,
+    key: VirtualKeyConfig,
+    message: JsonRpcRequest,
+    req: FastifyRequest,
+  ): void {
+    const name = typeof message.params?.name === 'string' ? message.params.name : '';
+    const split = name.indexOf(MCP_TOOL_SEPARATOR);
+    if (split <= 0) return;
+    const server = this.#servers(config, key.organizationId).find(
+      (s) => s.slug === name.slice(0, split),
+    );
+    if (!server) return;
+    const tool = name.slice(split + MCP_TOOL_SEPARATOR.length);
+    const listed = this.#lists
+      .get(this.#listKey(config, server, 'tools/list'))
+      ?.items.find((item) => item.name === tool);
+    if (!listed) return;
+    const check = paramHeaders(listed.inputSchema);
+    if (!check.ok) return;
+    const args = isRecord(message.params?.arguments) ? message.params.arguments : {};
+    checkParamHeaders(check.headers, args, req.headers);
+  }
+
+  /**
+   * MRTR (card 38.3) around a call that may need the caller's input. A modern caller's retry
+   * either resumes a call held open here (or on another replica), or carries a modern upstream's
+   * state back to it. Every `requestState` the caller gets is sealed to its key and request.
+   */
+  async #interactive(key: VirtualKeyConfig, message: JsonRpcRequest, run: () => Promise<unknown>) {
+    const context = currentCall();
+    if (context?.protocol.era !== 'modern') return run();
+    const method = message.method ?? '';
+    const bind = { keyId: key.id, method, name: nameOf(method, message.params) };
+    const raw = message.params?.requestState;
+    if (typeof raw === 'string') {
+      const state = openState(this.options.keyring, raw, bind);
+      if (!state)
+        throw new ToolError(
+          ERRORS.invalidParams,
+          'requestState is invalid or expired; send the request again without it',
+        );
+      const answers = fromInputResponses(message.params?.inputResponses);
+      if (state.t === 'held')
+        return this.#settle(
+          await this.#relay.resume(state.node, state.x, key.id, answers),
+          bind,
+          undefined,
+          state.node,
+        );
+      if (state.t === 'up')
+        context.retry = { inputResponses: message.params?.inputResponses, requestState: state.u };
+    }
+    const call = new PendingCall((ask) => {
+      context.ask = ask;
+      return run();
+    });
+    return this.#settle(await call.next(), bind, call, this.#relay.node);
+  }
+
+  /** What a modern caller gets for an outcome: the result, or `input_required` with sealed state. */
+  #settle(
+    outcome: Outcome,
+    bind: { keyId: string; method: string; name: string },
+    call: PendingCall | undefined,
+    node: string,
+  ): unknown {
+    const keyring = this.options.keyring;
+    if (outcome.kind === 'input') {
+      const x = outcome.x ?? (call ? this.#relay.hold(call, bind.keyId) : '');
+      return {
+        resultType: 'input_required',
+        inputRequests: outcome.requests,
+        requestState: sealState(keyring, { t: 'held', node, x }, bind),
+      };
+    }
+    if (outcome.kind === 'error') {
+      const error = outcome.error;
+      // A URL the user must open first (2025-11-25 servers): the modern form is an
+      // `input_required` URL elicitation; the retry runs the request again.
+      if (
+        (error instanceof McpUpstreamError || error instanceof RelayedError) &&
+        error.code === ERRORS.urlElicitationRequired
+      ) {
+        const elicitations =
+          isRecord(error.data) && Array.isArray(error.data.elicitations)
+            ? (error.data.elicitations as Record<string, unknown>[])
+            : [];
+        const caps = currentCall()?.protocol.capabilities;
+        if (elicitations.length > 0 && isRecord(caps?.elicitation) && 'url' in caps.elicitation)
+          return {
+            resultType: 'input_required',
+            inputRequests: Object.fromEntries(
+              elicitations.map((e, i) => {
+                const { elicitationId: _unused, ...params } = e;
+                return [`url_${String(i)}`, { method: 'elicitation/create', params }];
+              }),
+            ),
+            requestState: sealState(keyring, { t: 'again' }, bind),
+          };
+        throw new ToolError(ERRORS.missingCapability, error.message, {
+          requiredCapabilities: { elicitation: { url: {} } },
+        });
+      }
+      throw error;
+    }
+    const value = outcome.value;
+    // A modern upstream's own `input_required`, passed through with its state sealed.
+    if (isRecord(value) && value.resultType === 'input_required')
+      return {
+        ...value,
+        requestState: sealState(
+          keyring,
+          {
+            t: 'up',
+            ...(typeof value.requestState === 'string' ? { u: value.requestState } : {}),
+          },
+          bind,
+        ),
+      };
+    return value;
   }
 
   async #dispatch(
@@ -182,36 +465,38 @@ export class McpGateway {
     const id = message.id;
     // A virtual server (card 38.2) is a toolset: no resources or prompts.
     const toolsetAnswer = toolsetOnly(req, message.method, id);
-    if (toolsetAnswer) return toolsetAnswer;
+    // Shaped like any answer of this gateway: a result, or an error with code and message.
+    if (toolsetAnswer) return toolsetAnswer as Answer;
     try {
       switch (message.method) {
-        case 'initialize': {
-          const requested = message.params?.protocolVersion;
+        case 'initialize':
           return {
             jsonrpc: '2.0',
             id,
             result: {
-              protocolVersion:
-                typeof requested === 'string' && SUPPORTED_PROTOCOLS.includes(requested)
-                  ? requested
-                  : CLIENT_PROTOCOL,
-              capabilities: {
-                tools: { listChanged: false },
-                resources: { listChanged: false, subscribe: false },
-                prompts: { listChanged: false },
-              },
-              serverInfo: { name: 'DiRouter MCP gateway', version: '1.1.0' },
-              instructions:
-                'Tools and prompts of the MCP servers registered in DiRouter are named <server>__<name>; their resource URIs are <server>+<uri>.',
+              protocolVersion: legacyVersionFor(message.params?.protocolVersion),
+              capabilities: CAPABILITIES,
+              serverInfo: SERVER_INFO,
+              instructions: INSTRUCTIONS,
             },
           };
-        }
+        case 'server/discover':
+          return { jsonrpc: '2.0', id, result: discoverResult(CAPABILITIES, INSTRUCTIONS) };
         case 'ping':
+          // Removed in 2026-07-28.
+          if (currentCall()?.protocol.era === 'modern')
+            return rpcError(id, -32601, 'Method not found: ping');
           return { jsonrpc: '2.0', id, result: {} };
         case 'tools/list':
           return { jsonrpc: '2.0', id, result: { tools: await this.#listTools(config, key, req) } };
         case 'tools/call':
-          return { jsonrpc: '2.0', id, result: await this.#callTool(config, key, message, req) };
+          return {
+            jsonrpc: '2.0',
+            id,
+            result: await this.#interactive(key, message, () =>
+              this.#callTool(config, key, message, req),
+            ),
+          };
         case 'resources/list':
         case 'resources/templates/list':
         case 'prompts/list':
@@ -221,15 +506,31 @@ export class McpGateway {
             result: { [LISTS[message.method]]: await this.#listOther(config, key, message.method) },
           };
         case 'resources/read':
-          return { jsonrpc: '2.0', id, result: await this.#read(config, key, message, req) };
+          return {
+            jsonrpc: '2.0',
+            id,
+            result: await this.#interactive(key, message, () =>
+              this.#read(config, key, message, req),
+            ),
+          };
         case 'prompts/get':
-          return { jsonrpc: '2.0', id, result: await this.#getPrompt(config, key, message, req) };
+          return {
+            jsonrpc: '2.0',
+            id,
+            result: await this.#interactive(key, message, () =>
+              this.#getPrompt(config, key, message, req),
+            ),
+          };
         default:
           return rpcError(id, -32601, `Method not found: ${message.method}`);
       }
     } catch (error) {
-      if (error instanceof McpUpstreamError) return rpcError(id, error.code, error.message);
-      if (error instanceof ToolError) return rpcError(id, error.code, error.message);
+      if (
+        error instanceof McpUpstreamError ||
+        error instanceof ToolError ||
+        error instanceof RelayedError
+      )
+        return rpcError(id, error.code, error.message, error.data);
       this.options.logger.error({ err: error }, 'MCP gateway error');
       return rpcError(id, -32603, 'Internal error');
     }
@@ -243,6 +544,24 @@ export class McpGateway {
     );
   }
 
+  /** The server's OAuth credential, parsed once per ciphertext. */
+  #oauthConfig(config: LoadedConfig, server: McpServer): McpOAuthConfig | undefined {
+    if (!server.oauth) return undefined;
+    let parsed = this.#oauthConfigs.get(server.oauth);
+    if (!parsed) {
+      parsed = McpOAuthConfig.parse(
+        JSON.parse(config.secret(`mcp-oauth:${server.id}`, server.oauth)),
+      );
+      if (this.#oauthConfigs.size > 500) this.#oauthConfigs.clear();
+      this.#oauthConfigs.set(server.oauth, parsed);
+    }
+    return parsed;
+  }
+
+  #listKey(_config: LoadedConfig, server: McpServer, method: ListMethod): string {
+    return `${server.id}|${method}`;
+  }
+
   /** One client per server, rebuilt when its address, transport or headers change. */
   #upstream(config: LoadedConfig, server: McpServer): McpUpstream {
     const fingerprint = `${server.transport}|${server.url}|${server.headers ?? ''}|${server.oauth ?? ''}|${String(server.timeoutMs)}`;
@@ -252,21 +571,22 @@ export class McpGateway {
     const headers = server.headers
       ? (JSON.parse(config.secret(`mcp:${server.id}`, server.headers)) as Record<string, string>)
       : {};
-    const oauthJson = server.oauth && config.secret(`mcp-oauth:${server.id}`, server.oauth);
-    const oauth = oauthJson
-      ? new McpOAuthSession({
-          serverId: server.id,
-          url: server.url,
-          config: McpOAuthConfig.parse(JSON.parse(oauthJson)),
-          // The plaintext, so replicas (and a re-encrypted snapshot) share one cache.
-          fingerprint: oauthJson,
-          timeoutMs: Math.min(server.timeoutMs, 30_000),
-          fetchImpl: tenantFetch(server.organizationId),
-          keyring: this.options.keyring,
-          logger: this.options.logger,
-          redis: this.options.redis,
-        })
-      : undefined;
+    const oauthConfig = this.#oauthConfig(config, server);
+    const oauth =
+      oauthConfig && server.oauth
+        ? new McpOAuthSession({
+            serverId: server.id,
+            url: server.url,
+            config: oauthConfig,
+            // The plaintext, so replicas (and a re-encrypted snapshot) share one cache.
+            fingerprint: config.secret(`mcp-oauth:${server.id}`, server.oauth),
+            timeoutMs: Math.min(server.timeoutMs, 30_000),
+            fetchImpl: tenantFetch(server.organizationId),
+            keyring: this.options.keyring,
+            logger: this.options.logger,
+            redis: this.options.redis,
+          })
+        : undefined;
     const client = new McpUpstream(
       {
         url: server.url,
@@ -290,7 +610,7 @@ export class McpGateway {
   /** Everything one server lists for `method`, following pagination; cached for a minute. */
   async #serverList(config: LoadedConfig, server: McpServer, method: ListMethod): Promise<Item[]> {
     const fingerprint = `${server.url}|${server.transport}|${server.headers ?? ''}|${server.oauth ?? ''}`;
-    const cacheKey = `${server.id}|${method}`;
+    const cacheKey = this.#listKey(config, server, method);
     const cached = this.#lists.get(cacheKey);
     if (cached?.fingerprint === fingerprint && cached.until > Date.now()) return cached.items;
     const client = this.#upstream(config, server);
@@ -622,7 +942,23 @@ class ToolError extends Error {
   constructor(
     readonly code: number,
     message: string,
+    readonly data?: unknown,
   ) {
     super(message);
   }
+}
+
+/** An error as a JSON-RPC code and message, for a caller on another replica. */
+function describeError(error: unknown): { code: number; message: string; data?: unknown } {
+  if (
+    error instanceof McpUpstreamError ||
+    error instanceof ToolError ||
+    error instanceof RelayedError
+  )
+    return {
+      code: error.code,
+      message: error.message,
+      ...(error.data !== undefined ? { data: error.data } : {}),
+    };
+  return { code: -32603, message: 'Internal error' };
 }
