@@ -27,11 +27,13 @@ Members open **My connections** (portal: `/app/connections`; dashboard: the MCP 
 | method and path                                           | permission  | what it does                                             |
 | --------------------------------------------------------- | ----------- | -------------------------------------------------------- |
 | `GET /orgs/:org/mcp/connections`                          | `mcp:read`  | per-user servers and the caller's own connection to each |
-| `POST /orgs/:org/mcp/connections/:server/authorize`       | `mcp:read`  | `{redirectUri}` → `{authorizationUrl, state}`            |
+| `POST /orgs/:org/mcp/connections/:server/authorize`       | `mcp:read`  | `{redirectUri}` → `{authorizationUrl, state}` (1)        |
 | `POST /orgs/:org/mcp/connections/:server/callback`        | `mcp:read`  | `{code, state, iss?}` → the connection                   |
 | `DELETE /orgs/:org/mcp/connections/:server`               | `mcp:read`  | revokes the caller's own connection                      |
 | `GET /orgs/:org/mcp/servers/:server/connections`          | `mcp:write` | who connected (no tokens)                                |
 | `DELETE /orgs/:org/mcp/servers/:server/connections/:user` | `mcp:write` | revokes a user's connection                              |
+
+(1) `redirectUri` must be on the origin of `PUBLIC_DASHBOARD_URL` or `PUBLIC_PORTAL_URL` (scheme, host and port): the authorization code is sent there, so any other address is refused with `422`.
 
 Connecting and revoking are audited (`mcp_connection.connected`, `mcp_connection.revoked`). A personal connection belongs to a person: management tokens cannot connect or disconnect one.
 

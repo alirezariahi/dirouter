@@ -146,6 +146,7 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('per-user MCP connections (card 38
         JWT_SECRET,
         INTERNAL_TOKEN: INTERNAL,
         PUBLIC_DASHBOARD_URL: 'https://dash.test',
+        PUBLIC_PORTAL_URL: 'http://localhost:5174',
       }),
     );
     const db = app.get(PrismaService).client;
@@ -219,6 +220,28 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('per-user MCP connections (card 38
       oauth: { grantType: 'client_credentials', clientId: 'x', perUser: true },
     });
     expect(res.statusCode).toBe(422);
+  });
+
+  it('sends the authorization code only to the dashboard or the portal', async () => {
+    const authorize = (redirectUri: string) =>
+      call('alice', 'POST', `mcp/connections/${serverId}/authorize`, { redirectUri });
+    for (const redirectUri of [
+      'https://evil.example/app/connections',
+      'https://dash.test.evil.example/mcp',
+      'https://dash.test:8443/mcp',
+      'http://dash.test/mcp',
+      'http://localhost:5175/app/connections',
+    ]) {
+      const res = await authorize(redirectUri);
+      expect(res.statusCode, redirectUri).toBe(422);
+      expect(res.body).not.toContain('authorizationUrl');
+    }
+    for (const redirectUri of ['https://dash.test/mcp', 'http://localhost:5174/app/connections']) {
+      const res = await authorize(redirectUri);
+      expect(res.statusCode, redirectUri).toBe(200);
+      const url = new URL(res.json<{ authorizationUrl: string }>().authorizationUrl);
+      expect(url.searchParams.get('redirect_uri')).toBe(redirectUri);
+    }
   });
 
   it('checks the issuer of the authorization response (RFC 9207)', async () => {

@@ -13,6 +13,7 @@ import { effectiveIrrRate, fromUnits, type PostResult, rialsToUsd, toUnits } fro
 import { DiRouterError, type Logger, prefixedId } from '@dirouter/shared';
 import { Inject, Injectable, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';
 
+import { appOrigins } from '../../common/app-origins.js';
 import { ENV, type Env } from '../../env.js';
 import { LOGGER } from '../../infra/tokens.js';
 import { PrismaService } from '../../infra/prisma.service.js';
@@ -258,16 +259,7 @@ export class PaymentsService implements OnModuleInit, OnApplicationShutdown {
   // ───────────── Customer ─────────────
 
   #returnUrl(requested: string | undefined, paymentId: string): string {
-    const allowed = new Set(
-      [
-        this.env.PUBLIC_DASHBOARD_URL,
-        this.env.PUBLIC_PORTAL_URL,
-        ...(this.env.PAYMENT_RETURN_ORIGINS ?? '').split(','),
-      ]
-        .map((u) => u.trim())
-        .filter(Boolean)
-        .map((u) => new URL(u).origin),
-    );
+    const allowed = appOrigins(this.env, this.env.PAYMENT_RETURN_ORIGINS);
     const fallback = `${this.env.PUBLIC_DASHBOARD_URL}/billing`;
     let target: URL;
     try {

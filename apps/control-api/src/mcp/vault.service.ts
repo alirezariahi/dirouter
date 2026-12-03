@@ -39,6 +39,7 @@ import { Inject, Injectable } from '@nestjs/common';
 
 import { checkOutboundUrl } from '../alerts/alert-url.js';
 import { TokenService } from '../auth/crypto.js';
+import { appOrigins, onAppOrigin } from '../common/app-origins.js';
 import { SessionsService } from '../auth/sessions.service.js';
 import { ENV, type Env } from '../env.js';
 import { PrismaService } from '../infra/prisma.service.js';
@@ -211,6 +212,11 @@ export class McpVaultService {
 
   /** Starts the caller's own consent: the authorization URL to open. */
   async authorize(ctx: OrgContext, serverId: string, redirectUri: string) {
+    // The authorization code goes to this address: only DiRouter's own dashboard or portal.
+    if (!onAppOrigin(redirectUri, appOrigins(this.env)))
+      throw new DiRouterError('validation_failed', {
+        message: 'redirectUri must be an address of the dashboard or the portal',
+      });
     const { row, config } = await this.#perUserServer(ctx.organizationId, serverId);
     const { resource, server } = await this.#discover(row, config);
     if (!server.authorization_endpoint)
