@@ -221,7 +221,8 @@ test('real Git and Turbo select only a changed app, expand shared dependents and
   );
   assert.deepEqual(
     changedPlan('packages/shared/change.txt').matrix.include.map(({ app }) => app),
-    ['gateway', 'control-api', 'worker', 'mock-provider'],
+    // The dashboard and portal import browser-safe subpaths of @dirouter/shared.
+    ['gateway', 'control-api', 'worker', 'mock-provider', 'dashboard', 'portal'],
   );
   const documentation = changedPlan('README.md');
   assert.equal(documentation.hasImages, false);
