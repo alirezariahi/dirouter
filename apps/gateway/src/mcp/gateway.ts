@@ -53,6 +53,7 @@ import {
   type CallContext,
   currentCall,
   fromInputResponses,
+  type GateTicket,
   InputRelay,
   type Outcome,
   openState,
@@ -62,11 +63,12 @@ import {
   sealState,
   SseClientChannel,
   type StateBinding,
+  STATE_TTL_MS,
 } from './elicitation.js';
-import { maskArguments } from './mask.js';
+import { argumentsHash, maskArguments } from './mask.js';
 import { McpOAuthSession } from './oauth.js';
 import { listedByPolicy } from './policy.js';
-import { type GateFields, gateHttpAnswer, ToolGate } from './tool-gate.js';
+import { type GateFields, gateHttpAnswer, type OpenGatePass, ToolGate } from './tool-gate.js';
 import { listVirtualTools, resolveTool, toolsetOnly, virtualServerOf } from './toolset.js';
 import {
   checkParamHeaders,
@@ -91,6 +93,8 @@ import { type McpUserTokens, UserTokenAuth } from './vault.js';
 const TOOL_CACHE_MS = 60_000;
 /** Per-user upstream clients kept per replica; the oldest is dropped beyond this. */
 const MAX_USER_UPSTREAMS = 2_000;
+/** Tool calls waiting for a client's next round, per replica; the oldest is dropped beyond this. */
+const MAX_HELD_PASSES = 10_000;
 const CAPABILITIES = {
   tools: { listChanged: false },
   resources: { listChanged: false, subscribe: false },
@@ -134,6 +138,19 @@ const rpcError = (id: JsonRpcRequest['id'], code: number, message: string, data?
 type Answer = ReturnType<typeof rpcError> | { jsonrpc: string; id: unknown; result: unknown };
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+/** A modern upstream's answer that asks the client for input (a round, not the end of the call). */
+const isInputRequired = (value: unknown) =>
+  isRecord(value) && value.resultType === 'input_required';
+
+/** The gate pass of a tool call between two rounds (card 38.3), with what its log entry needs. */
+interface HeldPass {
+  pass: OpenGatePass;
+  gated: GateFields;
+  started: number;
+  keyId: string;
+  hash: string;
+  timer: NodeJS.Timeout;
+}
 
 export interface McpGatewayOptions {
   store: ConfigStore;
@@ -175,6 +192,8 @@ export class McpGateway {
   readonly stats = { requests: 0, calls: 0, denied: 0, upstreamErrors: 0 };
   /** Policies and approvals on tool calls (epic 38). */
   readonly #gate = new ToolGate(() => this.options);
+  /** Gate passes of tool calls waiting for a modern client's next round (card 38.3). */
+  readonly #passes = new Map<string, HeldPass>();
 
   constructor(private readonly options: McpGatewayOptions) {
     this.#relay = new InputRelay({
@@ -192,6 +211,53 @@ export class McpGateway {
     for (const { client } of this.#upstreams.values()) client.reset();
     this.#upstreams.clear();
     this.#relay.close();
+    for (const id of [...this.#passes.keys()]) this.#dropPass(id);
+  }
+
+  /**
+   * Keeps the pass of a call whose upstream asked for input until the client's retry (at most as
+   * long as the sealed state lives). Returns the ticket the state carries.
+   */
+  #holdPass(held: Omit<HeldPass, 'timer'>): GateTicket {
+    const id = randomUUID();
+    const timer = setTimeout(() => {
+      this.#dropPass(id);
+    }, STATE_TTL_MS);
+    timer.unref();
+    // Many waiting calls: the oldest gives its pass back.
+    if (this.#passes.size >= MAX_HELD_PASSES) {
+      const oldest = this.#passes.keys().next().value;
+      if (oldest !== undefined) this.#dropPass(oldest);
+    }
+    this.#passes.set(id, { ...held, timer });
+    return {
+      p: id,
+      n: this.#relay.node,
+      h: held.hash,
+      ...(held.gated.approvalId ? { a: held.gated.approvalId } : {}),
+    };
+  }
+
+  /** The held pass a retry's ticket names, when it waits on this replica for this key. */
+  #takePass(ticket: GateTicket, keyId: string): HeldPass | undefined {
+    if (ticket.n !== this.#relay.node) return undefined;
+    const held = this.#passes.get(ticket.p);
+    if (held?.keyId !== keyId || held.hash !== ticket.h) return undefined;
+    this.#passes.delete(ticket.p);
+    clearTimeout(held.timer);
+    return held;
+  }
+
+  /**
+   * The client never came back for its next round: the call ended unfinished, so its slots, budget
+   * admission and wallet reservation are given back without a charge or a call record.
+   */
+  #dropPass(id: string): void {
+    const held = this.#passes.get(id);
+    if (!held) return;
+    this.#passes.delete(id);
+    clearTimeout(held.timer);
+    held.pass.finish('denied');
   }
 
   async handle(req: FastifyRequest, reply: FastifyReply): Promise<void> {
@@ -407,7 +473,11 @@ export class McpGateway {
           state.node,
         );
       if (state.t === 'up')
-        context.retry = { inputResponses: message.params?.inputResponses, requestState: state.u };
+        context.retry = {
+          inputResponses: message.params?.inputResponses,
+          requestState: state.u,
+          ...(state.g ? { ticket: state.g } : {}),
+        };
     }
     const call = new PendingCall((ask) => {
       context.ask = ask;
@@ -472,6 +542,7 @@ export class McpGateway {
           {
             t: 'up',
             ...(typeof value.requestState === 'string' ? { u: value.requestState } : {}),
+            ...(currentCall()?.held ? { g: currentCall()?.held } : {}),
           },
           bind,
         ),
@@ -839,7 +910,7 @@ export class McpGateway {
         { uri: upstreamUri },
         this.#identity(server, key, req),
       )) as { contents?: Item[] };
-      record('success');
+      if (!isInputRequired(result)) record('success');
       return {
         ...result,
         contents: (result.contents ?? []).map((c) =>
@@ -882,7 +953,7 @@ export class McpGateway {
         { name: prompt, arguments: args },
         this.#identity(server, key, req),
       )) as { messages?: { content?: unknown }[] };
-      record('success');
+      if (!isInputRequired(result)) record('success');
       return {
         ...result,
         messages: (result.messages ?? []).map((m) => ({
@@ -925,8 +996,17 @@ export class McpGateway {
     const vs = virtualServerOf(req);
     const target = resolveTool(this.#servers(config, key.organizationId), vs, name);
     const { server, slug, tool } = target;
-    const started = Date.now();
-    const gated: GateFields = {};
+    const hash = argumentsHash(args);
+    // A later round of a call a modern upstream asked input for (card 38.3): same call, same pass.
+    const ticket = currentCall()?.retry?.ticket;
+    if (ticket && ticket.h !== hash)
+      throw new ToolError(
+        ERRORS.invalidParams,
+        'A retry must carry the arguments of the request that asked for input',
+      );
+    const held = ticket ? this.#takePass(ticket, key.id) : undefined;
+    const started = held?.started ?? Date.now();
+    const gated: GateFields = held?.gated ?? {};
     const record = (status: McpCallRecord['status'], errorMessage?: string) => {
       this.options.record?.({
         id: randomUUID(),
@@ -953,23 +1033,29 @@ export class McpGateway {
       }
       throw new ToolError(-32602, `Unknown tool: ${name}`);
     }
-    // Tool access policies (epic 38).
-    const pass = await this.#gate.enter({
-      config,
-      key,
-      req,
-      vs,
-      target: { ...target, server },
-      args,
-      userId: currentCall()?.user?.id,
-    });
-    Object.assign(gated, pass.fields);
-    if (!pass.ok) {
-      this.stats.denied++;
-      record('denied', pass.error.message);
-      throw pass.error;
+    // Tool access policies (epic 38), once per logical call.
+    let pass: OpenGatePass;
+    if (held) pass = held.pass;
+    else {
+      const entered = await this.#gate.enter({
+        config,
+        key,
+        req,
+        vs,
+        target: { ...target, server },
+        args,
+        userId: currentCall()?.user?.id,
+        ...(ticket ? { resume: { approvalId: ticket.a } } : {}),
+      });
+      Object.assign(gated, entered.fields);
+      if (!entered.ok) {
+        this.stats.denied++;
+        record('denied', entered.error.message);
+        throw entered.error;
+      }
+      pass = entered;
+      this.stats.calls++;
     }
-    this.stats.calls++;
     try {
       const call = (checked: Record<string, unknown>) =>
         this.#upstream(config, server).request(
@@ -999,6 +1085,13 @@ export class McpGateway {
         this.stats.denied++;
         Object.assign(gated, pass.finish('denied'));
         record('denied', `blocked by guardrail policy ${refused}`);
+        return result;
+      }
+      // The upstream asks the (modern) client for input: not finished, so neither charged nor
+      // logged; the pass waits for the retry, which the sealed state leads back to it.
+      if (isInputRequired(result)) {
+        const context = currentCall();
+        if (context) context.held = this.#holdPass({ pass, gated, started, keyId: key.id, hash });
         return result;
       }
       const isError = result?.isError === true;

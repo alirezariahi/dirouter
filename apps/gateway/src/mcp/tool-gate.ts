@@ -75,7 +75,15 @@ export interface ToolCall {
   args: Record<string, unknown>;
   /** The member the call is made for: the key's user, or the one X-DiRouter-User-Token named. */
   userId?: string | undefined;
+  /**
+   * A later round of a call whose pass was held on another replica (card 38.3): its approval is
+   * not asked again and the tool's rate limits do not count it again.
+   */
+  resume?: { approvalId?: string | undefined } | undefined;
 }
+
+/** A pass the gate let through. */
+export type OpenGatePass = Extract<GatePass, { ok: true }>;
 
 export interface ToolGateOptions extends Omit<ToolMeterDeps, 'emitUsage'> {
   logger: Logger;
@@ -130,14 +138,23 @@ export class ToolGate {
     if (decision?.effect === 'deny') return refuse(fields, deniedMessage(decision, target.name));
 
     // Rate limits, budgets and price of the tool (card 38.6), before anybody is asked to approve.
-    const metered = await this.#meter.enter(call.config, key, req, target.qualified);
+    const metered = await this.#meter.enter(call.config, key, req, target.qualified, {
+      resumed: call.resume !== undefined,
+    });
     if (!metered.ok) {
       httpAnswers.set(req, { status: metered.status, headers: metered.headers });
       return { ok: false, fields, error: new ToolGateError(TOOL_LIMITED, metered.message) };
     }
     const meter: MeterPass = metered;
 
-    if (decision?.effect === 'approval' && decision.decidedBy) {
+    const approvedBefore = call.resume?.approvalId;
+    if (
+      decision?.effect === 'approval' &&
+      approvedBefore &&
+      (await this.approvals.isApproved(approvedBefore, key.organizationId))
+    )
+      fields.approvalId = approvedBefore;
+    else if (decision?.effect === 'approval' && decision.decidedBy) {
       const policy = decision.decidedBy;
       const endUser = req.headers['x-dirouter-user'];
       // The client going away ends the wait: nobody is left to run the call for.

@@ -10,7 +10,8 @@
  * Tools: `echo`; `confirm` and `summarize` ask the client the MRTR way (an `input_required` result
  * with an elicitation or sampling request and a `requestState`, finished by the retry carrying
  * `inputResponses`), and refuse with MissingRequiredClientCapability when the client did not
- * declare elicitation or sampling; `region` has an `x-mcp-header` parameter whose header must match
+ * declare elicitation or sampling; `twice` asks two questions in two rounds (`first`, then
+ * `second`) and echoes what both answers carried; `region` has an `x-mcp-header` parameter whose header must match
  * the argument. Resource `mock://readme`; an unknown resource is -32602. A name ending in `-sse`
  * answers over SSE. GET /__mcp-modern/calls lists the requests with their headers.
  */
@@ -51,6 +52,11 @@ const TOOLS = [
     name: 'summarize',
     description: "Summarizes a text with the client's model (MRTR sampling)",
     inputSchema: { type: 'object', properties: { text: { type: 'string' } } },
+  },
+  {
+    name: 'twice',
+    description: 'Asks the user twice, in two MRTR rounds, then echoes both answers',
+    inputSchema: { type: 'object', properties: { action: { type: 'string' } } },
   },
   {
     name: 'region',
@@ -124,6 +130,42 @@ export function registerModernMcp(app: FastifyInstance): void {
       if (decode(typeof header === 'string' ? header : undefined) !== args.region)
         throw new RpcError(400, -32020, 'Header mismatch: Mcp-Param-Region');
       return text(`routed to ${String(args.region)}`);
+    }
+    if (tool === 'twice') {
+      if (!('elicitation' in caps))
+        throw new RpcError(400, -32021, 'Missing required client capability: elicitation', {
+          requiredCapabilities: { elicitation: {} },
+        });
+      const action = typeof args.action === 'string' ? args.action : 'go';
+      const state = (round: number, carried: string[]) =>
+        Buffer.from(JSON.stringify({ tool, args, round, carried })).toString('base64url');
+      const said = (answer: Record<string, unknown> | undefined) => {
+        const content = answer?.content as Record<string, unknown> | undefined;
+        if (typeof content?.text === 'string') return content.text;
+        return typeof answer?.action === 'string' ? answer.action : '';
+      };
+      const ask = (key: string, round: number, carried: string[]) => ({
+        resultType: 'input_required',
+        inputRequests: {
+          [key]: { method: 'elicitation/create', params: confirmRequest(`${action} (${key})`) },
+        },
+        requestState: state(round, carried),
+      });
+      const first = responses?.first;
+      const second = responses?.second;
+      const given = message.params?.requestState;
+      if (second && given) {
+        const carried =
+          (
+            JSON.parse(Buffer.from(given, 'base64url').toString()) as {
+              carried?: string[];
+            }
+          ).carried ?? [];
+        if (given === state(2, carried))
+          return text(`done: ${[...carried, said(second)].join(', ')}`);
+      }
+      if (first && given === state(1, [])) return ask('second', 2, [said(first)]);
+      return ask('first', 1, []);
     }
     if (tool === 'confirm' || tool === 'summarize') {
       const capability = tool === 'confirm' ? 'elicitation' : 'sampling';

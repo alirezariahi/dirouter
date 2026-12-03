@@ -8,6 +8,7 @@ import {
   type McpApprovalEvent,
   mcpApprovalKey,
 } from '@dirouter/contracts';
+import { generateKey, parseKeyring } from '@dirouter/shared';
 import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -162,6 +163,191 @@ describe.skipIf(!VALKEY_URL)('approval of sensitive tool calls (card 38.5)', () 
     expect(await kit.names(KEYS.ops)).toEqual(
       expect.arrayContaining(['files__add', 'github__echo']),
     );
+  });
+});
+
+describe.skipIf(!VALKEY_URL)('a call a modern server asks input for, in rounds (card 38.3)', () => {
+  // Rule ids name the counters: a new run never meets the windows of the last one.
+  const RUN = Date.now().toString(36);
+  let kit: McpKit;
+  /** A second replica: same keyring and Valkey, its own gate passes. */
+  let replica: McpKit;
+  let redis: Redis;
+  const events: McpApprovalEvent[] = [];
+  const replicaEvents: McpApprovalEvent[] = [];
+  const keyring = parseKeyring(generateKey());
+  const CAPS = { elicitation: { form: {} } };
+  const call = (
+    args: Record<string, unknown>,
+    extra: Record<string, unknown> = {},
+    on = kit,
+    key: string = KEYS.ops,
+  ) =>
+    on.modern(
+      key,
+      'tools/call',
+      { name: 'modern__twice', arguments: args, ...extra },
+      { capabilities: CAPS },
+    );
+  const upstreamRounds = async () =>
+    (
+      (await (await fetch(`${kit.mockRoot}/__mcp-modern/calls`)).json()) as { method: string }[]
+    ).filter((c) => c.method === 'tools/call').length;
+  const until = async <T>(read: () => T | undefined, ms = 10_000): Promise<T> => {
+    const deadline = Date.now() + ms;
+    for (;;) {
+      const value = read();
+      if (value !== undefined) return value;
+      if (Date.now() > deadline) throw new Error('condition not met before the deadline');
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  };
+
+  beforeAll(async () => {
+    redis = new Redis(VALKEY_URL ?? '', { maxRetriesPerRequest: null });
+    const controls = {
+      policies: [
+        policy(
+          `pol-ship-${RUN}`,
+          "tool.full_name == 'modern__twice' && tool.args.action == 'ship'",
+          30,
+        ),
+      ],
+      toolLimits: [
+        {
+          id: `twice-${RUN}`,
+          organizationId: ORG,
+          tool: 'modern__twice',
+          requestsPerMinute: 2,
+          priceUsd: '0.5',
+        },
+      ],
+    } satisfies Controls;
+    const options = { limiterRedis: redis, keyring, mcpApprovalPollMs: 25 };
+    kit = await startMcpKit(
+      controls,
+      { ...options, recordMcpApproval: (event) => events.push(event) },
+      { modern: true },
+    );
+    replica = await startMcpKit(
+      controls,
+      { ...options, recordMcpApproval: (event) => replicaEvents.push(event) },
+      { modern: true },
+    );
+  });
+  afterAll(async () => {
+    await kit.close();
+    await replica.close();
+    redis.disconnect();
+  });
+
+  it('is approved, rate counted, charged and logged once for all its rounds', async () => {
+    const roundsBefore = await upstreamRounds();
+    // Round 1 waits for its approval, then the server asks the first question.
+    const pending = call({ action: 'ship' });
+    const event = await until(() => events.find((e) => e.tool === 'twice'));
+    expect(
+      await redis.eval(MCP_APPROVAL_DECIDE_LUA, 1, mcpApprovalKey(event.id), 'approved', 'u', ''),
+    ).toBe('ok');
+    const first = await pending;
+    expect(first.body?.result).toMatchObject({
+      resultType: 'input_required',
+      inputRequests: { first: { method: 'elicitation/create' } },
+    });
+    // Nothing is finished yet: no charge and no log entry.
+    expect(kit.usage.filter((e) => e.requestedModel === 'mcp:modern__twice')).toEqual([]);
+    expect(kit.records.filter((r) => r.tool === 'twice')).toEqual([]);
+
+    // A retry with other arguments is not the same call.
+    const swapped = await call(
+      { action: 'delete everything' },
+      {
+        inputResponses: { first: { action: 'accept', content: { text: 'yes' } } },
+        requestState: first.body?.result?.requestState,
+      },
+    );
+    expect(swapped.body?.error?.code).toBe(-32602);
+
+    const second = await call(
+      { action: 'ship' },
+      {
+        inputResponses: { first: { action: 'accept', content: { text: 'yes' } } },
+        requestState: first.body?.result?.requestState,
+      },
+    );
+    expect(second.body?.result).toMatchObject({
+      resultType: 'input_required',
+      inputRequests: { second: { method: 'elicitation/create' } },
+    });
+    const done = await call(
+      { action: 'ship' },
+      {
+        inputResponses: { second: { action: 'accept', content: { text: 'sure' } } },
+        requestState: second.body?.result?.requestState,
+      },
+    );
+    expect(done.status).toBe(200);
+    expect(done.body?.result?.content?.[0]?.text).toBe('done: yes, sure');
+    expect((await upstreamRounds()) - roundsBefore).toBe(3);
+
+    // One approval, one charge, one log entry.
+    expect(events.filter((e) => e.tool === 'twice' && e.type === 'requested')).toHaveLength(1);
+    const charges = kit.usage.filter((e) => e.requestedModel === 'mcp:modern__twice');
+    expect(charges).toMatchObject([{ status: 'success', costUsd: '0.50000000' }]);
+    expect(kit.records.filter((r) => r.tool === 'twice')).toMatchObject([
+      { status: 'success', approvalId: event.id, costUsd: '0.50000000' },
+    ]);
+
+    // One rate-limit hit: a second call (no approval needed) still fits in 2 a minute, a third
+    // does not.
+    const plain = await call({ action: 'plain' });
+    expect(plain.body?.result).toMatchObject({ resultType: 'input_required' });
+    const limited = await call({ action: 'plain again' });
+    expect(limited.status).toBe(429);
+    expect(limited.body?.error?.code).toBe(-32004);
+  });
+
+  it('a later round on another replica keeps the approval and is charged there once', async () => {
+    const seen = events.length;
+    const pending = call({ action: 'ship' }, {}, replica, KEYS.dev);
+    const event = await until(() => replicaEvents.find((e) => e.tool === 'twice'));
+    await redis.eval(MCP_APPROVAL_DECIDE_LUA, 1, mcpApprovalKey(event.id), 'approved', 'u', '');
+    const first = await pending;
+    expect(first.body?.result).toMatchObject({ resultType: 'input_required' });
+    // The client's next rounds land on the other replica.
+    const second = await call(
+      { action: 'ship' },
+      {
+        inputResponses: { first: { action: 'accept', content: { text: 'a' } } },
+        requestState: first.body?.result?.requestState,
+      },
+      kit,
+      KEYS.dev,
+    );
+    expect(second.body?.result).toMatchObject({ resultType: 'input_required' });
+    const done = await call(
+      { action: 'ship' },
+      {
+        inputResponses: { second: { action: 'accept', content: { text: 'b' } } },
+        requestState: second.body?.result?.requestState,
+      },
+      kit,
+      KEYS.dev,
+    );
+    expect(done.body?.result?.content?.[0]?.text).toBe('done: a, b');
+    // Not sent for approval again, and charged and logged once, where it finished.
+    expect(events.slice(seen)).toEqual([]);
+    expect(replicaEvents.filter((e) => e.type === 'requested')).toHaveLength(1);
+    expect(replica.usage.filter((e) => e.requestedModel === 'mcp:modern__twice')).toEqual([]);
+    expect(replica.records.filter((r) => r.tool === 'twice')).toEqual([]);
+    expect(kit.records.filter((r) => r.tool === 'twice').at(-1)).toMatchObject({
+      status: 'success',
+      approvalId: event.id,
+      costUsd: '0.50000000',
+    });
+    // The tool's rate limit counted the call once: one more call of this key fits, then 429.
+    expect((await call({ action: 'plain' }, {}, kit, KEYS.dev)).status).toBe(200);
+    expect((await call({ action: 'plain' }, {}, kit, KEYS.dev)).status).toBe(429);
   });
 });
 

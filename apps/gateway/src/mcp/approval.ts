@@ -59,6 +59,22 @@ export class ApprovalBroker {
 
   constructor(private readonly options: ApprovalBrokerOptions) {}
 
+  /** Whether approval `id` of the organization was given (a later round of the same call). */
+  async isApproved(id: string, organizationId: string): Promise<boolean> {
+    const redis = this.options.redis;
+    if (!redis) return false;
+    try {
+      const [status, organization] = await redis.hmget(
+        mcpApprovalKey(id),
+        'status',
+        'organizationId',
+      );
+      return status === 'approved' && organization === organizationId;
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Asks for approval and waits for the decision or the deadline. `signal` (the client going
    * away) stops the wait early; the approval then simply expires unanswered.

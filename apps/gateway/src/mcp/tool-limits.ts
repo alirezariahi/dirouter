@@ -112,11 +112,16 @@ const retryAfter = (ms: number) => String(Math.max(1, Math.ceil(ms / 1000)));
 export class ToolMeter {
   constructor(private readonly deps: () => ToolMeterDeps) {}
 
+  /**
+   * Admits a call. `resumed`: a later round of a call already admitted on another replica (card
+   * 38.3), which the tool's rate limits counted then and do not count again.
+   */
   async enter(
     config: LoadedConfig,
     key: VirtualKeyConfig,
     req: FastifyRequest,
     qualified: string,
+    options: { resumed?: boolean } = {},
   ): Promise<MeterPass | MeterRefusal> {
     const deps = this.deps();
     const { scopes, priceUsd } = toolLimits(config.snapshot, key, qualified);
@@ -124,7 +129,7 @@ export class ToolMeter {
     const requestId = `mcp_${ulid()}`;
 
     let slots: { release(): void } | undefined;
-    if (scopes.length > 0 && deps.limiter) {
+    if (scopes.length > 0 && deps.limiter && !options.resumed) {
       const admission = await deps.limiter.acquire(scopes, 0, requestId);
       if (!admission.ok)
         return {

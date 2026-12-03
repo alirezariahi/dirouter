@@ -53,7 +53,14 @@ export interface CallContext {
   /** A modern caller receives a modern upstream's `input_required` as it is. */
   passThroughInput: boolean;
   /** `inputResponses` and the upstream's own `requestState` of a retry, for the upstream. */
-  retry?: { inputResponses?: unknown; requestState?: string | undefined } | undefined;
+  retry?:
+    | { inputResponses?: unknown; requestState?: string | undefined; ticket?: GateTicket }
+    | undefined;
+  /**
+   * Set by a tool call that ended a round with the upstream's `input_required`: where its gate
+   * pass waits for the retry, sealed into the state the client gets.
+   */
+  held?: GateTicket | undefined;
   /** Who the caller is, for per-user connections (card 38.1). */
   user?: { id?: string | undefined; token?: string | undefined } | undefined;
 }
@@ -130,13 +137,28 @@ export function fromInputResponses(value: unknown): InputAnswers {
 // ───────────── sealed request state ─────────────
 
 const STATE_AAD = 'mcp-request-state';
-const STATE_TTL_MS = 10 * 60_000;
+/** How long a sealed state can be used for a retry. */
+export const STATE_TTL_MS = 10 * 60_000;
+
+/**
+ * The gate pass of a tool call between two rounds of a modern upstream's `input_required` (card
+ * 38.3): one logical call is admitted, approved and charged once, however many rounds it takes.
+ */
+export interface GateTicket {
+  /** The pass, held on replica `n`. */
+  p: string;
+  n: string;
+  /** Hash of the call's arguments: a retry must carry the same ones. */
+  h: string;
+  /** The approval the first round got, if it needed one. */
+  a?: string | undefined;
+}
 
 export type SealedState =
   /** A call held open on replica `node` (legacy upstream, modern client). */
   | { t: 'held'; node: string; x: string }
-  /** A modern upstream's own state, carried for the retry. */
-  | { t: 'up'; u?: string | undefined }
+  /** A modern upstream's own state, carried for the retry, and the call's gate pass. */
+  | { t: 'up'; u?: string | undefined; g?: GateTicket | undefined }
   /** Nothing to resume: the retry runs the call again (after a URL elicitation, say). */
   | { t: 'again' };
 
