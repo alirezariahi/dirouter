@@ -24,8 +24,11 @@ import { type Logger, OAuthError } from '@dirouter/shared';
 
 import {
   askWithin,
+  type CallContext,
   currentCall,
+  fromInputResponses,
   INPUT_WAIT_MS,
+  type InputAnswers,
   type InputRequests,
   refusal,
   toInputResponses,
@@ -57,6 +60,24 @@ export interface JsonRpcResponse {
   id: string | number | null;
   result?: unknown;
   error?: { code: number; message: string; data?: unknown };
+}
+
+/**
+ * Asks the caller what the server needs, through the tool guardrails of the call when it has them:
+ * the requests as they may be shown, the answers as they may go back.
+ */
+async function askGuarded(
+  context: CallContext | undefined,
+  requests: InputRequests,
+): Promise<InputAnswers> {
+  const guard = context?.guard;
+  const checked = guard ? await guard.outgoing(requests) : { requests, refused: {} };
+  const answers = await askWithin(
+    context?.protocol.capabilities ?? {},
+    context?.ask,
+    checked.requests,
+  );
+  return { ...checked.refused, ...(guard ? await guard.incoming(answers) : answers) };
 }
 
 export class McpUpstreamError extends Error {
@@ -271,7 +292,11 @@ export class McpUpstream {
     // The retry of a modern caller carries its answers and the server's state through.
     if (context?.retry && NAMED_METHODS.has(method)) {
       if (context.retry.inputResponses !== undefined)
-        current.inputResponses = context.retry.inputResponses;
+        current.inputResponses = context.guard
+          ? toInputResponses(
+              await context.guard.incoming(fromInputResponses(context.retry.inputResponses)),
+            )
+          : context.retry.inputResponses;
       if (context.retry.requestState !== undefined)
         current.requestState = context.retry.requestState;
     }
@@ -297,7 +322,7 @@ export class McpUpstream {
       const requests = isRecord(result.inputRequests)
         ? (result.inputRequests as InputRequests)
         : {};
-      const answers = await askWithin(context.protocol.capabilities, context.ask, requests);
+      const answers = await askGuarded(context, requests);
       current = {
         ...params,
         inputResponses: toInputResponses(answers),
@@ -416,9 +441,7 @@ export class McpUpstream {
   async #answerServer(message: JsonRpcMessage, url: string): Promise<void> {
     const context = currentCall();
     const request = { method: String(message.method), params: message.params ?? {} };
-    const answers = await askWithin(context?.protocol.capabilities ?? {}, context?.ask, {
-      request,
-    });
+    const answers = await askGuarded(context, { request });
     const answer = answers.request ?? refusal(request);
     const res = await this.#post(
       url,

@@ -24,7 +24,12 @@ import { McpUpstream } from '../mcp/upstream.js';
 
 export const PEPPER = 'p'.repeat(32);
 export const ORG = 'org-mcp';
-export const SERVERS = { github: 'mcp-github', files: 'mcp-files', modern: 'mcp-modern' } as const;
+export const SERVERS = {
+  github: 'mcp-github',
+  files: 'mcp-files',
+  modern: 'mcp-modern',
+  elicit: 'mcp-elicit',
+} as const;
 /** The prepaid wallet of `KEYS.wallet`. */
 export const WALLET = 'w-mcpkit';
 export const KEYS = {
@@ -43,6 +48,8 @@ export const KEYS = {
 export interface KitExtras {
   /** Adds the mock's modern server (`/mcp-modern/m`) as `modern`. */
   modern?: boolean;
+  /** Adds the mock's legacy server whose tools ask on the SSE stream (`/mcp/elicit`) as `elicit`. */
+  elicit?: boolean;
   guardrails?: GuardrailPolicy[];
 }
 
@@ -160,6 +167,7 @@ export async function startMcpKit(
       server(SERVERS.github, 'github'),
       server(SERVERS.files, 'files'),
       ...(extras.modern ? [server(SERVERS.modern, 'modern', '/mcp-modern/m')] : []),
+      ...(extras.elicit ? [server(SERVERS.elicit, 'elicit')] : []),
     ],
     guardrails,
     settings: {},

@@ -13,6 +13,7 @@ import { createLogger, generateKey, hashApiKey, parseKeyring } from '@dirouter/s
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { buildGateway } from '../server.js';
+import { KEYS as KIT_KEYS, type McpKit, ORG, startMcpKit } from '../testing/mcp-kit.js';
 import { LEGACY_PROTOCOLS, MODERN_PROTOCOL } from './protocol.js';
 
 const logger = createLogger({ service: 'test', level: 'silent' });
@@ -491,5 +492,97 @@ describe('MCP protocol versions and elicitation (card 38.3)', () => {
     });
     expect(refused.status).toBe(400);
     expect(refused.body.error?.code).toBe(-32021);
+  });
+});
+
+describe('guardrails on the input round trips of a tool call (card 39.3)', () => {
+  const SECRET = 'sk-proj-AbCdEfGhIjKlMnOpQrStUvWx0123456789';
+  const CAPS = { elicitation: { form: {} } };
+  let kit: McpKit;
+  const call = (name: string, args: Record<string, unknown>, extra = {}) =>
+    kit.modern(
+      KIT_KEYS.ops,
+      'tools/call',
+      { name, arguments: args, ...extra },
+      { capabilities: CAPS },
+    );
+
+  beforeAll(async () => {
+    kit = await startMcpKit(
+      {},
+      {},
+      {
+        modern: true,
+        elicit: true,
+        guardrails: [
+          {
+            id: 'g-dlp',
+            organizationId: ORG,
+            name: 'No secrets in tool arguments',
+            enabled: true,
+            stage: 'tool_call',
+            type: 'secret',
+            config: {},
+            action: 'block',
+          },
+          {
+            id: 'g-words',
+            organizationId: ORG,
+            name: 'Nothing classified to the user',
+            enabled: true,
+            stage: 'tool_result',
+            type: 'keyword',
+            config: { terms: ['classified'] },
+            action: 'block',
+          },
+        ],
+      },
+    );
+  });
+  afterAll(async () => {
+    await kit.close();
+  });
+
+  it('a secret sent back through a form elicitation does not reach the server', async () => {
+    // A modern server (its input_required passed through) and a legacy one (the call held here).
+    for (const [tool, key] of [
+      ['modern__confirm', 'answer'],
+      ['elicit__confirm', 'request'],
+    ] as const) {
+      const first = await call(tool, { action: 'merge' });
+      expect(first.body?.result, tool).toMatchObject({ resultType: 'input_required' });
+      const leaked = await call(
+        tool,
+        { action: 'merge' },
+        {
+          inputResponses: { [key]: { action: 'accept', content: { ok: true, note: SECRET } } },
+          requestState: first.body?.result?.requestState,
+        },
+      );
+      // The server got a decline instead of the form with the secret.
+      expect(leaked.body?.result?.content?.[0]?.text, tool).toBe('not confirmed (decline)');
+      expect(JSON.stringify(leaked.body)).not.toContain(SECRET);
+      // A clean answer still goes through.
+      const again = await call(tool, { action: 'merge' });
+      const clean = await call(
+        tool,
+        { action: 'merge' },
+        {
+          inputResponses: { [key]: { action: 'accept', content: { ok: true } } },
+          requestState: again.body?.result?.requestState,
+        },
+      );
+      expect(clean.body?.result?.content?.[0]?.text, tool).toBe('confirmed: yes');
+    }
+  });
+
+  it('what a server asks the caller passes the tool_result stage', async () => {
+    // The modern server's request reaches the caller only if the guardrails allow it.
+    const asked = await call('modern__confirm', { action: 'classified' });
+    expect(asked.body?.result).toMatchObject({ isError: true });
+    expect(asked.body?.result).not.toHaveProperty('inputRequests');
+    // The legacy server's request is declined in the caller's place: it never sees it.
+    const held = await call('elicit__confirm', { action: 'classified' });
+    expect(held.body?.result?.content?.[0]?.text).toBe('not confirmed (decline)');
   });
 });

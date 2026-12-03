@@ -63,6 +63,30 @@ export interface CallContext {
   held?: GateTicket | undefined;
   /** Who the caller is, for per-user connections (card 38.1). */
   user?: { id?: string | undefined; token?: string | undefined } | undefined;
+  /** The tool guardrails on what the round trips of a tool call carry (card 39.3). */
+  guard?: InputGuard | undefined;
+}
+
+/**
+ * Guardrails on the input round trips of a tool call: what the upstream asks the caller
+ * (elicitation messages, sampling prompts) passes the `tool_result` stage, what the caller sends
+ * back (form data, sampling results) the `tool_call` stage.
+ */
+export interface InputGuard {
+  /** The requests that may go to the caller (possibly redacted), and answers for those that may not. */
+  outgoing(requests: InputRequests): Promise<{ requests: InputRequests; refused: InputAnswers }>;
+  /** The answers as they may go upstream: redacted, or a refusal in place of a blocked one. */
+  incoming(answers: InputAnswers): Promise<InputAnswers>;
+}
+
+/** What goes upstream in place of an answer a guardrail blocked. */
+export function blockedAnswer(answer: InputAnswer | InputRequest): InputAnswer {
+  const elicitation =
+    'method' in answer
+      ? answer.method === 'elicitation/create'
+      : 'result' in answer && 'action' in answer.result;
+  if (elicitation) return { result: { action: 'decline' } };
+  return { error: { code: -32003, message: 'Blocked by a guardrail' } };
 }
 
 const storage = new AsyncLocalStorage<CallContext>();

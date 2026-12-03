@@ -53,7 +53,11 @@ import {
   type CallContext,
   currentCall,
   fromInputResponses,
+  blockedAnswer,
   type GateTicket,
+  type InputAnswers,
+  type InputGuard,
+  type InputRequests,
   InputRelay,
   type Outcome,
   openState,
@@ -227,6 +231,68 @@ export class McpGateway {
     });
     // Subscribed up front so a retry or an answer from another replica finds this one.
     void this.#relay.start();
+  }
+
+  /**
+   * The tool guardrails on the input round trips of one tool call (card 39.3), through the same
+   * hook as its arguments and result: what the server asks the caller is checked like a tool
+   * result, what the caller answers like tool arguments.
+   */
+  #inputGuard(
+    guardTools: McpToolGuard,
+    input: Omit<Parameters<McpToolGuard>[0], 'blocked'>,
+  ): InputGuard {
+    return {
+      outgoing: async (requests) => {
+        const allowed: InputRequests = {};
+        const refused: InputAnswers = {};
+        for (const [name, request] of Object.entries(requests)) {
+          const seen = { blocked: false };
+          const out = (await guardTools(
+            {
+              ...input,
+              blocked: (block) => {
+                if (block.stage === 'tool_result') seen.blocked = true;
+              },
+            },
+            {},
+            () => Promise.resolve({ content: [], structuredContent: request.params ?? {} }),
+          )) as { structuredContent?: unknown };
+          if (seen.blocked) refused[name] = blockedAnswer(request);
+          else
+            allowed[name] = isRecord(out.structuredContent)
+              ? { ...request, params: out.structuredContent }
+              : request;
+        }
+        return { requests: allowed, refused };
+      },
+      incoming: async (answers) => {
+        const out: InputAnswers = {};
+        for (const [name, answer] of Object.entries(answers)) {
+          if (!('result' in answer)) {
+            out[name] = answer;
+            continue;
+          }
+          const seen = { blocked: false };
+          let sent = answer.result;
+          await guardTools(
+            {
+              ...input,
+              blocked: (block) => {
+                if (block.stage === 'tool_call') seen.blocked = true;
+              },
+            },
+            answer.result,
+            (checked) => {
+              sent = checked;
+              return Promise.resolve({});
+            },
+          );
+          out[name] = seen.blocked ? blockedAnswer(answer) : { result: sent };
+        }
+        return out;
+      },
+    };
   }
 
   /** Closes upstream connections (the HTTP+SSE transport keeps a stream open). */
@@ -1106,6 +1172,14 @@ export class McpGateway {
           this.#identity(server, key, req),
         );
       };
+      const context = currentCall();
+      if (context && this.options.guardTools)
+        context.guard = this.#inputGuard(this.options.guardTools, {
+          req,
+          key,
+          config,
+          tool: target.qualified,
+        });
       let refused: string | undefined;
       const result = (await (this.options.guardTools
         ? this.options.guardTools(
@@ -1133,9 +1207,25 @@ export class McpGateway {
       // The upstream asks the (modern) client for input: not finished, so neither charged nor
       // logged; the pass waits for the retry, which the sealed state leads back to it.
       if (isInputRequired(result)) {
-        const context = currentCall();
+        // What the server asks the caller passes the guardrails too; a blocked request ends the
+        // call, since the caller cannot be asked something else in its place.
+        const asked = (result as Record<string, unknown>).inputRequests;
+        const checked =
+          context?.guard && isRecord(asked)
+            ? await context.guard.outgoing(asked as InputRequests)
+            : undefined;
+        if (checked && Object.keys(checked.refused).length > 0) {
+          Object.assign(gated, pass.finish('error'));
+          record('error', 'an input request of the server was blocked by a guardrail');
+          return {
+            content: [
+              { type: 'text', text: 'The tool asked for input that a guardrail does not allow' },
+            ],
+            isError: true,
+          };
+        }
         if (context) context.held = this.#holdPass({ pass, gated, started, keyId: key.id, hash });
-        return result;
+        return checked ? { ...result, inputRequests: checked.requests } : result;
       }
       const isError = result?.isError === true;
       Object.assign(gated, pass.finish(isError ? 'error' : 'success'));
