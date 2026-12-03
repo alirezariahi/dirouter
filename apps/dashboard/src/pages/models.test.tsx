@@ -5,13 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { i18n, setupI18n } from '../i18n';
 import { resetSessionForTests, restoreSession } from '../lib/session';
-import ModelsPage, {
+import ModelsPage from './models';
+import {
   comboDraft,
   executionOrder,
   STRATEGIES,
   validateAlias,
-  validateComboDraft,
-} from './models';
+  validateCombo as validateComboDraft,
+} from './models/logic';
 
 const modelsMessages = {
   title: 'Models & combos',
