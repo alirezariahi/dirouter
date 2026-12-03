@@ -29,12 +29,12 @@ Captured request bodies (card 24.1) never use this pipeline: they go to their ow
 
 ## Worker
 
-| Job          | Schedule                                | Description                                                                                                               |
-| ------------ | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `usage`      | continuous, concurrency 200             | Batches of 500 or every 200ms (`USAGE_BATCH_SIZE`, `USAGE_FLUSH_MS`). Each job's promise resolves after the batch commit. |
-| `rollup`     | every 30 seconds (`ROLLUP_INTERVAL_MS`) | Flagged hours via an atomic `SPOP`, plus the current and previous hour, and then their days                               |
-| `partitions` | hourly                                  | The current month and the 3 following months (advisory lock)                                                              |
-| `retention`  | daily at 03:17 UTC                      | Deletes partitions older than `REQUEST_LOG_RETENTION_MONTHS` (default 3)                                                  |
+| Job          | Schedule                                | Description                                                                                                                                                                               |
+| ------------ | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `usage`      | continuous, concurrency 200             | Batches of up to 500 or every 200ms (`USAGE_BATCH_SIZE`, `USAGE_FLUSH_MS`). Each job's promise resolves after the batch commit, so a batch is capped at the concurrency (200 by default). |
+| `rollup`     | every 30 seconds (`ROLLUP_INTERVAL_MS`) | Flagged hours via an atomic `SPOP`, plus the current and previous hour, and then their days                                                                                               |
+| `partitions` | hourly                                  | The current month and the 3 following months (advisory lock)                                                                                                                              |
+| `retention`  | daily at 03:17 UTC                      | Deletes partitions older than `REQUEST_LOG_RETENTION_MONTHS` (default 3)                                                                                                                  |
 
 - **Shadow copies** (card 32.4): a usage event with `shadow` set is written to `shadow_requests` only; it never reaches `request_log`, the ledger, the rollups or a wallet. See [routing policies](concepts/routing-policies.md).
 - **Multiple replicas**: scheduling uses the BullMQ job scheduler, and each tick creates only one job, which only one replica takes. `upsertJobScheduler` is safe in every replica. Usage jobs also each reach only one worker.

@@ -70,10 +70,18 @@ const metrics = createMetrics(
   })),
 );
 
+// Each job waits for its batch to commit, so a batch never holds more events than there are
+// concurrent jobs: above that the size is unreachable and only the timer would ever write.
+const usageBatchSize = Math.min(env.USAGE_BATCH_SIZE, env.USAGE_CONCURRENCY);
+if (usageBatchSize < env.USAGE_BATCH_SIZE)
+  logger.info(
+    { batchSize: usageBatchSize, configured: env.USAGE_BATCH_SIZE },
+    'usage batch size capped at USAGE_CONCURRENCY',
+  );
 const writer = new UsageBatchWriter({
   db: db as unknown as UsageDb,
   logger,
-  batchSize: env.USAGE_BATCH_SIZE,
+  batchSize: usageBatchSize,
   flushMs: env.USAGE_FLUSH_MS,
   onWritten: async (hours) => {
     await connection.sadd(DIRTY_HOURS_KEY, ...hours);
