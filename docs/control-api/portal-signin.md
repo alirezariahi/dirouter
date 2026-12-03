@@ -10,19 +10,19 @@ The self-service portal signs people up and in with an email address and a passw
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `POST /portal/phone/start`       | `{phone, captchaToken?}`: sends a six-digit code by SMS. The answer is the same whether the number has an account or not: `{challengeId, phone (masked), expiresInSeconds, resendAfterSeconds}`.                               |
 | `POST /portal/phone/verify`      | `{challengeId, code, name?, organizationName?}`: signs in the account of the number, or creates one. A new account needs `name`; without it the answer is **422** on `name` and the same code can be sent again with the name. |
-| `POST /portal/phone/link/start`  | with Bearer, `{phone}`: sends a code to verify a number on the signed-in account.                                                                                                                                              |
+| `POST /portal/phone/link/start`  | with Bearer, `{phone, captchaToken?}`: sends a code to verify a number on the signed-in account. Behind the captcha like `phone/start`.                                                                                        |
 | `POST /portal/phone/link/verify` | with Bearer, `{challengeId, code}`: attaches the number to the account.                                                                                                                                                        |
 
-**Numbers.** A number is stored and compared in E.164 form. Iranian mobile numbers are accepted in every common spelling (`+98912…`, `0098912…`, `98912…`, `0912…`, `912…`, with spaces or dashes, and with Persian or Arabic digits) and all of them are the same number. A number of another country needs its country code. One number belongs to one account; attaching the number of another account is refused with **409**.
+**Numbers.** A number is stored and compared in E.164 form. Iranian mobile numbers are accepted in every common spelling (`+98912…`, `0098912…`, `98912…`, `0912…`, `912…`, with spaces or dashes, and with Persian or Arabic digits) and all of them are the same number. A number of another country needs its country code; a trunk zero kept after it by mistake (`+44 07911…`) is dropped for the countries that dial one, so both spellings are one number (Italy and the few others whose numbers start with a zero are left as they are). One number belongs to one account; attaching the number of another account is refused with **409**.
 
 **Codes.**
 
 - Only an HMAC-SHA256 of the code (keyed with `KEY_PEPPER` and bound to the challenge id) is stored, and the answer is compared in constant time.
-- A code lives 3 minutes, tolerates 5 wrong answers (each answer is counted before it is compared, so parallel guesses cannot exceed the cap) and works once. A newer code for the same number makes the older ones stop working.
+- A code lives 3 minutes, tolerates 5 wrong answers (each answer is counted before it is compared, so parallel guesses cannot exceed the cap) and works once. A newer code replaces the older one **of the same requester** only (the client address when signing in, the account when verifying a number on it): a code somebody else asks for a number does not cancel the one its owner is typing.
 - A wrong, expired, used or locked code is refused with **400 `otp_invalid`**.
 - A code issued to verify a number cannot sign in, and a code of one account cannot verify a number for another.
 
-**Send limits.** Per number: 60 seconds between two codes, 5 per hour and 10 per day, counted in the database so the limit holds even without Valkey. Per client address: 20 codes per hour. Beyond that the answer is **429** with `Retry-After`, and no SMS is sent.
+**Send limits.** Per number: 5 per hour and 10 per day, counted in the database (behind a per-number lock, so the limit holds even without Valkey and under parallel requests). Per requester and number: 60 seconds between two codes. Per client address: 20 codes per hour. Beyond that the answer is **429** with `Retry-After`, and no SMS is sent. Anyone can ask for a code to anybody's number, so two sends above the hourly and daily caps are kept for a requester who has asked for fewer than two in that window: one stranger who uses up a number's sends does not lock its owner out. The reserve is small on purpose (the caps are what stops SMS flooding), so several addresses working together can still exhaust a number until the window passes.
 
 **Accounts.** An account created with a number has no email address; it carries a placeholder in the reserved `.invalid` domain and `GET /auth/me` reports `hasEmail: false`. A verified number counts like a verified email address: the account may create API keys. An SMS code proves possession of a phone, not who the person is, so it never opens an operator account, and never an account that requires a second factor or single sign-on.
 
@@ -53,7 +53,7 @@ Without `SMS_PROVIDER` nothing changes: the credit follows the verified email ad
 | route                        | description                                                                                                              |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `POST /portal/oauth/start`   | `{provider}`: `google`, `github` or `oidc`. Returns `{authorizationUrl}` and sets the HttpOnly cookie `dr_portal_state`. |
-| `GET /portal/oauth/callback` | `?code=&state=`: finishes the sign-in and opens the session.                                                             |
+| `GET /portal/oauth/callback` | `?code=&state=[&mfaCode=]`: finishes the sign-in and opens the session.                                                  |
 
 The redirect address to register at the provider is `<PUBLIC_PORTAL_URL>/oauth/callback`. The older routes `/portal/oidc/start` and `/portal/oidc/callback` still work for the generic provider.
 
@@ -62,10 +62,13 @@ The redirect address to register at the provider is `<PUBLIC_PORTAL_URL>/oauth/c
 - **Google** is OpenID Connect: the ID token's signature, issuer, audience and nonce are verified, and `email_verified` must be `true`.
 - **GitHub** has no ID token. The account id comes from `/user` and the address from `/user/emails`; only the **primary and verified** address is accepted.
 - The provider's account id is remembered (`user_identities`). The next sign-in finds the account by it, even if the address at the provider changed; a first sign-in with a verified address that already has an account is attached to that account.
+- **An account that never verified its address changes hands.** Anyone can sign up with somebody else's address and never open the emailed link. When the person the provider vouches for arrives, that account is found by its address, and everything its earlier owner could get in with is removed before the identity is attached: the password, every session, pending verification links, the second factor, passkeys, other identities, the mobile number and the API keys that user created (audit action `portal.unverified_account_claimed`). Access tokens already issued run out within their 15 minutes. An account that did verify its address keeps its password: both ways in belong to the same person.
+- **Enforced single sign-on.** A member of an organization that turned password login off and has an enabled SSO connection is refused with **401 `sso_required`**, as the password is: only that organization's identity provider opens the account.
+- **Second factor.** An account with TOTP answers **401 `mfa_required`** and nothing is attached or issued. The provider part is remembered for five minutes; the same callback is called again from the same browser with `mfaCode` (a TOTP or backup code). A wrong code is **401 `invalid_credentials`** and counts towards the login lockout; a code works once. The portal's callback page shows the code field.
 
 ## Telegram
 
-`POST /portal/telegram` takes the fields Telegram's Login Widget hands the page (`id`, `first_name`, `last_name`, `username`, `photo_url`, `auth_date`, `hash`). The signature is HMAC-SHA256 over the sorted `key=value` lines keyed with SHA-256 of the bot token; it is compared in constant time. The data must be at most ten minutes old, and each signed set is accepted once. Set the bot's domain to the portal's host with `/setdomain` in BotFather.
+`POST /portal/telegram` takes the fields Telegram's Login Widget hands the page (`id`, `first_name`, `last_name`, `username`, `photo_url`, `auth_date`, `hash`). The signature is HMAC-SHA256 over the sorted `key=value` lines keyed with SHA-256 of the bot token; it is compared in constant time. The data must be at most ten minutes old, and each signed set is accepted once (the hash is taken in lower case, so the same set in capitals is the same set). Set the bot's domain to the portal's host with `/setdomain` in BotFather.
 
 Telegram gives no email address, so the account is like one created with a mobile number: it may create API keys, and the welcome credit waits for a verified number when SMS codes are on.
 
