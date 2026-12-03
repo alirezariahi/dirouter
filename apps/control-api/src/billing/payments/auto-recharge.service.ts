@@ -311,6 +311,7 @@ export class AutoRechargeService implements OnModuleInit, OnApplicationShutdown 
     const outcome: Partial<Record<AttemptOutcome, number>> = {};
     for (const row of rows) {
       let result: AttemptOutcome;
+      const started = new Date();
       try {
         result = await this.#attempt(row, now);
       } catch (error) {
@@ -318,7 +319,22 @@ export class AutoRechargeService implements OnModuleInit, OnApplicationShutdown 
           { organizationId: row.organizationId, err: error },
           'auto-recharge attempt failed',
         );
-        result = await this.#fail(row, now, error instanceof Error ? error.message : String(error));
+        // An error after the payment row was written may follow a charge that went through: the
+        // payment stays pending for reconciliation, and the customer is not told it failed.
+        const open = await this.db.payment
+          .findFirst({
+            where: {
+              organizationId: row.organizationId,
+              origin: 'auto_recharge',
+              status: 'PENDING',
+              createdAt: { gte: started },
+            },
+            select: { id: true },
+          })
+          .catch(() => null);
+        result = open
+          ? 'pending'
+          : await this.#fail(row, now, error instanceof Error ? error.message : String(error));
       }
       outcome[result] = (outcome[result] ?? 0) + 1;
     }

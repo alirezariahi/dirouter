@@ -6,7 +6,7 @@ import { checkLedger, SYSTEM_WALLETS } from '@dirouter/db';
 import { generateKey } from '@dirouter/shared';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import Fastify from 'fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { TokenService } from '../../auth/crypto.js';
 import { createApp } from '../../bootstrap.js';
@@ -431,6 +431,33 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('auto-recharge and the low-balance
       await hook('outage', { provider: 'stripe', down: false });
       await reconcile(t0 + 5 * MINUTE);
       expect(await only()).toMatchObject({ status: 'SUCCEEDED', failureReason: null });
+      expect(await charges(payment.id)).toHaveLength(1);
+      expect(Number(await balance())).toBe(before + 5);
+      expect(await checkLedger(db())).toMatchObject(CLEAN);
+    });
+
+    it('an error of ours after the charge leaves the payment pending, unannounced, and credited once by reconcile', async () => {
+      const before = await fresh();
+      const failures = mails('Auto-recharge failed').length;
+      // The card is charged, then our own bookkeeping fails before the answer is recorded.
+      const settle = vi
+        .spyOn(app.get(PaymentsService), 'settle')
+        .mockRejectedValueOnce(new Error('database connection lost'));
+      const t0 = Date.now();
+      try {
+        expect(await run(t0)).toMatchObject({ pending: 1 });
+      } finally {
+        settle.mockRestore();
+      }
+      const payment = await only();
+      expect(payment.status).toBe('PENDING');
+      expect(await charges(payment.id)).toMatchObject([{ amount: 500, status: 'succeeded' }]);
+      expect((await state()).consecutiveFailures).toBe(0);
+      expect(mails('Auto-recharge failed')).toHaveLength(failures);
+      expect(await run(t0 + MINUTE)).toMatchObject({ pending: 1 });
+
+      await reconcile(t0);
+      expect((await only()).status).toBe('SUCCEEDED');
       expect(await charges(payment.id)).toHaveLength(1);
       expect(Number(await balance())).toBe(before + 5);
       expect(await checkLedger(db())).toMatchObject(CLEAN);
