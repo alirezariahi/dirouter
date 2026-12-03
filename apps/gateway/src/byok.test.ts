@@ -18,7 +18,7 @@ import {
   walletKey,
 } from '@dirouter/contracts';
 import { buildServer as buildMock } from '@dirouter/mock-provider/server';
-import type { Candidate, ExecuteResult, HealthRegistry } from '@dirouter/routing';
+import type { Candidate, ExecuteResult, HealthRegistry, Router } from '@dirouter/routing';
 import {
   createLogger,
   encrypt,
@@ -73,6 +73,8 @@ interface Harness {
   snapshot: ConfigSnapshotInput;
   /** The platform's health registry, to make its providers unhealthy. */
   health: HealthRegistry;
+  /** The platform's router of the current snapshot (stats and session pins). */
+  router(): Router;
   close(): Promise<void>;
 }
 
@@ -85,6 +87,8 @@ async function harness(
     globalProxyUrl?: string;
     /** Turns the exact response cache on, with cached answers sold at this share of the price. */
     cacheMultiplier?: string;
+    /** Sticky sessions on the `both` combo, keyed by `x-dirouter-session`. */
+    sticky?: boolean;
   } = {},
 ): Promise<Harness> {
   const mock = buildMock();
@@ -143,6 +147,7 @@ async function harness(
         organizationId: PLATFORM,
         slug: 'both',
         strategy: 'priority',
+        ...(options.sticky ? { sticky: true } : {}),
         targets: [
           { modelId: 'm-fast', order: 0 },
           { modelId: 'm-second', order: 1 },
@@ -166,6 +171,7 @@ async function harness(
     settings: {
       ...(options.globalProxyUrl ? { proxy: { url: options.globalProxyUrl } } : {}),
       ...(options.cacheMultiplier ? { cache: { exact: { enabled: true, ttlSeconds: 60 } } } : {}),
+      ...(options.sticky ? { sessionAffinity: { enabled: true } } : {}),
     },
     byok: {
       feePercent: FEE,
@@ -204,6 +210,11 @@ async function harness(
     usage,
     snapshot,
     health: gw.health,
+    router() {
+      const router = gw.store.current?.router;
+      if (!router) throw new Error('no snapshot');
+      return router;
+    },
     async close() {
       await gw.app.close();
       await mock.close();
@@ -441,6 +452,49 @@ describe('customer BYOK on the request path', () => {
     // A snapshot without BYOK has no plan for anyone.
     const off = ConfigSnapshot.parse({ ...h.snapshot, byok: undefined });
     expect(byokPlan(off, { organizationId: 'org-a' }, candidates)).toBeUndefined();
+  });
+});
+
+describe("customer keys stay out of the platform's routing statistics", () => {
+  let h: Harness;
+  beforeAll(async () => {
+    h = await harness({ sticky: true });
+  });
+  afterAll(async () => {
+    await h.close();
+  });
+
+  it("a request served by a customer key adds nothing to the model's latency and volume", async () => {
+    const own = await ask(h, 'a', chat());
+    expect(own.status).toBe(200);
+    expect(own.headers.get('x-dirouter-byok')).toBe('true');
+    await own.text();
+    expect(h.router().stats.snapshot('m-fast')).toEqual({ recentRequests: 0, inFlight: 0 });
+    // The platform's own traffic is counted as before.
+    const platform = await ask(h, 'platform', chat());
+    expect(platform.status).toBe(200);
+    await platform.text();
+    const stats = h.router().stats.snapshot('m-fast');
+    expect(stats.recentRequests).toBe(1);
+    expect(stats.latencyMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("a sticky session served by a customer key pins the model, never the customer's key", async () => {
+    const res = await fetch(`${h.base}/v1/chat/completions`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${KEYS.a}`,
+        'content-type': 'application/json',
+        'x-dirouter-session': 'conv-1',
+      },
+      body: JSON.stringify(chat('both')),
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-dirouter-byok')).toBe('true');
+    await res.text();
+    // The pin is per virtual key (so per organization) and holds the model only.
+    expect(h.router().sessionModel('cmb', 'vk-a:conv-1')).toBe('m-fast');
+    expect(h.router().sessionCredential('cmb', 'vk-a:conv-1')).toBeUndefined();
   });
 });
 

@@ -2140,29 +2140,38 @@ async function runRoute(
       });
     }
     // Routing statistics (cards 12.1 and 12.4): EWMA latency, recent volume and session pinning.
-    config.router.stats.recordRequest(result.candidate.model.id);
-    config.router.stats.recordLatency(
-      result.candidate.model.id,
-      outcome.kind === 'json' ? Date.now() - started : outcome.result.ttftMs,
-    );
-    // Live generation speed per model and provider (card 32.1): output tokens over the time spent
-    // generating them (after the first token for a stream).
-    const answered = result.attempts.findLast((a) => a.outcome === 'success');
-    config.router.stats.recordThroughput(
-      result.candidate.model.id,
-      outcome.kind === 'json'
-        ? outcome.response.usage.outputTokens
-        : outcome.result.usage.outputTokens,
-      outcome.kind === 'json'
-        ? (answered?.latencyMs ?? Date.now() - started)
-        : Date.now() - started - outcome.result.ttftMs,
-    );
+    // A customer's own key (BYOK, card 35.8) is another account, maybe another endpoint: its
+    // latency and volume say nothing about the platform's capacity and stay out of the shared
+    // statistics every organization's routing reads.
+    const customerKey = byokKeyOf(result.candidate);
+    if (!customerKey) {
+      config.router.stats.recordRequest(result.candidate.model.id);
+      config.router.stats.recordLatency(
+        result.candidate.model.id,
+        outcome.kind === 'json' ? Date.now() - started : outcome.result.ttftMs,
+      );
+      // Live generation speed per model and provider (card 32.1): output tokens over the time
+      // spent generating them (after the first token for a stream).
+      const answered = result.attempts.findLast((a) => a.outcome === 'success');
+      config.router.stats.recordThroughput(
+        result.candidate.model.id,
+        outcome.kind === 'json'
+          ? outcome.response.usage.outputTokens
+          : outcome.result.usage.outputTokens,
+        outcome.kind === 'json'
+          ? (answered?.latencyMs ?? Date.now() - started)
+          : Date.now() - started - outcome.result.ttftMs,
+      );
+    }
+    // The session key carries the virtual key, so a pin never crosses organizations. A session a
+    // customer key served is pinned to the model only: the customer key's id is no platform
+    // credential.
     if (route.combo?.sticky && ctx.sessionKey)
       config.router.pinSession(
         route.combo.id,
         ctx.sessionKey,
         result.candidate.model.id,
-        result.candidate.credential.id,
+        customerKey ? undefined : result.candidate.credential.id,
       );
   } else if (!reply.raw.headersSent && deps.lifecycle?.signal.aborted) {
     sendError(
