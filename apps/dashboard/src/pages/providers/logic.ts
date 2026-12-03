@@ -1,4 +1,6 @@
+import type { TFunction } from 'i18next';
 import { type CredentialBalanceView } from '../../components/upstream-balance';
+import { errorMessage } from '../../lib/errors';
 import { text } from '../../lib/form';
 
 type ProviderType =
@@ -149,6 +151,11 @@ export const preset = (id: PresetId) => PRESETS.find((p) => p.id === id) ?? CUST
 
 export const PROVIDER_PATH = (org: string, id = '') =>
   `/orgs/${org}/providers${id ? `/${id}` : ''}`;
+/** Key of the discovery mutation, so the page can tell a discovery is running. */
+export const DISCOVER_MUTATION_KEY = (org: string) => ['provider-discovery', org];
+/** A modal's form error: an API error's message, or a translation key thrown by a form helper. */
+export const formErrorMessage = (error: unknown, t: TFunction) =>
+  error ? t(errorMessage(error, t), { defaultValue: errorMessage(error, t) }) : undefined;
 export const optionalText = (value: string) => value.trim() || undefined;
 export const numberText = (value: string) => {
   const parsed = Number(value);

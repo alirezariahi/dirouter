@@ -1,49 +1,35 @@
 /**
  * Providers and credential pools (DiTask 7.4). Secrets only exist in the add/rotate
  * password inputs; API responses are rendered as supplied (masked), never unmasked.
- * Presets and request bodies are in ./providers/logic.ts, the form sections in ./providers/.
+ * Presets and request bodies are in ./providers/logic.ts; the form sections and the provider,
+ * credential and discovery modals are in ./providers/.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type SyntheticEvent } from 'react';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { PluginPicker } from '../components/plugin-picker';
 import { ProviderSpendCard } from '../components/provider-spend';
 import { CredentialBalance, RefreshBalanceButton } from '../components/upstream-balance';
 import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
-import { Field, FormError } from '../components/ui/field';
+import { FormError } from '../components/ui/field';
 import { Empty, ErrorState, Loading } from '../components/ui/states';
-import { type PluginChoice, pluginChoiceReady } from '../lib/plugins';
 import { api } from '../lib/api';
 import { formatDate } from '../lib/date';
 import { errorMessage } from '../lib/errors';
-import { text } from '../lib/form';
 import { currentOrg, useSession } from '../lib/session';
 import { useSettings } from '../settings';
-import { CredentialFields } from './providers/credential-fields';
-import { Badge, BreakerBadge, LabeledSelect, ProbeNotice } from './providers/fields';
+import { CredentialModal } from './providers/credential-modal';
+import { DiscoveryModal } from './providers/discovery-modal';
+import { Badge, BreakerBadge, ProbeNotice } from './providers/fields';
 import {
   type Credential,
-  credentialBody,
-  type CredentialBody,
-  type CredentialStatus,
-  type DiscoveredModel,
-  type Discovery,
-  linesOf,
-  numberText,
-  optionalText,
-  passthroughPathsOf,
-  preset,
-  type PresetId,
-  PRESETS,
+  DISCOVER_MUTATION_KEY,
   type ProbeResult,
   type Provider,
   PROVIDER_PATH,
-  type ProviderBody,
   type RuntimeHealth,
-  timeoutBody,
 } from './providers/logic';
-import { NetworkFields } from './providers/network-fields';
+import { ProviderModal } from './providers/provider-modal';
 
 export default function ProvidersPage() {
   const { t } = useTranslation();
@@ -52,24 +38,17 @@ export default function ProvidersPage() {
   const org = currentOrg()?.id ?? '';
   const canWrite = ['OWNER', 'ADMIN'].includes(currentOrg()?.role ?? '');
   const qc = useQueryClient();
-  const [wizard, setWizard] = useState(false);
-  const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [presetId, setPresetId] = useState<PresetId>('openai');
-  const [pluginChoice, setPluginChoice] = useState<PluginChoice>({ acceptTerms: false });
-  const [wizardProvider, setWizardProvider] = useState<ProviderBody>();
-  const [editing, setEditing] = useState<Provider>();
-  const [credentialProvider, setCredentialProvider] = useState<Provider>();
-  const [rotating, setRotating] = useState<{ provider: Provider; credential: Credential }>();
+  /** `'new'` while the add wizard is open, the provider while its edit form is. */
+  const [providerTarget, setProviderTarget] = useState<'new' | Provider>();
+  const [credentialTarget, setCredentialTarget] = useState<{
+    provider: Provider;
+    rotating?: Credential;
+  }>();
   const [discoverProvider, setDiscoverProvider] = useState<Provider>();
-  const [discovery, setDiscovery] = useState<Discovery>();
-  const [addModelForms, setAddModelForms] = useState<
-    Record<string, { inputPerMTok: string; outputPerMTok: string }>
-  >({});
-  const [addingModel, setAddingModel] = useState('');
   const [probe, setProbe] = useState<Record<string, ProbeResult>>({});
   const [notice, setNotice] = useState('');
-  const [formError, setFormError] = useState<unknown>();
   const [actionError, setActionError] = useState<unknown>();
+  const discovering = useIsMutating({ mutationKey: DISCOVER_MUTATION_KEY(org) }) > 0;
 
   const providers = useQuery({
     queryKey: ['providers', org],
@@ -86,43 +65,6 @@ export default function ProvidersPage() {
     void qc.invalidateQueries({ queryKey: ['providers', org] });
     void qc.invalidateQueries({ queryKey: ['health', org] });
   };
-  const closeWizard = () => {
-    setWizard(false);
-    setStep(1);
-    setWizardProvider(undefined);
-    setFormError(undefined);
-  };
-  const saveProvider = useMutation({
-    mutationFn: ({ id, body }: { id?: string; body: ProviderBody }) =>
-      api<Provider>(PROVIDER_PATH(org, id), { method: id ? 'PATCH' : 'POST', body }),
-    onSuccess: () => {
-      invalidate();
-      closeWizard();
-      setEditing(undefined);
-    },
-    onError: setFormError,
-  });
-  const saveCredential = useMutation({
-    mutationFn: ({
-      providerId,
-      credentialId,
-      body,
-    }: {
-      providerId: string;
-      credentialId?: string;
-      body: CredentialBody & { status?: CredentialStatus };
-    }) =>
-      api<Provider>(
-        `${PROVIDER_PATH(org, providerId)}/credentials${credentialId ? `/${credentialId}` : ''}`,
-        { method: credentialId ? 'PATCH' : 'POST', body },
-      ),
-    onSuccess: () => {
-      invalidate();
-      setCredentialProvider(undefined);
-      setRotating(undefined);
-    },
-    onError: setFormError,
-  });
   const statusMutation = useMutation({
     mutationFn: ({ provider, credential }: { provider: Provider; credential: Credential }) =>
       api<Provider>(`${PROVIDER_PATH(org, provider.id)}/credentials/${credential.id}`, {
@@ -164,128 +106,10 @@ export default function ProvidersPage() {
     },
     onError: setActionError,
   });
-  const discover = useMutation({
-    mutationFn: (providerId: string) =>
-      api<Discovery>(`${PROVIDER_PATH(org, providerId)}/discover`, { method: 'POST', body: {} }),
-    onSuccess: (result) => {
-      setDiscovery(result);
-      setAddModelForms({});
-    },
-    onError: setActionError,
-  });
-  const addModels = useMutation({
-    mutationFn: async () => {
-      if (!discoverProvider || !discovery) return 0;
-      let added = 0;
-      const failures: string[] = [];
-      for (const model of discovery.models) {
-        const pricing = addModelForms[model.upstreamModel];
-        if (!pricing || model.inCatalog) continue;
-        setAddingModel(model.upstreamModel);
-        try {
-          await api(`/orgs/${org}/models`, {
-            method: 'POST',
-            body: {
-              providerId: discoverProvider.id,
-              upstreamModel: model.upstreamModel,
-              ...(model.catalog
-                ? { catalogKey: model.catalog.key }
-                : {
-                    pricing: {
-                      inputPerMTok: pricing.inputPerMTok.trim(),
-                      outputPerMTok: pricing.outputPerMTok.trim(),
-                    },
-                  }),
-            },
-          });
-          added += 1;
-        } catch {
-          failures.push(model.upstreamModel);
-        }
-      }
-      if (failures.length)
-        throw new Error(t('providers.modelAddFailed', { models: failures.join(', ') }));
-      return added;
-    },
-    onSuccess: (added) => {
-      setNotice(t('providers.modelsAdded', { count: added }));
-      setDiscoverProvider(undefined);
-      setDiscovery(undefined);
-      setAddModelForms({});
-      invalidate();
-    },
-    onError: setActionError,
-    onSettled: () => {
-      setAddingModel('');
-    },
-  });
-  function toggleModel(model: DiscoveredModel, checked: boolean) {
-    setAddModelForms((old) => {
-      const next = { ...old };
-      if (checked)
-        next[model.upstreamModel] = old[model.upstreamModel] ?? {
-          inputPerMTok: '0',
-          outputPerMTok: '0',
-        };
-      else {
-        const { [model.upstreamModel]: _removed, ...rest } = next;
-        return rest;
-      }
-      return next;
-    });
-  }
-
-  function submitProvider(event: SyntheticEvent<HTMLFormElement>, id?: string) {
-    event.preventDefault();
-    setFormError(undefined);
-    const form = new FormData(event.currentTarget);
-    const selected = preset(presetId);
-    const baseUrl = text(form, 'baseUrl').trim();
-    const proxyUrl = optionalText(text(form, 'proxyUrl'));
-    const body: ProviderBody = {
-      name: text(form, 'name').trim(),
-      ...(!id ? { type: selected.type } : {}),
-      ...(baseUrl ? { baseUrl } : {}),
-      enabled: id && editing ? editing.enabled : true,
-      ...(proxyUrl ? { proxyUrl } : {}),
-      ...(timeoutBody(form) ? { timeouts: timeoutBody(form) } : {}),
-      ...(numberText(text(form, 'maxConcurrency'))
-        ? { maxConcurrency: numberText(text(form, 'maxConcurrency')) }
-        : {}),
-    };
-    if (!id && selected.type === 'openai-compatible' && selected.id !== 'custom')
-      body.options = { preset: selected.id };
-    // Pass-through paths live in `options`, which a save replaces as a whole (card 30.7): only a
-    // changed list is sent, merged into the provider's other options.
-    const paths = linesOf(text(form, 'passthroughPaths'));
-    if (id && editing && paths.join('\n') !== passthroughPathsOf(editing).join('\n')) {
-      const { passthroughPaths: _old, ...rest } = editing.options;
-      body.options = { ...rest, ...(paths.length > 0 ? { passthroughPaths: paths } : {}) };
-    }
-    saveProvider.mutate({ ...(id ? { id } : {}), body });
-  }
-  function submitCredential(event: SyntheticEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setFormError(undefined);
-    const provider = credentialProvider ?? rotating?.provider;
-    if (!provider) return;
-    try {
-      saveCredential.mutate({
-        providerId: provider.id,
-        ...(rotating ? { credentialId: rotating.credential.id } : {}),
-        body: credentialBody(new FormData(event.currentTarget), !rotating),
-      });
-    } catch (error) {
-      setFormError(error);
-    }
-  }
   function startDiscovery(provider: Provider) {
     setActionError(undefined);
     setNotice('');
-    setDiscovery(undefined);
-    setAddModelForms({});
     setDiscoverProvider(provider);
-    discover.mutate(provider.id);
   }
 
   if (providers.isPending) return <Loading />;
@@ -293,12 +117,6 @@ export default function ProvidersPage() {
     return <ErrorState error={providers.error} onRetry={() => void providers.refetch()} />;
 
   const rows = providers.data;
-  const activePreset = preset(presetId);
-  const providerModal = wizard || editing;
-  const credentialModal = credentialProvider ?? rotating?.provider;
-  const message = formError
-    ? t(errorMessage(formError, t), { defaultValue: errorMessage(formError, t) })
-    : undefined;
 
   return (
     <section className="enter flex flex-col gap-6">
@@ -311,9 +129,7 @@ export default function ProvidersPage() {
           <Button
             className="ms-auto"
             onClick={() => {
-              setWizard(true);
-              setStep(1);
-              setFormError(undefined);
+              setProviderTarget('new');
             }}
           >
             {t('providers.add')}
@@ -339,7 +155,7 @@ export default function ProvidersPage() {
             {canWrite ? (
               <Button
                 onClick={() => {
-                  setWizard(true);
+                  setProviderTarget('new');
                 }}
               >
                 {t('providers.add')}
@@ -393,7 +209,7 @@ export default function ProvidersPage() {
                         onClick={() => {
                           startDiscovery(provider);
                         }}
-                        disabled={discover.isPending}
+                        disabled={discovering}
                       >
                         {t('providers.discover')}
                       </Button>
@@ -407,8 +223,7 @@ export default function ProvidersPage() {
                       <Button
                         variant="outline"
                         onClick={() => {
-                          setFormError(undefined);
-                          setEditing(provider);
+                          setProviderTarget(provider);
                         }}
                       >
                         {t('providers.edit')}
@@ -468,8 +283,7 @@ export default function ProvidersPage() {
                         variant="outline"
                         className="ms-auto h-8 text-xs"
                         onClick={() => {
-                          setFormError(undefined);
-                          setCredentialProvider(provider);
+                          setCredentialTarget({ provider });
                         }}
                       >
                         {t('providers.addCredential')}
@@ -599,8 +413,10 @@ export default function ProvidersPage() {
                                         className="h-7 px-2 text-xs"
                                         variant="outline"
                                         onClick={() => {
-                                          setFormError(undefined);
-                                          setRotating({ provider, credential });
+                                          setCredentialTarget({
+                                            provider,
+                                            rotating: credential,
+                                          });
                                         }}
                                       >
                                         {t('providers.rotate')}
@@ -646,425 +462,48 @@ export default function ProvidersPage() {
         </div>
       )}
 
-      {providerModal ? (
-        <div
-          className="fixed inset-0 z-50 overflow-y-auto bg-black/50 backdrop-blur-[2px] p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label={editing ? t('providers.editProvider') : t('providers.add')}
-        >
-          <Card className="mx-auto my-8 w-full max-w-2xl">
-            <div className="mb-4 flex items-center gap-3">
-              <div>
-                <h2 className="text-xl font-semibold">
-                  {editing ? t('providers.editProvider') : t('providers.add')}
-                </h2>
-                {!editing ? (
-                  <p className="text-xs text-muted">{t('providers.step', { step })}</p>
-                ) : null}
-              </div>
-              <Button
-                variant="ghost"
-                className="ms-auto"
-                aria-label={t('providers.close')}
-                onClick={() => {
-                  closeWizard();
-                  setEditing(undefined);
-                }}
-              >
-                ×
-              </Button>
-            </div>
-            <FormError message={message} />
-            {editing ? (
-              <form
-                className="mt-3 flex flex-col gap-3"
-                onSubmit={(e) => {
-                  submitProvider(e, editing.id);
-                }}
-              >
-                <Field
-                  label={t('providers.name')}
-                  name="name"
-                  required
-                  maxLength={100}
-                  defaultValue={editing.name}
-                />
-                <Field
-                  label={t('providers.baseUrl')}
-                  name="baseUrl"
-                  type="url"
-                  required
-                  dir="ltr"
-                  defaultValue={editing.baseUrl}
-                />
-                <NetworkFields provider={editing} />
-                <div className="flex justify-end gap-2">
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      setEditing(undefined);
-                    }}
-                  >
-                    {t('providers.cancel')}
-                  </Button>
-                  <Button type="submit" disabled={saveProvider.isPending}>
-                    {t('providers.save')}
-                  </Button>
-                </div>
-              </form>
-            ) : (
-              <>
-                {step === 1 ? (
-                  <div className="mt-3 flex flex-col gap-3">
-                    <LabeledSelect
-                      label={t('providers.preset')}
-                      value={presetId}
-                      onChange={(e) => {
-                        setPresetId(e.target.value as PresetId);
-                      }}
-                    >
-                      {PRESETS.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {t(`providers.presets.${item.id}`)}
-                        </option>
-                      ))}
-                    </LabeledSelect>
-                    <p className="rounded-lg bg-border/30 p-3 text-sm text-muted">
-                      {t(`providers.presetHelp.${activePreset.type}`)}
-                    </p>
-                    {activePreset.type === 'plugin' ? (
-                      <PluginPicker org={org} choice={pluginChoice} onChange={setPluginChoice} />
-                    ) : null}
-                    <div className="flex justify-end">
-                      <Button
-                        disabled={
-                          activePreset.type === 'plugin' && !pluginChoiceReady(pluginChoice)
-                        }
-                        onClick={() => {
-                          setStep(2);
-                        }}
-                      >
-                        {t('providers.next')}
-                      </Button>
-                    </div>
-                  </div>
-                ) : null}
-                {step === 2 ? (
-                  <form
-                    className="mt-3 flex flex-col gap-3"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const form = new FormData(e.currentTarget);
-                      const baseUrl = text(form, 'baseUrl').trim();
-                      const paths = linesOf(text(form, 'passthroughPaths'));
-                      const options: Record<string, unknown> = {
-                        ...(activePreset.type === 'openai-compatible' &&
-                        activePreset.id !== 'custom'
-                          ? { preset: activePreset.id }
-                          : {}),
-                        ...(activePreset.type === 'plugin' && pluginChoice.plugin
-                          ? { plugin: pluginChoice.plugin.name }
-                          : {}),
-                        ...(paths.length > 0 ? { passthroughPaths: paths } : {}),
-                      };
-                      setWizardProvider({
-                        name: text(form, 'name').trim(),
-                        type: activePreset.type,
-                        ...(baseUrl ? { baseUrl } : {}),
-                        enabled: true,
-                        ...(optionalText(text(form, 'proxyUrl'))
-                          ? { proxyUrl: optionalText(text(form, 'proxyUrl')) }
-                          : {}),
-                        ...(timeoutBody(form) ? { timeouts: timeoutBody(form) } : {}),
-                        ...(numberText(text(form, 'maxConcurrency'))
-                          ? { maxConcurrency: numberText(text(form, 'maxConcurrency')) }
-                          : {}),
-                        ...(Object.keys(options).length > 0 ? { options } : {}),
-                        ...(activePreset.type === 'plugin' && pluginChoice.plugin?.termsWarning
-                          ? { acceptTerms: true }
-                          : {}),
-                      });
-                      setStep(3);
-                    }}
-                  >
-                    <Field
-                      label={t('providers.name')}
-                      name="name"
-                      required
-                      maxLength={100}
-                      defaultValue={
-                        wizardProvider?.name ?? t(`providers.presets.${activePreset.id}`)
-                      }
-                    />
-                    <Field
-                      label={t('providers.baseUrl')}
-                      name="baseUrl"
-                      type="url"
-                      required
-                      dir="ltr"
-                      defaultValue={
-                        wizardProvider?.baseUrl ??
-                        (activePreset.type === 'plugin'
-                          ? (pluginChoice.plugin?.defaultBaseUrl ?? '')
-                          : activePreset.baseUrl)
-                      }
-                    />
-                    <NetworkFields />
-                    <div className="flex justify-between">
-                      <Button
-                        variant="ghost"
-                        onClick={() => {
-                          setStep(1);
-                        }}
-                      >
-                        {t('providers.back')}
-                      </Button>
-                      <Button type="submit">{t('providers.next')}</Button>
-                    </div>
-                  </form>
-                ) : null}
-                {step === 3 ? (
-                  <form
-                    className="mt-3 flex flex-col gap-3"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      setFormError(undefined);
-                      try {
-                        const credential = credentialBody(
-                          new FormData(e.currentTarget),
-                          true,
-                        ) as CredentialBody & { secret: string };
-                        if (wizardProvider)
-                          saveProvider.mutate({
-                            body: {
-                              ...wizardProvider,
-                              credentials: [credential],
-                            },
-                          });
-                      } catch (error) {
-                        setFormError(error);
-                      }
-                    }}
-                  >
-                    <p className="text-sm text-muted">{t('providers.firstCredential')}</p>
-                    <CredentialFields />
-                    <div className="flex justify-between">
-                      <Button
-                        variant="ghost"
-                        onClick={() => {
-                          setStep(2);
-                        }}
-                      >
-                        {t('providers.back')}
-                      </Button>
-                      <Button type="submit" disabled={saveProvider.isPending}>
-                        {t('providers.create')}
-                      </Button>
-                    </div>
-                  </form>
-                ) : null}
-              </>
-            )}
-          </Card>
-        </div>
-      ) : null}
+      <ProviderModal
+        org={org}
+        target={providerTarget}
+        onClose={() => {
+          setProviderTarget(undefined);
+        }}
+        onSaved={() => {
+          invalidate();
+          setProviderTarget(undefined);
+        }}
+      />
 
-      {credentialModal ? (
-        <div
-          className="fixed inset-0 z-50 overflow-y-auto bg-black/50 backdrop-blur-[2px] p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label={rotating ? t('providers.rotateCredential') : t('providers.addCredential')}
-        >
-          <Card className="mx-auto my-8 w-full max-w-lg">
-            <div className="mb-4 flex items-center gap-3">
-              <h2 className="text-xl font-semibold">
-                {rotating ? t('providers.rotateCredential') : t('providers.addCredential')}
-              </h2>
-              <Button
-                variant="ghost"
-                className="ms-auto"
-                aria-label={t('providers.close')}
-                onClick={() => {
-                  setCredentialProvider(undefined);
-                  setRotating(undefined);
-                }}
-              >
-                ×
-              </Button>
-            </div>
-            <p className="mb-3 text-sm text-muted">
-              {credentialModal.name}
-              {rotating ? ` · ${rotating.credential.name} · ${rotating.credential.secret}` : ''}
-            </p>
-            <FormError message={message} />
-            <form className="mt-3 flex flex-col gap-3" onSubmit={submitCredential}>
-              <CredentialFields credential={rotating?.credential} />
-              <div className="flex justify-end gap-2">
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    setCredentialProvider(undefined);
-                    setRotating(undefined);
-                  }}
-                >
-                  {t('providers.cancel')}
-                </Button>
-                <Button type="submit" disabled={saveCredential.isPending}>
-                  {rotating ? t('providers.rotateSave') : t('providers.save')}
-                </Button>
-              </div>
-            </form>
-          </Card>
-        </div>
+      {credentialTarget ? (
+        <CredentialModal
+          org={org}
+          provider={credentialTarget.provider}
+          rotating={credentialTarget.rotating}
+          onClose={() => {
+            setCredentialTarget(undefined);
+          }}
+          onSaved={() => {
+            invalidate();
+            setCredentialTarget(undefined);
+          }}
+        />
       ) : null}
 
       {discoverProvider ? (
-        <div
-          className="fixed inset-0 z-50 overflow-y-auto bg-black/50 backdrop-blur-[2px] p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label={t('providers.discover')}
-        >
-          <Card className="mx-auto my-8 w-full max-w-2xl">
-            <div className="mb-4 flex items-center gap-3">
-              <div>
-                <h2 className="text-xl font-semibold">{t('providers.discoveredModels')}</h2>
-                <p className="text-sm text-muted">{discoverProvider.name}</p>
-              </div>
-              <Button
-                variant="ghost"
-                className="ms-auto"
-                aria-label={t('providers.close')}
-                onClick={() => {
-                  setDiscoverProvider(undefined);
-                }}
-              >
-                ×
-              </Button>
-            </div>
-            {discover.isPending ? <Loading /> : null}
-            {discovery ? (
-              <div className="flex flex-col gap-3">
-                <ProbeNotice result={discovery} />
-                <p className="text-xs text-muted">{t('providers.discoveryHelp')}</p>
-                {discovery.models.length === 0 ? (
-                  <Empty title={t('providers.noModels')} />
-                ) : (
-                  <ul className="max-h-80 divide-y divide-border overflow-y-auto">
-                    {discovery.models.map((model) => {
-                      const selectable = !model.inCatalog;
-                      const selected = Boolean(addModelForms[model.upstreamModel]);
-                      return (
-                        <li key={model.upstreamModel} className="flex flex-col gap-2 py-3">
-                          <div className="flex items-center gap-3">
-                            <input
-                              type="checkbox"
-                              aria-label={t('providers.selectModel', {
-                                model: model.upstreamModel,
-                              })}
-                              disabled={!selectable}
-                              checked={selected}
-                              onChange={(e) => {
-                                toggleModel(model, e.target.checked);
-                              }}
-                            />
-                            <code dir="ltr">{model.upstreamModel}</code>
-                            {model.inCatalog ? (
-                              <Badge tone="muted">{t('providers.inCatalog')}</Badge>
-                            ) : model.catalog ? (
-                              <Badge tone="good">{t('providers.newModel')}</Badge>
-                            ) : (
-                              <Badge tone="warn">{t('providers.pricingRequired')}</Badge>
-                            )}
-                            {model.catalog?.contextWindow ? (
-                              <span className="ms-auto text-xs text-muted">
-                                {model.catalog.contextWindow.toLocaleString()}{' '}
-                                {t('providers.tokens')}
-                              </span>
-                            ) : null}
-                          </div>
-                          {selected && !model.catalog ? (
-                            <div className="grid gap-2 ps-7 sm:grid-cols-2">
-                              <Field
-                                label={t('providers.inputPrice')}
-                                aria-label={t('providers.inputPriceFor', {
-                                  model: model.upstreamModel,
-                                })}
-                                type="number"
-                                min={0}
-                                step="any"
-                                required
-                                value={addModelForms[model.upstreamModel]?.inputPerMTok ?? '0'}
-                                onChange={(e) => {
-                                  const value = e.target.value;
-                                  setAddModelForms((old) => ({
-                                    ...old,
-                                    [model.upstreamModel]: {
-                                      inputPerMTok: value,
-                                      outputPerMTok: old[model.upstreamModel]?.outputPerMTok ?? '0',
-                                    },
-                                  }));
-                                }}
-                                dir="ltr"
-                              />
-                              <Field
-                                label={t('providers.outputPrice')}
-                                aria-label={t('providers.outputPriceFor', {
-                                  model: model.upstreamModel,
-                                })}
-                                type="number"
-                                min={0}
-                                step="any"
-                                required
-                                value={addModelForms[model.upstreamModel]?.outputPerMTok ?? '0'}
-                                onChange={(e) => {
-                                  const value = e.target.value;
-                                  setAddModelForms((old) => ({
-                                    ...old,
-                                    [model.upstreamModel]: {
-                                      inputPerMTok: old[model.upstreamModel]?.inputPerMTok ?? '0',
-                                      outputPerMTok: value,
-                                    },
-                                  }));
-                                }}
-                                dir="ltr"
-                              />
-                            </div>
-                          ) : null}
-                          {addingModel === model.upstreamModel ? (
-                            <span className="ps-7 text-xs text-muted">
-                              {t('providers.addingModel')}
-                            </span>
-                          ) : null}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-                <div className="flex justify-end gap-2">
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      setDiscoverProvider(undefined);
-                    }}
-                  >
-                    {t('providers.cancel')}
-                  </Button>
-                  <Button
-                    disabled={addModels.isPending || Object.keys(addModelForms).length === 0}
-                    onClick={() => {
-                      addModels.mutate();
-                    }}
-                  >
-                    {t('providers.addSelected')}
-                  </Button>
-                </div>
-              </div>
-            ) : null}
-          </Card>
-        </div>
+        <DiscoveryModal
+          key={discoverProvider.id}
+          org={org}
+          provider={discoverProvider}
+          onClose={() => {
+            setDiscoverProvider(undefined);
+          }}
+          onAdded={(added) => {
+            setNotice(added);
+            setDiscoverProvider(undefined);
+            invalidate();
+          }}
+          onError={setActionError}
+        />
       ) : null}
     </section>
   );
