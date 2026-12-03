@@ -32,6 +32,14 @@ Every policy type applies to the tool stages (card 39.3). `json_schema` only che
 
 **MCP gateway.** On `tools/call` the arguments go through `tool_call` before they are forwarded and the result goes through `tool_result` before it is returned. The result's text items, the text of embedded resources and every string in `structuredContent` are checked. A blocked call or result comes back as a tool error result (`isError: true`) with the policy's message, so the client's model learns the call was refused instead of reading what the tool returned. A blocked call is never forwarded.
 
+## Other entry points
+
+The same policies, local ones first and then the calls, apply outside chat too:
+
+- **Pass-through** (`/passthrough/...`): the string values of a JSON request body go through `request`, and a JSON answer through `response`, with every policy type, calls included. A fail-closed policy whose call fails blocks the request. Streams and binary bodies are not checked, as before.
+- **Batches and legacy `/v1/completions`**: each body goes through `request`, then `tool_result` on the tool results it carries (`role: tool` messages and Responses `function_call_output` items). Calls are billed to the key and counted in the organization's statistics. A batch is refused as a whole when one line is blocked.
+- **Realtime sessions** (`/v1/realtime`): the text a client sends goes through the local `request` and `tool_result` policies: the session's `instructions` (`session.update`, and the session a client secret was minted with), the text of `conversation.item.create` items (a `function_call_output` is a tool result), and the `instructions` and `input` of `response.create`. A block answers with an `error` event (carrying the client's `event_id`) and the event never reaches the provider; a redaction rewrites the event first. A realtime event cannot wait for a call, so policies that need one are not run there: when an enforced policy that would check this text needs a call and is a platform baseline (or an organization's copy of one) or fails closed, the session is refused with `403` at the handshake. An organization's own fail-open policy that needs a call is skipped, as its fail mode allows. Audio and the provider's answers are not checked: `response` and `tool_call` policies do not apply to realtime sessions.
+
 ## External services (`external`)
 
 An organization can keep using the safety service it already pays for (card 39.1). `config.provider` names the service; the credential is the policy's write-only `secret`.

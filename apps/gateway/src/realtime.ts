@@ -30,6 +30,7 @@ import type { Duplex } from 'node:stream';
 
 import type {
   CanonicalUsage,
+  GuardrailPolicy,
   MediaUsage,
   RetryPolicy,
   UpstreamErrorClass,
@@ -64,7 +65,14 @@ import { type RawData, WebSocket, WebSocketServer } from 'ws';
 import { authenticate, extractApiKey } from './auth.js';
 import type { LoadedConfig } from './config-store.js';
 import { resolveCredentialKey, tokenFailure } from './credential-tokens.js';
+import { reportStage } from './guardrail-pipeline.js';
+import { policiesFor } from './guardrails.js';
 import { chargeUnits, chargeUsd } from './pricing.js';
+import {
+  guardRealtimeEvent,
+  realtimePolicies,
+  realtimeUncheckable,
+} from './realtime-guardrails.js';
 import { type ProxyDeps, toClientError } from './proxy.js';
 import { type Attribution, attributionFields, requestAttribution } from './attribution.js';
 import { planErrorToClient, routingFromRequest } from './route-request.js';
@@ -263,6 +271,8 @@ interface SessionContext {
   started: number;
   /** End user, tags and cost center of the handshake (cards 33.2 and 33.4). */
   attribution: Attribution;
+  /** The key's policies that check the client's text (realtime-guardrails.ts). */
+  guardrails: GuardrailPolicy[];
 }
 
 type EndKind = 'wait' | 'cancel';
@@ -372,11 +382,26 @@ class RealtimeSession {
       );
       return;
     }
+    // Request and tool-result guardrails on the text the event carries (realtime-guardrails.ts).
+    const guard = guardRealtimeEvent(this.ctx.guardrails, event);
+    const report = { deps: this.gateway.deps, requestId: this.id, key: this.ctx.key };
+    for (const { stage, result } of guard.results)
+      reportStage({ ...report, policies: this.ctx.guardrails }, stage, result);
+    if (guard.blocked) {
+      this.gateway.deps.metrics?.reject('guardrail', guard.blocked.policy.type);
+      this.#sendClient(
+        errorEvent(
+          new DiRouterError('invalid_request', { message: guard.blocked.message, status: 400 }),
+          typeof event.event_id === 'string' ? event.event_id : undefined,
+        ),
+      );
+      return;
+    }
     const rewritten =
       event.type === 'session.update'
         ? withModel(event, this.ctx.candidate.model.upstreamModel)
         : undefined;
-    this.#sendUpstream(rewritten ?? data);
+    this.#sendUpstream(rewritten ?? (guard.changed ? event : data));
   }
 
   #fromUpstream(data: RawData) {
@@ -799,6 +824,40 @@ export class RealtimeGateway {
       return;
     }
 
+    // Guardrails (realtime-guardrails.ts): the local request and tool-result policies check the
+    // client's text during the session. A policy that needs a call the session cannot make, and
+    // may not skip (a platform baseline, or fail-closed), refuses the session.
+    const guardrails = realtimePolicies(policiesFor(config.snapshot.guardrails, key));
+    const uncheckable = realtimeUncheckable(guardrails)[0];
+    if (uncheckable) {
+      deps.metrics?.reject('guardrail', uncheckable.type);
+      refuse(
+        socket,
+        new ForbiddenError('forbidden', {
+          message: `Realtime sessions are not available to this key: the guardrail '${uncheckable.name}' needs a check that a realtime session cannot run`,
+        }),
+        sessionId,
+      );
+      return;
+    }
+    // The session a client secret was minted with is checked like a `session.update`.
+    const minted = claims?.session
+      ? ({ type: 'session.update', session: structuredClone(claims.session) } as Json)
+      : undefined;
+    const mintedGuard = minted ? guardRealtimeEvent(guardrails, minted) : undefined;
+    if (mintedGuard?.blocked) {
+      deps.metrics?.reject('guardrail', mintedGuard.blocked.policy.type);
+      refuse(
+        socket,
+        new DiRouterError('invalid_request', {
+          message: mintedGuard.blocked.message,
+          status: 400,
+        }),
+        sessionId,
+      );
+      return;
+    }
+
     const selected = this.#candidates(config, key, model);
     if (selected instanceof DiRouterError) {
       refuse(socket, selected, sessionId);
@@ -994,14 +1053,15 @@ export class RealtimeGateway {
     }
 
     // Only now is the client upgraded: no session exists until a provider accepted one.
-    const initial = claims?.session
+    const session = minted ? record(minted.session) : undefined;
+    const initial = session
       ? {
           type: 'session.update',
           event_id: `event_${ulid()}`,
           session:
-            'model' in claims.session
-              ? { ...claims.session, model: result.candidate.model.upstreamModel }
-              : claims.session,
+            'model' in session
+              ? { ...session, model: result.candidate.model.upstreamModel }
+              : session,
         }
       : undefined;
     this.#wss.handleUpgrade(req, socket, head, (client) => {
@@ -1016,6 +1076,7 @@ export class RealtimeGateway {
           connectAttempts: result.attempts,
           started,
           attribution,
+          guardrails,
         },
         client,
         upstream,

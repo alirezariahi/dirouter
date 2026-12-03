@@ -34,6 +34,8 @@ const KEY_ALL = 'dr-pass-all-000001';
 const KEY_WALLET = 'dr-pass-wallet-001';
 const KEY_RPM = 'dr-pass-rpm-000001';
 const KEY_ONE = 'dr-pass-one-000001';
+const KEY_HOOK = 'dr-pass-hook-00001';
+const KEY_DEAD = 'dr-pass-dead-00001';
 const UPSTREAM_SECRET = 'upstream-credential-value';
 
 describe('pass-through helpers', () => {
@@ -170,6 +172,9 @@ describe('pass-through routes', () => {
   const seen: Seen[] = [];
   const slow: ServerResponse[] = [];
   let echo: Server;
+  /** A customer's guardrail webhook: blocks "hook-says-no", and answers that leak a code. */
+  let hook: Server;
+  const hooked: { stage: string; text: string }[] = [];
   let gw: ReturnType<typeof buildGateway>;
   let base = '';
   let mockRoot = '';
@@ -274,6 +279,27 @@ describe('pass-through routes', () => {
     await new Promise<void>((resolve) => echo.listen(0, '127.0.0.1', resolve));
     const ea = echo.address();
     const echoRoot = `http://127.0.0.1:${String(typeof ea === 'object' && ea ? ea.port : 0)}`;
+
+    hook = createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c: Buffer) => (raw += c.toString()));
+      req.on('end', () => {
+        const body = JSON.parse(raw) as { stage: string; text: string };
+        hooked.push({ stage: body.stage, text: body.text });
+        const no =
+          body.text.includes('hook-says-no') ||
+          (body.stage === 'response' && body.text.includes('the code is'));
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify(
+            no ? { decision: 'block', message: 'The hook said no' } : { decision: 'allow' },
+          ),
+        );
+      });
+    });
+    await new Promise<void>((resolve) => hook.listen(0, '127.0.0.1', resolve));
+    const ha = hook.address();
+    const hookUrl = `http://127.0.0.1:${String(typeof ha === 'object' && ha ? ha.port : 0)}/check`;
 
     const keyring = parseKeyring(generateKey());
     const credential = (id: string, headers: Record<string, string> = {}) => ({
@@ -467,6 +493,8 @@ describe('pass-through routes', () => {
           passthroughProviders: ['*'],
           rateLimit: { maxConcurrency: 1 },
         }),
+        key(KEY_HOOK, 'vk-hook', { passthroughProviders: ['*'] }),
+        key(KEY_DEAD, 'vk-dead', { passthroughProviders: ['*'] }),
       ],
       guardrails: [
         {
@@ -491,6 +519,30 @@ describe('pass-through routes', () => {
           config: { pattern: 'SECRET-\\d+' },
           action: 'redact',
         },
+        {
+          id: 'g-hook',
+          organizationId: 'org',
+          virtualKeyId: 'vk-hook',
+          name: 'customer hook',
+          enabled: true,
+          stage: 'both',
+          type: 'webhook',
+          config: { url: hookUrl, timeoutMs: 2_000, failMode: 'closed' },
+          action: 'block',
+          secret: encrypt(keyring, 'whsec_pass', 'guardrail:g-hook'),
+        },
+        {
+          id: 'g-dead',
+          organizationId: 'org',
+          virtualKeyId: 'vk-dead',
+          name: 'unreachable hook',
+          enabled: true,
+          stage: 'request',
+          type: 'webhook',
+          config: { url: 'http://127.0.0.1:9/check', timeoutMs: 500, failMode: 'closed' },
+          action: 'block',
+          secret: encrypt(keyring, 'whsec_pass', 'guardrail:g-dead'),
+        },
       ],
       settings: {},
     };
@@ -507,6 +559,7 @@ describe('pass-through routes', () => {
     await gw.app.close();
     await mock.close();
     await new Promise((resolve) => echo.close(resolve));
+    await new Promise((resolve) => hook.close(resolve));
   });
   beforeEach(() => {
     usage.length = 0;
@@ -688,6 +741,25 @@ describe('pass-through routes', () => {
     });
     const answer = await call(KEY_ALL, 'POST', '/passthrough/echo/leak', {});
     expect(await answer.json()).toEqual({ note: 'the code is [REDACTED]' });
+  });
+
+  it('runs policies that make a call, request and answer, failing closed when they cannot', async () => {
+    hooked.length = 0;
+    const blocked = await call(KEY_HOOK, 'POST', '/passthrough/echo/things', {
+      input: 'please hook-says-no',
+    });
+    expect(blocked.status).toBe(400);
+    expect(await blocked.text()).toContain('The hook said no');
+    expect(seen).toHaveLength(0);
+    expect(hooked).toEqual([{ stage: 'request', text: 'please hook-says-no' }]);
+    // The answer goes to the webhook too, before the client sees it.
+    const answer = await call(KEY_HOOK, 'POST', '/passthrough/echo/leak', {});
+    expect(answer.status).toBe(400);
+    expect(hooked.at(-1)).toMatchObject({ stage: 'response' });
+    // A fail-closed webhook that cannot be reached is no pass.
+    const dead = await call(KEY_DEAD, 'POST', '/passthrough/echo/things', { input: 'hello' });
+    expect(dead.status).toBe(400);
+    expect(await dead.text()).toMatch(/webhook is unavailable/);
   });
 
   it('keeps rate limits and refuses prepaid keys', async () => {
