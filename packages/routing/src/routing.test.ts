@@ -282,7 +282,7 @@ describe('router: targets regardless of platform health (ignoreHealth)', () => {
     for (let i = 0; i < 20; i++) s.health.providerBreaker('a').record(false);
     s.health.recordFailure(
       { providerId: 'b', modelId: 'm2', credentialId: 'b-k1' },
-      classified('rate_limit', { status: 429, retryAfterMs: 60_000 }),
+      classified('rate_limit', { message: 'slow down', status: 429, retryAfterMs: 60_000 }),
     );
     // The platform itself has nothing left to serve the combo with.
     expect(ids(s.router.resolve(key(), 'smart', { random: () => 0 }))).toBe(
