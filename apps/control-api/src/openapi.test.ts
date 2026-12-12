@@ -24,6 +24,7 @@ const NO_BODY = [
   '/mcp/servers/{id}/test',
   '/events/{id}/ack',
   '/security/rotate-key',
+  '/sso/domains/{domain}/verify',
   '/payments/reconcile',
   '/portal/oidc/start',
   '/portal/verify-email/resend',

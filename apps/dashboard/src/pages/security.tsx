@@ -51,6 +51,14 @@ interface SsoConnection {
   acsUrl?: string;
   metadataUrl?: string;
 }
+interface SsoDomain {
+  domain: string;
+  txtName: string;
+  txtValue: string;
+  verified: boolean;
+  verifiedAt: string | null;
+  lastCheckedAt: string | null;
+}
 interface CustomRole {
   id: string;
   name: string;
@@ -448,6 +456,108 @@ function SsoSection({ base, canManage }: { base: string; canManage: boolean }) {
   );
 }
 
+/**
+ * The domains of the organization's SSO connections and the DNS TXT record that proves each one;
+ * an unverified domain signs nobody in. Only an owner can ask for the check.
+ */
+function SsoDomainsSection({ base, canManage }: { base: string; canManage: boolean }) {
+  const { t } = useTranslation();
+  const settings = useSettings();
+  const qc = useQueryClient();
+  const [notice, setNotice] = useState<string>();
+  const query = useQuery({
+    queryKey: ['sso', base, 'domains'],
+    queryFn: () => api<SsoDomain[]>(`${base}/sso/domains`),
+  });
+  const verify = useMutation({
+    mutationFn: (domain: string) =>
+      api<SsoDomain>(`${base}/sso/domains/${encodeURIComponent(domain)}/verify`, {
+        method: 'POST',
+      }),
+    onMutate: () => {
+      setNotice(undefined);
+    },
+    onSuccess: (row) => {
+      setNotice(t('s2.security.domains.done', { domain: row.domain }));
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ['sso', base, 'domains'] }),
+  });
+  const rows = list<SsoDomain>(query.data);
+  if (!query.isPending && rows.length === 0) return null;
+  const failure = verify.error ?? query.error;
+  return (
+    <Section title={t('s2.security.domains.title')} help={t('s2.security.domains.help')}>
+      <FormError message={failure ? errorMessage(failure, t) : undefined} />
+      {notice ? (
+        <p role="status" className="text-sm">
+          {notice}
+        </p>
+      ) : null}
+      {query.isPending ? (
+        <Loading />
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {rows.map((row) => (
+            <li
+              key={row.domain}
+              data-testid={`sso-domain-${row.domain}`}
+              className="flex flex-wrap items-center justify-between gap-2 rounded border border-border px-3 py-2 text-sm"
+            >
+              <div className="flex min-w-0 flex-col gap-1">
+                <p dir="ltr" className="font-medium">
+                  {row.domain}
+                </p>
+                <p className="text-xs text-muted">
+                  {t('s2.security.domains.record')} · {t('s2.security.domains.name')}:{' '}
+                  <code dir="ltr" className="break-all">
+                    {row.txtName}
+                  </code>
+                </p>
+                <p className="text-xs text-muted">
+                  {t('s2.security.domains.value')}:{' '}
+                  <code dir="ltr" className="break-all">
+                    {row.txtValue}
+                  </code>
+                </p>
+                {row.lastCheckedAt ? (
+                  <p className="text-xs text-muted">
+                    {t('s2.security.domains.checked', {
+                      when: formatDate(row.lastCheckedAt, {
+                        calendar: settings.calendar,
+                        lang: settings.lang,
+                        time: true,
+                      }),
+                    })}
+                  </p>
+                ) : null}
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-muted">
+                  {row.verified
+                    ? t('s2.security.domains.verified')
+                    : t('s2.security.domains.pending')}
+                </span>
+                {row.verified ? null : (
+                  <Button
+                    variant="outline"
+                    className="h-7 px-2 text-xs"
+                    disabled={!canManage || verify.isPending}
+                    onClick={() => {
+                      verify.mutate(row.domain);
+                    }}
+                  >
+                    {t('s2.security.domains.verify')}
+                  </Button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
 function RolesSection({ base, canWrite }: { base: string; canWrite: boolean }) {
   const { t } = useTranslation();
   const settings = useSettings();
@@ -779,6 +889,7 @@ export default function SecurityPage() {
       </header>
       <PolicySection base={base} canWrite={canWrite} />
       {canWrite ? <SsoSection base={base} canManage={isOwner} /> : null}
+      {canWrite ? <SsoDomainsSection base={base} canManage={isOwner} /> : null}
       {canWrite ? <ScimTokens base={base} canManage={isOwner} /> : null}
       {can(membership, 'members:read') ? (
         <ServiceAccounts base={base} canManage={canWrite} role={membership?.role} />

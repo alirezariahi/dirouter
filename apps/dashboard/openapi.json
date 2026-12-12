@@ -29374,6 +29374,147 @@
         ]
       }
     },
+    "/api/v1/orgs/{orgId}/sso/domains": {
+      "get": {
+        "operationId": "SsoAdminController_listDomains",
+        "parameters": [
+          {
+            "name": "orgId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "domain": {
+                        "type": "string"
+                      },
+                      "txtName": {
+                        "type": "string"
+                      },
+                      "txtValue": {
+                        "type": "string"
+                      },
+                      "verified": {
+                        "type": "boolean"
+                      },
+                      "verifiedAt": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "lastCheckedAt": {
+                        "nullable": true,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "domain",
+                      "txtName",
+                      "txtValue",
+                      "verified",
+                      "verifiedAt",
+                      "lastCheckedAt"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "security"
+        ]
+      }
+    },
+    "/api/v1/orgs/{orgId}/sso/domains/{domain}/verify": {
+      "post": {
+        "operationId": "SsoAdminController_verifyDomain",
+        "parameters": [
+          {
+            "name": "orgId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "domain": {
+                      "type": "string"
+                    },
+                    "txtName": {
+                      "type": "string"
+                    },
+                    "txtValue": {
+                      "type": "string"
+                    },
+                    "verified": {
+                      "type": "boolean"
+                    },
+                    "verifiedAt": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "lastCheckedAt": {
+                      "nullable": true,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "domain",
+                    "txtName",
+                    "txtValue",
+                    "verified",
+                    "verifiedAt",
+                    "lastCheckedAt"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "security"
+        ]
+      }
+    },
     "/api/v1/orgs/{orgId}/sso/{id}": {
       "patch": {
         "operationId": "SsoAdminController_update",

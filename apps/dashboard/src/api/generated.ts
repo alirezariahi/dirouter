@@ -10599,6 +10599,28 @@ export type SsoAdminControllerCreateBody = {
 
 export type SsoAdminControllerCreate200 = {[key: string]: unknown};
 
+export type SsoAdminControllerListDomains200Item = {
+  domain: string;
+  txtName: string;
+  txtValue: string;
+  verified: boolean;
+  /** @nullable */
+  verifiedAt: string | null;
+  /** @nullable */
+  lastCheckedAt: string | null;
+};
+
+export type SsoAdminControllerVerifyDomain200 = {
+  domain: string;
+  txtName: string;
+  txtValue: string;
+  verified: boolean;
+  /** @nullable */
+  verifiedAt: string | null;
+  /** @nullable */
+  lastCheckedAt: string | null;
+};
+
 export type SsoAdminControllerUpdateBodyDefaultRole = typeof SsoAdminControllerUpdateBodyDefaultRole[keyof typeof SsoAdminControllerUpdateBodyDefaultRole];
 
 
@@ -48311,6 +48333,201 @@ export function useSsoAdminControllerCreate<TData = Awaited<ReturnType<typeof ss
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getSsoAdminControllerCreateQueryOptions(orgId,ssoAdminControllerCreateBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type ssoAdminControllerListDomainsResponse200 = {
+  data: SsoAdminControllerListDomains200Item[]
+  status: 200
+}
+
+export type ssoAdminControllerListDomainsResponseSuccess = (ssoAdminControllerListDomainsResponse200) & {
+  headers: Headers;
+};
+;
+
+export type ssoAdminControllerListDomainsResponse = (ssoAdminControllerListDomainsResponseSuccess)
+
+export const getSsoAdminControllerListDomainsUrl = (orgId: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/sso/domains`
+}
+
+export const ssoAdminControllerListDomains = async (orgId: string, options?: Parameters<typeof orvalFetch>[1]): Promise<ssoAdminControllerListDomainsResponse> => {
+
+  return orvalFetch<ssoAdminControllerListDomainsResponse>(getSsoAdminControllerListDomainsUrl(orgId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getSsoAdminControllerListDomainsMutationKey = () => ['ssoAdminControllerListDomains'] as const;
+
+export const getSsoAdminControllerListDomainsMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof ssoAdminControllerListDomains>>, TError,SsoAdminControllerListDomainsMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof ssoAdminControllerListDomains>>, TError,SsoAdminControllerListDomainsMutationVariables, TContext> => {
+
+const mutationKey = getSsoAdminControllerListDomainsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof ssoAdminControllerListDomains>>, SsoAdminControllerListDomainsMutationVariables> = (props) => {
+          const {orgId} = props ?? {};
+
+          return  ssoAdminControllerListDomains(orgId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SsoAdminControllerListDomainsMutationResult = NonNullable<Awaited<ReturnType<typeof ssoAdminControllerListDomains>>>
+
+    export type SsoAdminControllerListDomainsMutationError = unknown
+    export type SsoAdminControllerListDomainsMutationVariables = {orgId: string}
+
+    export const useSsoAdminControllerListDomains = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof ssoAdminControllerListDomains>>, TError,SsoAdminControllerListDomainsMutationVariables, TContext>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof ssoAdminControllerListDomains>>,
+        TError,
+        SsoAdminControllerListDomainsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSsoAdminControllerListDomainsMutationOptions(options), queryClient);
+    }
+
+export type ssoAdminControllerVerifyDomainResponse200 = {
+  data: SsoAdminControllerVerifyDomain200
+  status: 200
+}
+
+export type ssoAdminControllerVerifyDomainResponseSuccess = (ssoAdminControllerVerifyDomainResponse200) & {
+  headers: Headers;
+};
+;
+
+export type ssoAdminControllerVerifyDomainResponse = (ssoAdminControllerVerifyDomainResponseSuccess)
+
+export const getSsoAdminControllerVerifyDomainUrl = (orgId: string,
+    domain: string,) => {
+
+
+
+
+  return `/api/v1/orgs/${orgId}/sso/domains/${domain}/verify`
+}
+
+export const ssoAdminControllerVerifyDomain = async (orgId: string,
+    domain: string, options?: Parameters<typeof orvalFetch>[1]): Promise<ssoAdminControllerVerifyDomainResponse> => {
+
+  return orvalFetch<ssoAdminControllerVerifyDomainResponse>(getSsoAdminControllerVerifyDomainUrl(orgId,domain),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getSsoAdminControllerVerifyDomainQueryKey = (orgId: string,
+    domain: string,) => {
+    return [
+    'POST', `/api/v1/orgs/${orgId}/sso/domains/${domain}/verify`
+    ] as const;
+    }
+
+
+export const getSsoAdminControllerVerifyDomainQueryOptions = <TData = Awaited<ReturnType<typeof ssoAdminControllerVerifyDomain>>, TError = unknown>(orgId: string,
+    domain: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ssoAdminControllerVerifyDomain>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getSsoAdminControllerVerifyDomainQueryKey(orgId,domain);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof ssoAdminControllerVerifyDomain>>> = ({ signal }) => ssoAdminControllerVerifyDomain(orgId,domain, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: orgId !== null && orgId !== undefined && domain !== null && domain !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof ssoAdminControllerVerifyDomain>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type SsoAdminControllerVerifyDomainQueryResult = NonNullable<Awaited<ReturnType<typeof ssoAdminControllerVerifyDomain>>>
+export type SsoAdminControllerVerifyDomainQueryError = unknown
+
+
+export function useSsoAdminControllerVerifyDomain<TData = Awaited<ReturnType<typeof ssoAdminControllerVerifyDomain>>, TError = unknown>(
+ orgId: string,
+    domain: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof ssoAdminControllerVerifyDomain>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof ssoAdminControllerVerifyDomain>>,
+          TError,
+          Awaited<ReturnType<typeof ssoAdminControllerVerifyDomain>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSsoAdminControllerVerifyDomain<TData = Awaited<ReturnType<typeof ssoAdminControllerVerifyDomain>>, TError = unknown>(
+ orgId: string,
+    domain: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ssoAdminControllerVerifyDomain>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof ssoAdminControllerVerifyDomain>>,
+          TError,
+          Awaited<ReturnType<typeof ssoAdminControllerVerifyDomain>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSsoAdminControllerVerifyDomain<TData = Awaited<ReturnType<typeof ssoAdminControllerVerifyDomain>>, TError = unknown>(
+ orgId: string,
+    domain: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ssoAdminControllerVerifyDomain>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useSsoAdminControllerVerifyDomain<TData = Awaited<ReturnType<typeof ssoAdminControllerVerifyDomain>>, TError = unknown>(
+ orgId: string,
+    domain: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ssoAdminControllerVerifyDomain>>, TError, TData>>, request?: SecondParameter<typeof orvalFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getSsoAdminControllerVerifyDomainQueryOptions(orgId,domain,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

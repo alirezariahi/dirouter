@@ -67,6 +67,7 @@ model Organization {
   usageLedger  UsageLedger[]
   auditLogs    AuditLog[]
   ssoConnections SsoConnection[]
+  ssoDomains     SsoDomain[]
   customRoles  CustomRole[]
   guardrails   GuardrailPolicy[]
   /// Stricter settings of platform baseline guardrails for this organization (card 39.4).
@@ -1020,6 +1021,31 @@ model SsoConnection {
 
   @@index([organizationId])
   @@map("sso_connections")
+}
+
+/// An email domain the organization's SSO connections serve, and the proof that the organization
+/// controls it: a DNS TXT record `_dirouter-challenge.<domain>` with the value
+/// `dirouter-domain-verification=<token>`. Only a verified domain finds a connection on the login
+/// page and lets its identity provider sign people in (and provision them just in time); an
+/// unverified one is kept but inert. A domain can be verified by one organization only (partial
+/// unique index `sso_domains_verified_domain_key` on `domain` where `verified_at` is set).
+model SsoDomain {
+  id             String    @id
+  organizationId String    @map("organization_id")
+  /// Lower-case domain, as in `sso_connections.allowed_domains`.
+  domain         String
+  /// Random per organization and domain; the TXT record must carry it.
+  token          String
+  verifiedAt     DateTime? @map("verified_at") @db.Timestamptz(3)
+  lastCheckedAt  DateTime? @map("last_checked_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, domain])
+  @@index([domain])
+  @@map("sso_domains")
 }
 
 enum ChangeRequestStatus {

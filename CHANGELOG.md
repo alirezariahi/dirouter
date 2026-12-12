@@ -54,6 +54,14 @@ before the wizard. Prepaid keys now fail closed when Valkey cannot place a hold;
 
 ### Security fixes (review of 2026-12-12)
 
+- **SSO domains need DNS proof:** a domain in an SSO connection now counts only after its
+  organization publishes `_dirouter-challenge.<domain>` TXT `dirouter-domain-verification=<token>`
+  and verifies it (`GET /orgs/:orgId/sso/domains`, `POST …/sso/domains/:domain/verify`, and the
+  Security page). Login lookup and sign-in, including just-in-time provisioning, use verified
+  domains only, and a domain can be verified by one organization only. **Upgrade action:** the
+  migration keeps every listed domain but marks it unverified, except the platform organization's
+  (treated as verified so the operator keeps their sign-in); owners of other organizations must
+  publish the TXT record and verify before their SSO works again ([docs/sso.md](docs/sso.md)).
 - **Invitations:** an emailed invitation no longer returns its `token` and `url` to the inviter;
   only an invitation that could not be emailed does, to be passed on by hand. Accepting an
   invitation never marks the address verified: a new account is sent the normal verification link

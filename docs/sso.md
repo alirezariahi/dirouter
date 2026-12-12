@@ -6,10 +6,10 @@ DiRouter signs users in through any OpenID Connect provider (Keycloak, Entra ID,
 
 ## How the flow works
 
-1. On the login page the user enters their work email and chooses **Sign in with company SSO**. The dashboard calls `POST /auth/sso/lookup`; a connection matches when its `allowedDomains` contains the email's domain.
+1. On the login page the user enters their work email and chooses **Sign in with company SSO**. The dashboard calls `POST /auth/sso/lookup`; a connection matches when its `allowedDomains` contains the email's domain **and** its organization has verified that domain (see [Domain verification](#domain-verification)).
 2. `POST /auth/sso/:connectionId/start` returns the provider's authorization URL. The request uses **PKCE (S256)**, a random `state` and a `nonce`; all three are stored in Valkey for a few minutes and are single-use. The `state` is also bound to the browser through an HttpOnly cookie (`dr_sso_state`), so a callback only succeeds in the browser that started the flow. The redirect URI is always `<PUBLIC_DASHBOARD_URL>/login`; a `redirectUri` sent by the client is only checked against it.
 3. The provider redirects back to `<dashboard>/login?code=…&state=…`. The dashboard removes the code from the address bar and calls `GET /auth/sso/callback`.
-4. control-api exchanges the code, verifies the ID token signature against the provider's JWKS, and checks issuer, audience and nonce. `email_verified` must be `true` and the email's domain must be in `allowedDomains`.
+4. control-api exchanges the code, verifies the ID token signature against the provider's JWKS, and checks issuer, audience and nonce. `email_verified` must be `true`, the email's domain must be in `allowedDomains`, and the connection's organization must have verified that domain.
 5. A new user is provisioned just in time and added to the organization. An **existing** account is only accepted when it already is a member of the connection's organization; otherwise the login is refused and the user must be invited first (an identity provider only speaks for its own organization).
 6. The user receives a session (access token + refresh cookie) that is valid **only for that organization**. From an SSO session the user cannot enroll passkeys or TOTP; that needs a session opened with their own password or passkey.
 
@@ -36,6 +36,23 @@ curl -X POST "$ADMIN/orgs/$ORG/sso" -H "authorization: Bearer $TOKEN" -H 'conten
 | `allowedDomains` | **required**: the email domains this connection serves; other domains are refused                                                                                                                                                |
 | `defaultRole`    | role for **new** users whose groups match nothing in `groupRoleMap`; never applied to existing members                                                                                                                           |
 | `groupRoleMap`   | maps values of the token's `groups` claim to DiRouter roles; the highest matching role wins. A match can raise an existing member's role, never lower it                                                                         |
+
+## Domain verification
+
+Listing a domain in `allowedDomains` proves nothing by itself, so a domain counts only once the organization has shown it controls it in DNS. Until then it is kept but inert: the login page does not offer the connection for it, and the identity provider can neither sign anyone in with an address of that domain nor provision accounts for it (403).
+
+Every domain of the organization's connections has a record to publish:
+
+| Name                           | Type | Value                                  |
+| ------------------------------ | ---- | -------------------------------------- |
+| `_dirouter-challenge.<domain>` | TXT  | `dirouter-domain-verification=<token>` |
+
+The token is random per organization and domain. `GET /orgs/:orgId/sso/domains` (permission `security:write`) lists the domains with the record name (`txtName`), its exact value (`txtValue`), `verified` and when it was last checked; the Security page shows the same under _SSO domain verification_. After publishing the record, an **owner** calls `POST /orgs/:orgId/sso/domains/:domain/verify` (or presses **Verify**): control-api looks the record up (a value split into several strings counts as one) and marks the domain verified. A missing record answers 400 and can be retried once DNS has caught up; every attempt is audited (`sso.domain_verified`, `sso.domain_verification_failed`).
+
+- A domain can be verified by **one organization only**. Another organization may still list it, but it stays inert there, and its verification is refused with 409 while the first organization holds it.
+- Removing a domain from every connection of the organization deletes its record and releases the verification; adding it again starts with a new token.
+- **The platform organization** is the operator's own installation: its domains count as verified as soon as they are added (and were marked verified by the upgrade), unless another organization verified the domain first.
+- **Upgrading:** domains that existing connections of other organizations list became unverified. Their single sign-on stops until an owner publishes the TXT record and verifies the domain; password and passkey sign-in are unaffected, except in SSO-only organizations, whose members must wait for the verification (or the organization turns SSO-only off meanwhile).
 
 `OWNER` can never be assigned through SSO (neither as `defaultRole` nor in `groupRoleMap`), and nobody can configure a role above their own. Ownership is granted on the Members page by an existing owner.
 
@@ -124,7 +141,8 @@ Keycloak 26 has no built-in SCIM client. Keycloak, Okta or Entra ID can provisio
 
 | Symptom                                            | Likely cause                                                                                                                                                  |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| "No active SSO connection for this email"          | the email's domain is not in `allowedDomains`, or the connection is disabled                                                                                  |
+| "No active SSO connection for this email"          | the email's domain is not in `allowedDomains`, the connection is disabled, or the organization has not verified the domain                                    |
+| "The organization has not verified …"              | publish the `_dirouter-challenge.<domain>` TXT record and verify the domain (see [Domain verification](#domain-verification))                                 |
 | `invalid SSO state`                                | the login took too long, the link was opened twice, or Valkey was restarted in between                                                                        |
 | `SSO nonce mismatch` / signature errors            | the issuer URL differs between browser and control-api, or the clock is skewed                                                                                |
 | Login works but the role is wrong                  | the token has no `groups` claim, or the group names differ from the keys of `groupRoleMap`                                                                    |

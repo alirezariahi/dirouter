@@ -33,6 +33,7 @@ import {
 import { ENV, type Env } from '../env.js';
 import { ForbiddenError } from '@dirouter/shared';
 import { Org, OrgGuard, type OrgContext, RequirePermission } from '../rbac/org.guard.js';
+import { SsoDomainsService } from './sso-domains.js';
 import { SsoService, STATE_TTL_SECONDS } from './sso.service.js';
 
 /** HttpOnly cookie that ties an SSO `state` to the browser that started the flow. */
@@ -70,6 +71,16 @@ const SsoPatch = SsoBody.omit({ protocol: true })
   .partial()
   .refine((value) => Object.keys(value).length > 0, 'at least one field is required');
 const LookupBody = z.object({ email: z.email().max(254) });
+const SsoDomainView = z.object({
+  domain: z.string(),
+  /** Name of the TXT record to publish, `_dirouter-challenge.<domain>`. */
+  txtName: z.string(),
+  /** Exact value of that record. */
+  txtValue: z.string(),
+  verified: z.boolean(),
+  verifiedAt: z.string().nullable(),
+  lastCheckedAt: z.string().nullable(),
+});
 /** Optional and only checked: the redirect URI is derived from PUBLIC_DASHBOARD_URL. */
 const StartBody = z.object({ redirectUri: z.url().max(1000).optional() }).optional();
 const CallbackQuery = z.object({
@@ -199,13 +210,37 @@ function ownerOnly(org: OrgContext): void {
 @Controller('orgs/:orgId/sso')
 @UseGuards(AccessGuard, OrgGuard)
 export class SsoAdminController {
-  constructor(@Inject(SsoService) private readonly sso: SsoService) {}
+  constructor(
+    @Inject(SsoService) private readonly sso: SsoService,
+    @Inject(SsoDomainsService) private readonly domains: SsoDomainsService,
+  ) {}
 
   @Get()
   @RequirePermission('security:write')
   @ApiZodOk(JsonListSchema)
   list(@Org() org: OrgContext) {
     return this.sso.list(org);
+  }
+
+  /**
+   * The email domains of the organization's connections, each with the DNS TXT record that proves
+   * the organization controls it, and whether it is verified. Unverified domains sign nobody in.
+   */
+  @Get('domains')
+  @RequirePermission('security:write')
+  @ApiZodOk(z.array(SsoDomainView))
+  listDomains(@Org() org: OrgContext) {
+    return this.domains.list(org);
+  }
+
+  /** Checks the TXT record now; 400 while it is missing, 409 when another organization has it. */
+  @Post('domains/:domain/verify')
+  @HttpCode(200)
+  @RequirePermission('security:write')
+  @ApiZodOk(SsoDomainView)
+  verifyDomain(@Org() org: OrgContext, @Param('domain') domain: string) {
+    ownerOnly(org);
+    return this.domains.verify(org, domain);
   }
 
   @Post()

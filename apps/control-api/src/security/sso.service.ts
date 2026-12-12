@@ -7,8 +7,9 @@
  * issuer and audience; `email_verified` is required. Group names are mapped to application roles;
  * unknown groups fall back to the connection's default role, and OWNER is never assigned.
  *
- * Who may sign in: a new user is provisioned just in time; an existing account is only accepted
- * when it already is a member of the connection's organization. The resulting session is valid for
+ * Who may sign in: only addresses of a domain the organization verified by DNS (sso-domains.ts); a
+ * new user is provisioned just in time; an existing account is only accepted when it already is a
+ * member of the connection's organization. The resulting session is valid for
  * that organization only (see AuthService.issueSsoSession and OrgGuard).
  *
  * The client secret is stored encrypted with MASTER_KEY (AAD = connection ID) and never returned.
@@ -27,6 +28,7 @@ import { PrismaService } from '../infra/prisma.service.js';
 import { ValkeyService } from '../infra/valkey.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
 import type { Role } from '../rbac/permissions.js';
+import { syncSsoDomains, verifiedDomainOwner } from './sso-domains.js';
 import {
   acsUrl,
   identityFromProfile,
@@ -242,6 +244,7 @@ export class SsoService {
         allowedDomains: created.allowedDomains,
         groupRoleMap: created.groupRoleMap,
       });
+      await syncSsoDomains(tx, org.organizationId);
       return created;
     });
     return this.#public(row);
@@ -304,6 +307,7 @@ export class SsoService {
         ...(allowedDomains ? { allowedDomains } : {}),
         ...(patch.groupRoleMap !== undefined ? { groupRoleMap: updated.groupRoleMap } : {}),
       });
+      if (allowedDomains) await syncSsoDomains(tx, org.organizationId);
       return updated;
     });
     this.#discoveryCache.delete(current.issuer);
@@ -315,16 +319,22 @@ export class SsoService {
     await this.prisma.client.$transaction(async (tx) => {
       await tx.ssoConnection.delete({ where: { id } });
       await this.audit(tx, org, 'sso.deleted', id, { name: current.name, issuer: current.issuer });
+      await syncSsoDomains(tx, org.organizationId);
     });
     this.#discoveryCache.delete(current.issuer);
   }
 
-  /** Login page lookup by email domain; returns nothing when SSO is not available. */
+  /**
+   * Login page lookup by email domain; returns nothing when SSO is not available. Only the one
+   * organization that verified the domain (sso-domains.ts) can answer for it.
+   */
   async lookup(email: string): Promise<{ connectionId: string; name: string } | null> {
     const domain = email.toLowerCase().split('@')[1];
     if (!domain) return null;
+    const organizationId = await verifiedDomainOwner(this.prisma.client, domain);
+    if (!organizationId) return null;
     const rows = await this.prisma.client.ssoConnection.findMany({
-      where: { enabled: true, organization: { deletedAt: null } },
+      where: { organizationId, enabled: true },
       orderBy: { createdAt: 'asc' },
     });
     const match = rows.find((row) => row.allowedDomains.includes(domain));
@@ -457,6 +467,13 @@ export class SsoService {
         message: 'This email domain is not allowed for the SSO connection',
       });
     }
+    // The organization must have proven it controls the domain; an unverified one is inert, for
+    // existing members and just-in-time provisioning alike.
+    const domain = email.slice(email.lastIndexOf('@') + 1);
+    if ((await verifiedDomainOwner(this.prisma.client, domain)) !== connection.organizationId)
+      throw new DiRouterError('forbidden', {
+        message: `The organization has not verified ${domain}; an owner verifies it on the Security page`,
+      });
     const groups = identity.groups;
     const resolved = resolveSsoRole(
       connection.groupRoleMap as Record<string, unknown>,
