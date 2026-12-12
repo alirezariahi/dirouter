@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 
 import fastifyCookie from '@fastify/cookie';
-import { createLogger, type Logger, prefixedId } from '@dirouter/shared';
+import { createLogger, type Logger, prefixedId, ssrfGuardEnforced } from '@dirouter/shared';
 import { RequestMethod } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
@@ -90,23 +90,38 @@ export async function createApp(
   });
   app.enableShutdownHooks();
 
-  const document = SwaggerModule.createDocument(
-    app,
-    new DocumentBuilder()
-      .setTitle('DiRouter control-api')
-      .setDescription('DiRouter management API. All errors use application/problem+json.')
-      .setVersion('1')
-      .addBearerAuth()
-      .build(),
-  );
-  declarePathParameters(document);
-  SwaggerModule.setup('api/docs', app, document, { jsonDocumentUrl: 'api/docs/openapi.json' });
+  if (apiDocsEnabled(env)) {
+    const document = SwaggerModule.createDocument(
+      app,
+      new DocumentBuilder()
+        .setTitle('DiRouter control-api')
+        .setDescription('DiRouter management API. All errors use application/problem+json.')
+        .setVersion('1')
+        .addBearerAuth()
+        .build(),
+    );
+    declarePathParameters(document);
+    SwaggerModule.setup('api/docs', app, document, { jsonDocumentUrl: 'api/docs/openapi.json' });
+  }
   const metrics = installControlApiMetrics(fastify, app.get(ValkeyService).client, logger);
   fastify.addHook('onClose', async () => {
     await metrics.close();
   });
 
   return app;
+}
+
+/**
+ * Whether /api/docs (the Swagger UI and the OpenAPI document) is served. It maps the whole
+ * management API for anyone who reaches the host, so it is opt-in: `API_DOCS_ENABLED` decides,
+ * and when it is unset only an explicit development or test environment serves it (the same rule
+ * as `ssrfGuardEnforced`: an unset or unknown NODE_ENV counts as production).
+ */
+export function apiDocsEnabled(
+  env: Pick<Env, 'API_DOCS_ENABLED' | 'NODE_ENV'>,
+  environment: { NODE_ENV?: string | undefined } = process.env,
+): boolean {
+  return env.API_DOCS_ENABLED ?? !ssrfGuardEnforced(env.NODE_ENV, environment);
 }
 
 /**

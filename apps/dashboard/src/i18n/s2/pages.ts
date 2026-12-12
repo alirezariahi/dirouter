@@ -389,11 +389,13 @@ export const pagesFa = {
     scopeHelp:
       'نسخه‌ها، تفاوت‌ها و خروجی فقط بخش مربوط به سازمان شما را نشان می‌دهند و رازها به‌صورت «***» نمایش داده می‌شوند.',
     settingsOwnerOnly:
-      'تنظیمات سراسری گیت‌وی روی کل نصب اثر می‌گذارد و فقط مالک (OWNER) می‌تواند آن را تغییر دهد.',
+      'تنظیمات سراسری گیت‌وی روی کل نصب اثر می‌گذارد و فقط مالک (OWNER) سازمان اپراتور می‌تواند آن را تغییر دهد.',
+    settingsOperatorOnly:
+      'تنظیمات سراسری گیت‌وی (پراکسی خروجی، ردیابی، قیمت‌ها و زمان‌های انتظار) روی کل نصب اثر می‌گذارد و فقط در سازمان اپراتور دیده و تغییر داده می‌شود. نسخه‌ها، تفاوت‌ها و خروجی این صفحه آن‌ها را نشان نمی‌دهند و بازگردانی شما آن‌ها را تغییر نمی‌دهد.',
     ownerHint:
       'اگر روی این نصب بیش از یک سازمان وجود داشته باشد، بازگردانی و ورود پیکربندی فقط برای مالک (OWNER) مجاز است.',
     ownerRequired:
-      'این کار به نقش مالک (OWNER) نیاز دارد: وقتی بیش از یک سازمان روی این نصب وجود دارد یا تنظیمات سراسری گیت‌وی تغییر می‌کند، فقط مالک می‌تواند پیکربندی را منتشر کند. چیزی تغییر نکرد.',
+      'این کار مجاز نیست: وقتی بیش از یک سازمان روی این نصب وجود دارد فقط مالک (OWNER) می‌تواند پیکربندی را منتشر کند، و تنظیمات سراسری گیت‌وی را فقط مالک سازمان اپراتور تغییر می‌دهد. چیزی تغییر نکرد.',
     importRun: 'اعتبارسنجی و انتشار',
   },
 } as const;
@@ -796,11 +798,13 @@ export const pagesEn: Widen<typeof pagesFa> = {
     scopeHelp:
       'Versions, diffs and exports show only the slice of your organization, with secrets shown as "***".',
     settingsOwnerOnly:
-      'Gateway-wide settings affect the whole instance and can only be changed by an owner (OWNER).',
+      "Gateway-wide settings affect the whole instance and can only be changed by an owner (OWNER) of the operator's organization.",
+    settingsOperatorOnly:
+      "Gateway-wide settings (outbound proxy, tracing, prices and timeouts) affect the whole instance, so only the operator's organization sees and changes them. Versions, diffs and exports on this page leave them out, and your rollbacks do not change them.",
     ownerHint:
       'When the instance has more than one organization, rollback and import are allowed for an owner (OWNER) only.',
     ownerRequired:
-      'This needs the OWNER role: when the instance has more than one organization, or when gateway-wide settings change, only an owner can publish the configuration. Nothing was changed.',
+      "This is not allowed: when the instance has more than one organization only an owner (OWNER) can publish the configuration, and gateway-wide settings are changed only by an owner of the operator's organization. Nothing was changed.",
     importRun: 'Validate and publish',
   },
 };

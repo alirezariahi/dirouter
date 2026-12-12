@@ -423,8 +423,12 @@ jobs:
           helm template t deploy/helm/dirouter --set postgresql.enabled=true --set valkey.enabled=true \
             --api-versions traefik.io/v1alpha1/IngressRoute > rendered.yaml
           grep -q 'kind: IngressRoute' rendered.yaml
-          # Every public route keeps /metrics off the internet (docs/monitoring.md).
+          # Every public route keeps /metrics (docs/monitoring.md) and /internal (docs/traefik.md)
+          # off the internet.
           if grep 'match: Host(' rendered.yaml | grep -v '!PathPrefix(`/metrics`)'; then exit 1; fi
+          if grep 'match: Host(' rendered.yaml | grep -v '!PathPrefix(`/internal`)'; then exit 1; fi
+          # The bundled datastores only accept the app pods (networkPolicy.enabled).
+          test "$(grep -c 'kind: NetworkPolicy' rendered.yaml)" -eq 2
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:

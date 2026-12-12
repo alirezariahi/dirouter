@@ -93,6 +93,8 @@ Each data node keeps its configuration in `/data/valkey.conf` and each sentinel 
 
 **Password (2026-12).** The data nodes require `VALKEY_PASSWORD` (`--requirepass`, and `--masterauth` so replicas and a promoted node authenticate to the primary). It is passed on the command line, not written to the persisted `valkey.conf`, so an existing installation picks it up on its next start. Each sentinel gets `sentinel auth-pass` from the same variable on every start; the sentinels themselves stay without a password on the internal network and only hand out the primary's address. `valkey-cli` in a data node authenticates through `REDISCLI_AUTH`. Checked on 2026-12-03 with the overlay's entrypoints on one primary, one replica and one sentinel (quorum 1): a client without the password gets `NOAUTH`, the replica's link is `up` and copies writes, and stopping the primary promoted the replica (`+switch-master` about 6 seconds later). The full overlay with three sentinels has not been rerun with the password yet.
 
+**Memory cap (2026-12).** Every data node runs with `--maxmemory-policy noeviction --maxmemory ${VALKEY_MAXMEMORY:-512mb}`, also given on the command line on each start, so existing nodes get it without editing their `valkey.conf`. A full primary refuses writes with OOM errors instead of growing until the host kills it; replicas follow the primary's data (by default they ignore their own cap). Give every node the same value.
+
 ### Fixed addresses for Valkey and the sentinels
 
 The Valkey nodes and the sentinels have fixed addresses on the internal network and announce those addresses (`replica-announce-ip`, `sentinel announce-ip`); the sentinels also monitor the primary by address.

@@ -7,7 +7,7 @@ import 'reflect-metadata';
 import { generateKey } from '@dirouter/shared';
 import { describe, expect, it } from 'vitest';
 
-import { createApp } from './bootstrap.js';
+import { apiDocsEnabled, createApp } from './bootstrap.js';
 import { envSchema } from './env.js';
 
 // Actions that take no request body.
@@ -48,6 +48,7 @@ describe('OpenAPI document', () => {
         KEY_PEPPER: 'p'.repeat(32),
         JWT_SECRET: 'j'.repeat(32),
         INTERNAL_TOKEN: 'i'.repeat(32),
+        API_DOCS_ENABLED: 'true',
       }),
     );
     await app.getHttpAdapter().getInstance().ready();
@@ -92,6 +93,48 @@ describe('OpenAPI document', () => {
     expect(missing).toEqual([]);
     // Internal endpoints are not in the public document.
     expect(Object.keys(doc.paths).some((p) => p.startsWith('/internal'))).toBe(false);
+    await app.close();
+  }, 30_000);
+
+  it('is served only when API_DOCS_ENABLED says so or NODE_ENV is explicitly development or test', async () => {
+    const production = { NODE_ENV: 'production' } as const;
+    expect(
+      apiDocsEnabled({ NODE_ENV: 'production', API_DOCS_ENABLED: undefined }, production),
+    ).toBe(false);
+    // The schema turns an unset NODE_ENV into `development`; the process still has none.
+    expect(apiDocsEnabled({ NODE_ENV: 'development', API_DOCS_ENABLED: undefined }, {})).toBe(
+      false,
+    );
+    expect(
+      apiDocsEnabled(
+        { NODE_ENV: 'development', API_DOCS_ENABLED: undefined },
+        { NODE_ENV: 'development' },
+      ),
+    ).toBe(true);
+    expect(apiDocsEnabled({ NODE_ENV: 'production', API_DOCS_ENABLED: true }, production)).toBe(
+      true,
+    );
+    expect(
+      apiDocsEnabled({ NODE_ENV: 'test', API_DOCS_ENABLED: false }, { NODE_ENV: 'test' }),
+    ).toBe(false);
+
+    const app = await createApp(
+      envSchema.parse({
+        NODE_ENV: 'test',
+        LOG_LEVEL: 'silent',
+        DATABASE_URL: 'postgresql://x:y@127.0.0.1:1/none',
+        VALKEY_URL: 'redis://127.0.0.1:1',
+        MASTER_KEY: generateKey(),
+        KEY_PEPPER: 'p'.repeat(32),
+        JWT_SECRET: 'j'.repeat(32),
+        INTERNAL_TOKEN: 'i'.repeat(32),
+        API_DOCS_ENABLED: 'false',
+      }),
+    );
+    const fastify = app.getHttpAdapter().getInstance();
+    await fastify.ready();
+    for (const url of ['/api/docs', '/api/docs/openapi.json'])
+      expect((await fastify.inject({ method: 'GET', url })).statusCode).toBe(404);
     await app.close();
   }, 30_000);
 });

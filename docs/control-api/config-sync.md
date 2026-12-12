@@ -61,6 +61,13 @@ Every published snapshot is a row in `config_versions` (the last 50 are kept) wi
 | `POST …/import.yaml`               | validates a full image and publishes it                                                       |
 | `GET` / `PUT …/settings`           | gateway-wide settings (cache, compression, tracing, session affinity, health probes, breaker) |
 
+**Who sees and changes what.** The snapshot is one image for the instance, but every route answers for the organization in its path:
+
+- Versions, diffs and exports show only that organization's slice. Credential ciphertexts, virtual-key hashes, encrypted MCP headers and OAuth credentials, and customers' own provider keys appear as `***`; other organizations' entities (MCP servers, routing rules, traffic splits, BYOK keys and so on) are left out.
+- The **gateway settings** apply to every organization (the outbound proxy, tracing endpoints, body logging, web search prices, timeouts, the breaker and the fail modes), so they belong to the operator. `GET …/settings` answers only in the platform organization (the one created at setup); `PUT …/settings`, and an import or rollback that changes the settings, needs its **OWNER**. Everyone else gets `403`, including the owner of a customer organization (which every self-service sign-up is). Other organizations' version views, diffs and exports leave the settings out, their rollback keeps the current settings, and an import whose `settings` differ from the current ones is refused.
+- In the version list, a reason (free text of whoever published the version) is shown to the platform organization, and to another organization only for the versions it imported or rolled back itself; the others have `reason: null`.
+- The addresses the gateway connects to, the OTLP endpoints (`tracing.endpoint`, `tracing.metrics.endpoint`, `tracing.logs.endpoint`) and `proxy.url`, are checked on every write: an OTLP endpoint must be an absolute http(s) URL without credentials, the proxy an http(s) or socks5 URL. The operator may point them at its own collector or proxy on the private network, as with its own providers.
+
 **How fast a rollback applies.** A rollback or import publishes a new version and announces it on the Valkey channel `dirouter:config:updated`; every gateway replica fetches it immediately. If Valkey is down, replicas pick it up with their periodic poll (every 2 seconds). The `configVersion` in each replica's `/readyz` and on the Health page shows when all nodes have it.
 
 **Invalid input changes nothing.** `import.yaml` and `PUT settings` validate the whole payload against the schema before anything is written; an invalid one is rejected with the list of bad fields and no version is created.

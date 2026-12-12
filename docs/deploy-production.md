@@ -6,16 +6,16 @@ This guide covers deploying on **one Linux server with Docker Compose**, from ze
 
 ## 1. Architecture and trust boundary
 
-| Service       | Role                                                                     | Network access                                        |
-| ------------- | ------------------------------------------------------------------------ | ----------------------------------------------------- |
-| Traefik       | HTTPS edge, ACME certificates, security headers, and admin rate limiting | public ports 80/443                                   |
-| gateway       | Data plane for LLM requests                                              | `api.example.com`; does not connect to Postgres       |
-| control-api   | Authentication and config management                                     | `admin.example.com`                                   |
-| dashboard     | Management SPA                                                           | `app.example.com`                                     |
-| worker        | BullMQ, usage writing, rollup, partitions, and retention                 | internal network only; `/metrics` must not be public  |
-| PostgreSQL 17 | Persistent data                                                          | `internal` network only                               |
-| Valkey 8      | Queue, limiter, and pub/sub                                              | `internal` network only; AOF and `noeviction` enabled |
-| migrate       | One-off `prisma migrate deploy`                                          | finishes before control-api/worker                    |
+| Service       | Role                                                                     | Network access                                                                                        |
+| ------------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| Traefik       | HTTPS edge, ACME certificates, security headers, and admin rate limiting | public ports 80/443                                                                                   |
+| gateway       | Data plane for LLM requests                                              | `api.example.com` except `/metrics` and `/internal`; does not connect to Postgres                     |
+| control-api   | Authentication and config management                                     | `admin.example.com` except `/metrics` and `/internal` ([traefik.md](traefik.md#what-is-never-public)) |
+| dashboard     | Management SPA                                                           | `app.example.com`                                                                                     |
+| worker        | BullMQ, usage writing, rollup, partitions, and retention                 | internal network only; `/metrics` must not be public                                                  |
+| PostgreSQL 17 | Persistent data                                                          | `internal` network only                                                                               |
+| Valkey 8      | Queue, limiter, and pub/sub                                              | `internal` network only; AOF, `noeviction` and a memory cap (`VALKEY_MAXMEMORY`)                      |
+| migrate       | One-off `prisma migrate deploy`                                          | finishes before control-api/worker                                                                    |
 
 Do not delete the volumes `pgdata`, `valkeydata`, `gateway-data`, and `traefik-acme`. The gateway's snapshot/outbox and `acme.json` are also part of the operational state. `mock-provider` does not start by default in production; do not enable the `mock` profile on a real server.
 

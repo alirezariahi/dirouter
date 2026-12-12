@@ -44,8 +44,9 @@ const SettingsBody = z.record(z.string(), z.unknown());
 
 /**
  * Config routes are per organization although the snapshot is instance-wide: reads return the
- * caller organization's slice without secrets, and writes are restricted in the service
- * (OWNER for instance-wide effects; see config.service.ts).
+ * caller organization's slice without secrets, and writes are restricted in the service. The
+ * gateway settings belong to the operator: reading them needs the platform organization, and
+ * changing them its OWNER (see config.service.ts).
  */
 @ApiTags('config')
 @ApiBearerAuth()
@@ -57,8 +58,8 @@ export class ConfigController {
   @Get('versions')
   @RequirePermission('config:read')
   @ApiZodOk(JsonListSchema)
-  list(@Org() _org: OrgContext) {
-    return this.service.list();
+  list(@Org() org: OrgContext) {
+    return this.service.list(org);
   }
 
   @Get('versions/:version')
@@ -97,8 +98,8 @@ export class ConfigController {
   @Get('settings')
   @RequirePermission('config:read')
   @ApiZodOk(JsonObjectSchema)
-  getSettings(@Org() _org: OrgContext) {
-    return this.service.getSettings();
+  getSettings(@Org() org: OrgContext) {
+    return this.service.getSettings(org);
   }
 
   @Put('settings')

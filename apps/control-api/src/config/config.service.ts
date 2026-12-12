@@ -9,8 +9,13 @@
  * - Import and rollback replace only the caller organization's slice of the published image; other
  *   organizations' entities are carried over unchanged. When the instance has more than one
  *   organization they additionally require the OWNER role.
- * - Gateway `settings` are instance-wide: any write that changes them (PUT settings, or an import
- *   or rollback whose settings differ from the current ones) requires the OWNER role.
+ * - Gateway `settings` are instance-wide (the gateway applies the proxy, tracing endpoints, body
+ *   logging, prices, timeouts and fail modes to every organization), so they belong to the
+ *   operator: reading them, and any write that changes them (PUT settings, or an import or
+ *   rollback whose settings differ from the current ones), requires the platform organization,
+ *   and a write also its OWNER role. Other organizations' version views, diffs and exports leave
+ *   the settings out, their rollback keeps the current settings, and their version list shows
+ *   only the reasons of versions they published.
  */
 import { ConfigSnapshot, GatewaySettings } from '@dirouter/contracts';
 import { DiRouterError, ForbiddenError, ssrfGuardEnforced } from '@dirouter/shared';
@@ -19,6 +24,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { ENV, type Env } from '../env.js';
 import { assertGuardrailUrls } from '../guardrails/guardrails.service.js';
+import { settingsUrlIssues } from './settings-urls.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
 import { diff, parseConfigText } from './config.diff.js';
@@ -40,12 +46,44 @@ export class ConfigService {
     @Inject(ENV) private readonly env: Env,
   ) {}
 
-  list() {
-    return this.prisma.client.configVersion.findMany({
+  /**
+   * The latest versions. A reason is free text of whoever published the version (an import or a
+   * rollback reason, or the request that changed the configuration), so the platform organization
+   * sees every reason and another organization only those of the versions it published itself.
+   */
+  async list(org: OrgContext) {
+    const rows = await this.prisma.client.configVersion.findMany({
       orderBy: { version: 'desc' },
       select: { version: true, checksum: true, reason: true, createdAt: true },
       take: 100,
     });
+    if (await this.#isPlatform(org)) return rows;
+    const own = await this.#ownVersions(
+      org,
+      rows.map((row) => row.version),
+    );
+    return rows.map((row) => ({ ...row, reason: own.has(row.version) ? row.reason : null }));
+  }
+
+  /** Versions among `versions` that the organization published itself (import or rollback). */
+  async #ownVersions(org: OrgContext, versions: number[]): Promise<Set<number>> {
+    const rows = await this.prisma.client.auditLog.findMany({
+      where: {
+        organizationId: org.organizationId,
+        action: { in: ['config.imported', 'config.rolled_back'] },
+        targetId: { in: versions.map(String) },
+      },
+      select: { targetId: true },
+    });
+    return new Set(rows.map((row) => Number(row.targetId)));
+  }
+
+  async #isPlatform(org: OrgContext): Promise<boolean> {
+    const home = await this.prisma.client.organization.findUnique({
+      where: { id: org.organizationId },
+      select: { isPlatform: true },
+    });
+    return home?.isPlatform === true;
   }
 
   async #row(version: number) {
@@ -65,23 +103,30 @@ export class ConfigService {
     return latest;
   }
 
-  /** One version as the caller organization may see it: own slice, secrets replaced. */
+  /** The caller organization's view: its own slice, and the gateway settings for the operator. */
+  async #view(org: OrgContext) {
+    const settings = await this.#isPlatform(org);
+    return (snapshot: unknown) => orgView(snapshot, org.organizationId, { settings });
+  }
+
+  /**
+   * One version as the caller organization may see it: own slice, secrets replaced, and the
+   * reason under the rule of `list`.
+   */
   async get(org: OrgContext, version: number) {
-    const row = await this.#row(version);
+    const [row, view] = await Promise.all([this.#row(version), this.#view(org)]);
     const { baseChecksum: _baseChecksum, ...rest } = row;
-    return { ...rest, snapshot: orgView(row.snapshot, org.organizationId) };
+    const reason =
+      (await this.#isPlatform(org)) ||
+      (await this.#ownVersions(org, [row.version])).has(row.version)
+        ? row.reason
+        : null;
+    return { ...rest, reason, snapshot: view(row.snapshot) };
   }
 
   async diff(org: OrgContext, from: number, to: number) {
-    const [a, b] = await Promise.all([this.#row(from), this.#row(to)]);
-    return {
-      from,
-      to,
-      changes: diff(
-        orgView(a.snapshot, org.organizationId),
-        orgView(b.snapshot, org.organizationId),
-      ).slice(0, 1000),
-    };
+    const [a, b, view] = await Promise.all([this.#row(from), this.#row(to), this.#view(org)]);
+    return { from, to, changes: diff(view(a.snapshot), view(b.snapshot)).slice(0, 1000) };
   }
 
   #requireOwner(org: OrgContext, why: string): void {
@@ -90,13 +135,46 @@ export class ConfigService {
   }
 
   /**
+   * The gateway settings apply to every organization of the instance, so only the operator may
+   * read them, and only the operator's OWNER may change them. The owner of a customer
+   * organization (every self-service sign-up is one) is refused like any other member.
+   */
+  async #requireOperator(org: OrgContext, write: boolean): Promise<void> {
+    if (!(await this.#isPlatform(org)))
+      throw new ForbiddenError('forbidden', {
+        message:
+          "The gateway settings are instance-wide: only the operator's organization can use them",
+      });
+    if (write) this.#requireOwner(org, 'the gateway settings are instance-wide');
+  }
+
+  /**
+   * The addresses in the settings that the gateway connects to pass the outbound address policy
+   * (see settings-urls.ts). Only the operator writes them, and it may use private addresses.
+   */
+  async #checkSettingsUrls(org: OrgContext, settings: unknown): Promise<void> {
+    const issues = await settingsUrlIssues(settings, {
+      production: ssrfGuardEnforced(this.env.NODE_ENV) && !(await this.#isPlatform(org)),
+    });
+    const [first] = issues;
+    if (first) this.#invalid(`invalid gateway settings at ${first.path}: ${first.message}`, issues);
+  }
+
+  /**
    * Import and rollback publish an image for the whole instance. With a single organization the
    * `config:write` permission is enough; with several, only an OWNER may do it (and even then
    * only the caller organization's slice is replaced). Changing the instance-wide gateway
-   * settings always requires OWNER.
+   * settings always requires the OWNER of the platform organization.
    */
-  async #authorizeImageWrite(org: OrgContext, settingsChange: boolean): Promise<void> {
-    if (settingsChange) this.#requireOwner(org, 'this changes the instance-wide gateway settings');
+  async #authorizeImageWrite(
+    org: OrgContext,
+    settingsChange: boolean,
+    settings: unknown,
+  ): Promise<void> {
+    if (settingsChange) {
+      await this.#requireOperator(org, true);
+      await this.#checkSettingsUrls(org, settings);
+    }
     const organizations = await this.prisma.client.organization.count({
       where: { deletedAt: null },
     });
@@ -147,13 +225,7 @@ export class ConfigService {
     const guardrails = Array.isArray(slice.guardrails)
       ? (slice.guardrails as Record<string, unknown>[])
       : [];
-    const platform =
-      (
-        await this.prisma.client.organization.findUnique({
-          where: { id: org.organizationId },
-          select: { isPlatform: true },
-        })
-      )?.isPlatform === true;
+    const platform = await this.#isPlatform(org);
     const issues: { path: string; message: string }[] = [];
     for (const [index, guardrail] of guardrails.entries()) {
       if (guardrail.baselineOf !== undefined) continue;
@@ -184,9 +256,14 @@ export class ConfigService {
   async rollback(org: OrgContext, version: number, reason: string) {
     const [target, latest] = await Promise.all([this.#row(version), this.#latest()]);
     const current = latest.snapshot as { settings?: unknown };
-    const settings = (target.snapshot as { settings?: unknown }).settings ?? {};
+    // The gateway settings are not part of another organization's view (nor its diff), so its
+    // rollback leaves them as they are; only the operator's rollback takes them back too (and then
+    // needs its OWNER when they differ).
+    const settings = (await this.#isPlatform(org))
+      ? ((target.snapshot as { settings?: unknown }).settings ?? {})
+      : (current.settings ?? {});
     const settingsChange = diff(current.settings ?? {}, settings).length > 0;
-    await this.#authorizeImageWrite(org, settingsChange);
+    await this.#authorizeImageWrite(org, settingsChange, settings);
     // Only the caller organization's slice goes back in time. A key that was revoked or has
     // expired since that version stays out: rollback must not bring a revoked key back to life.
     // Stricter copies of baseline guardrails stay as they are now (an old one may be weaker than
@@ -221,8 +298,9 @@ export class ConfigService {
     return { version: published, rolledBackTo: version };
   }
 
-  /** Stored gateway settings plus the effective values after defaults (card 17.1). */
-  async getSettings() {
+  /** Stored gateway settings plus the effective values after defaults (card 17.1); operator only. */
+  async getSettings(org: OrgContext) {
+    await this.#requireOperator(org, false);
     const stored = await this.snapshots.gatewaySettings();
     return { stored, effective: GatewaySettings.parse(stored) };
   }
@@ -230,10 +308,11 @@ export class ConfigService {
   /**
    * Replace the gateway settings. The whole object is validated first, so an invalid payload
    * changes nothing; a valid one is stored and published as a new config version immediately.
-   * The settings apply to every organization of the instance, so only an OWNER may write them.
+   * The settings apply to every organization of the instance, so only the OWNER of the platform
+   * organization may write them.
    */
   async putSettings(org: OrgContext, input: unknown) {
-    this.#requireOwner(org, 'gateway settings are instance-wide');
+    await this.#requireOperator(org, true);
     const parsed = GatewaySettings.safeParse(input);
     if (!parsed.success)
       this.#invalid(
@@ -243,6 +322,7 @@ export class ConfigService {
           message: issue.message,
         })),
       );
+    await this.#checkSettingsUrls(org, parsed.data);
     const before = await this.snapshots.gatewaySettings();
     // Store what the user sent (not the defaulted form) so later default changes still apply.
     const json = JSON.stringify(input ?? {});
@@ -267,11 +347,8 @@ export class ConfigService {
 
   /** Export of the caller organization's slice; secrets are placeholders that import restores. */
   async exportYaml(org: OrgContext) {
-    const latest = await this.#latest();
-    return {
-      version: latest.version,
-      yaml: JSON.stringify(orgView(latest.snapshot, org.organizationId), null, 2),
-    };
+    const [latest, view] = await Promise.all([this.#latest(), this.#view(org)]);
+    return { version: latest.version, yaml: JSON.stringify(view(latest.snapshot), null, 2) };
   }
 
   async importYaml(org: OrgContext, text: string, reason: string) {
@@ -280,7 +357,7 @@ export class ConfigService {
     const currentSettings = (latest.snapshot as { settings?: unknown }).settings ?? {};
     const settings = (raw as { settings?: unknown } | null)?.settings ?? currentSettings;
     const settingsChange = diff(currentSettings, settings).length > 0;
-    await this.#authorizeImageWrite(org, settingsChange);
+    await this.#authorizeImageWrite(org, settingsChange, settings);
     const prepared = prepareImport(
       raw,
       latest.snapshot,

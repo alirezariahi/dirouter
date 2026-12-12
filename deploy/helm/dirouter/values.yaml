@@ -52,6 +52,18 @@ valkey:
   image: valkey/valkey:8-alpine
   # Generated on first install and kept on upgrades when empty.
   password: ''
+  # Memory cap (--maxmemory). The policy is noeviction (queues and wallet holds must not be
+  # dropped), so at the cap writes fail with OOM errors instead of the process growing until the
+  # node kills it. Keep it below any container memory limit and raise it for large installations.
+  maxmemory: 512mb
+
+# NetworkPolicy for the bundled PostgreSQL and Valkey: only this release's app pods may connect.
+# Needs a CNI that enforces NetworkPolicy. Has no effect on external datastores.
+networkPolicy:
+  enabled: true
+  # Extra `from` peers allowed to reach both datastores (e.g. a backup job or an exporter), in
+  # NetworkPolicy peer form: [{ podSelector: { matchLabels: { app: pg-backup } } }].
+  extraFrom: []
 
 gateway:
   replicas: 2

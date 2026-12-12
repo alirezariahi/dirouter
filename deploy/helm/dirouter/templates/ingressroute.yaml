@@ -13,8 +13,11 @@ spec:
     {{- $name := index $route 0 }}{{- $svc := index $route 1 }}
     {{- if or (has $svc (list "gateway" "control-api")) (index $.Values $svc).enabled }}
     - kind: Rule
-      {{- /* Prometheus scrapes /metrics inside the cluster; the public hosts never serve it. */}}
-      match: Host(`{{ include "dirouter.host" (dict "ctx" $ "name" $name) }}`) && !PathPrefix(`/metrics`)
+      {{- /*
+      Prometheus scrapes /metrics inside the cluster, and /internal/* (the snapshot, the MCP token
+      vault, probes) is only for the services themselves: the public hosts never serve either.
+      */}}
+      match: Host(`{{ include "dirouter.host" (dict "ctx" $ "name" $name) }}`) && !PathPrefix(`/metrics`) && !PathPrefix(`/internal`)
       {{- with $r.middlewares }}
       middlewares: {{- toYaml . | nindent 8 }}
       {{- end }}

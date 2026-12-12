@@ -17,6 +17,7 @@
 #   INITIAL_PRIMARY  first start only: replicate from this address (empty on the initial primary)
 #   SENTINELS        space-separated sentinel host names
 #   PRIMARY_NAME     name of the monitored group (default: dirouter)
+#   VALKEY_MAXMEMORY memory cap of the node (default: 512mb)
 set -eu
 
 : "${NODE_NAME:?NODE_NAME is required}"
@@ -81,5 +82,9 @@ fi
 # The password is given on the command line, not written to the persisted configuration, so an
 # existing node picks it up (and a rotation takes effect) on its next start. `masterauth` lets
 # a replica, or this node after a failover, authenticate to the primary.
+# The memory cap and the eviction policy are given the same way, so a node whose configuration
+# file was written before they existed gets them too: with noeviction and a cap, a full node
+# refuses writes with OOM errors instead of growing until the host kills it.
 exec docker-entrypoint.sh valkey-server "$CONF" \
-  --requirepass "$VALKEY_PASSWORD" --masterauth "$VALKEY_PASSWORD" "$@"
+  --requirepass "$VALKEY_PASSWORD" --masterauth "$VALKEY_PASSWORD" \
+  --maxmemory-policy noeviction --maxmemory "${VALKEY_MAXMEMORY:-512mb}" "$@"

@@ -1,6 +1,8 @@
 /**
  * Gateway settings and config versions (card 17.1): edit the gateway-wide settings JSON, browse
  * versions with a diff against the previous one, roll back, and export/import the configuration.
+ * The gateway settings apply to the whole instance, so only the operator's (platform)
+ * organization sees them and only its OWNER changes them; the API enforces both.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -24,7 +26,8 @@ interface SettingsView {
 interface Version {
   version: number;
   checksum: string;
-  reason: string;
+  /** Null for a version another organization published (the API hides its reason). */
+  reason: string | null;
   createdAt: string;
 }
 interface Diff {
@@ -46,9 +49,11 @@ export default function ConfigPage() {
   const org = currentOrg();
   const membership = user?.organizations.find((o) => o.id === org?.id);
   // Rollback and import need `config:write` (effective permission, see `can`); the gateway-wide
-  // settings are instance-wide and can only be changed by an OWNER.
+  // settings are instance-wide: only the operator's organization reads them and only its OWNER
+  // changes them.
   const canWrite = can(membership, 'config:write');
-  const canEditSettings = membership?.role === 'OWNER';
+  const isOperator = membership?.isPlatform === true;
+  const canEditSettings = isOperator && membership.role === 'OWNER';
   const base = `/orgs/${org?.id ?? ''}/config`;
   const enabled = Boolean(org);
   // Until the user types, the editor shows what is stored.
@@ -62,7 +67,7 @@ export default function ConfigPage() {
   const current = useQuery({
     queryKey: ['gateway-settings', org?.id],
     queryFn: () => api<SettingsView>(`${base}/settings`),
-    enabled,
+    enabled: enabled && isOperator,
   });
   const versions = useQuery({
     queryKey: ['config-versions', org?.id],
@@ -148,58 +153,64 @@ export default function ConfigPage() {
         </p>
       ) : null}
 
-      <Section title={t('s2.config.settings')} help={t('s2.config.settingsHelp')}>
-        {current.isPending ? (
-          <Loading />
-        ) : (
-          <>
-            <textarea
-              aria-label={t('s2.config.settings')}
-              dir="ltr"
-              spellCheck={false}
-              readOnly={!canEditSettings}
-              className={`${textareaClass} min-h-48 font-mono`}
-              value={text}
-              onChange={(event) => {
-                setDraft(event.target.value);
-                setNotice(undefined);
-              }}
-            />
-            {canEditSettings ? null : (
-              <p data-testid="settings-owner-only" className="text-xs text-muted">
-                {t('s2.config.settingsOwnerOnly')}
-              </p>
-            )}
-            {canEditSettings ? (
-              <div>
-                <Button
-                  disabled={save.isPending}
-                  onClick={() => {
-                    const body = parseObject(text);
-                    if (!body) {
-                      setLocalError(t('s2.config.invalidJson'));
-                      return;
-                    }
-                    setLocalError(undefined);
-                    save.mutate(body);
-                  }}
-                >
-                  {t('s2.common.save')}
-                </Button>
-              </div>
-            ) : null}
-            <details>
-              <summary className="cursor-pointer text-sm">{t('s2.config.effective')}</summary>
-              <pre
+      {isOperator ? (
+        <Section title={t('s2.config.settings')} help={t('s2.config.settingsHelp')}>
+          {current.isPending ? (
+            <Loading />
+          ) : (
+            <>
+              <textarea
+                aria-label={t('s2.config.settings')}
                 dir="ltr"
-                className="mt-2 max-h-80 overflow-auto rounded bg-border/30 p-3 text-xs"
-              >
-                {JSON.stringify(current.data?.effective ?? {}, null, 2)}
-              </pre>
-            </details>
-          </>
-        )}
-      </Section>
+                spellCheck={false}
+                readOnly={!canEditSettings}
+                className={`${textareaClass} min-h-48 font-mono`}
+                value={text}
+                onChange={(event) => {
+                  setDraft(event.target.value);
+                  setNotice(undefined);
+                }}
+              />
+              {canEditSettings ? null : (
+                <p data-testid="settings-owner-only" className="text-xs text-muted">
+                  {t('s2.config.settingsOwnerOnly')}
+                </p>
+              )}
+              {canEditSettings ? (
+                <div>
+                  <Button
+                    disabled={save.isPending}
+                    onClick={() => {
+                      const body = parseObject(text);
+                      if (!body) {
+                        setLocalError(t('s2.config.invalidJson'));
+                        return;
+                      }
+                      setLocalError(undefined);
+                      save.mutate(body);
+                    }}
+                  >
+                    {t('s2.common.save')}
+                  </Button>
+                </div>
+              ) : null}
+              <details>
+                <summary className="cursor-pointer text-sm">{t('s2.config.effective')}</summary>
+                <pre
+                  dir="ltr"
+                  className="mt-2 max-h-80 overflow-auto rounded bg-border/30 p-3 text-xs"
+                >
+                  {JSON.stringify(current.data?.effective ?? {}, null, 2)}
+                </pre>
+              </details>
+            </>
+          )}
+        </Section>
+      ) : (
+        <p data-testid="settings-operator-only" className="text-sm text-muted">
+          {t('s2.config.settingsOperatorOnly')}
+        </p>
+      )}
 
       <Section
         title={t('s2.config.versions')}
@@ -230,7 +241,8 @@ export default function ConfigPage() {
                       {t('s2.config.version')} {n(row.version)}
                     </span>{' '}
                     <span className="text-xs text-muted">
-                      {date(row.createdAt)} · {row.reason}
+                      {date(row.createdAt)}
+                      {row.reason ? ` · ${row.reason}` : ''}
                     </span>
                   </button>
                   {canWrite ? (

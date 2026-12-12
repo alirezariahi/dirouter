@@ -277,4 +277,4 @@ curl -X PUT "$ADMIN/orgs/$ORG/config/settings" -H "authorization: Bearer $TOKEN"
   -d '{"healthProbe":{"enabled":true,"intervalSeconds":60},"sessionAffinity":{"enabled":true}}'
 ```
 
-The whole object is validated before it is stored; an invalid payload changes nothing. `GET` on the same path returns the stored value and the effective value (with defaults).
+The whole object is validated before it is stored; an invalid payload changes nothing. `GET` on the same path returns the stored value and the effective value (with defaults). Both answer only in the operator's (platform) organization, and `PUT` needs its owner: the settings apply to every organization ([config-sync.md](../control-api/config-sync.md#versions-rollback-and-import-card-171)).
