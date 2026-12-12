@@ -146,6 +146,8 @@ services:
       GATEWAY_INTERNAL_URL: http://gateway:8080
       # Proxies whose X-Forwarded-For is believed: one hop, the Traefik in front (docs/env-reference.md).
       TRUST_PROXY: ${TRUST_PROXY:-1}
+      # Swagger UI at /api/docs: off in production unless set to true (docs/env-reference.md).
+      API_DOCS_ENABLED: ${API_DOCS_ENABLED:-}
       # Semantic cache (card 13.2): off until an embeddings endpoint is configured.
       SEMANTIC_CACHE_EMBEDDING_URL: ${SEMANTIC_CACHE_EMBEDDING_URL:-}
       SEMANTIC_CACHE_EMBEDDING_KEY: ${SEMANTIC_CACHE_EMBEDDING_KEY:-}
@@ -211,7 +213,7 @@ services:
     labels:
       traefik.enable: 'true'
       traefik.docker.network: dirouter_edge
-      traefik.http.routers.control-api.rule: Host(`admin.${DOMAIN:-localhost}`) && !PathPrefix(`/metrics`)
+      traefik.http.routers.control-api.rule: Host(`admin.${DOMAIN:-localhost}`) && !PathPrefix(`/metrics`) && !PathPrefix(`/internal`)
       traefik.http.routers.control-api.entrypoints: websecure
       traefik.http.routers.control-api.tls: 'true'
       traefik.http.routers.control-api.middlewares: security-headers@file,control-api-cors@file,control-api-ratelimit@file,compress@file
@@ -280,7 +282,7 @@ services:
     labels:
       traefik.enable: 'true'
       traefik.docker.network: dirouter_edge
-      traefik.http.routers.gateway.rule: Host(`api.${DOMAIN:-localhost}`) && !PathPrefix(`/metrics`)
+      traefik.http.routers.gateway.rule: Host(`api.${DOMAIN:-localhost}`) && !PathPrefix(`/metrics`) && !PathPrefix(`/internal`)
       traefik.http.routers.gateway.entrypoints: websecure
       traefik.http.routers.gateway.tls: 'true'
       # compress except text/event-stream, so SSE is not buffered.

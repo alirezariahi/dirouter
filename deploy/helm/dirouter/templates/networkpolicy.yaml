@@ -1,0 +1,37 @@
+{{- /*
+The bundled PostgreSQL and Valkey (postgresql.enabled / valkey.enabled) accept connections only
+from this release's app pods: control-api (its migrate init container included) and the worker
+reach PostgreSQL; the gateway, control-api and the worker reach Valkey. Any other pod in the
+cluster is refused. Needs a CNI that enforces NetworkPolicy; without one the objects are inert.
+*/}}
+{{- if .Values.networkPolicy.enabled }}
+{{- $full := include "dirouter.fullname" . }}
+{{- range $store := list (list "postgres" .Values.postgresql.enabled 5432 (list "control-api" "worker")) (list "valkey" .Values.valkey.enabled 6379 (list "gateway" "control-api" "worker")) }}
+{{- if index $store 1 }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-{{ index $store 0 }}
+  labels: {{- include "dirouter.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "dirouter.selector" (dict "ctx" $ "component" (index $store 0)) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ $.Release.Name }}
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: {{- toYaml (index $store 3) | nindent 18 }}
+        {{- with $.Values.networkPolicy.extraFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        - { protocol: TCP, port: {{ index $store 2 }} }
+{{- end }}
+{{- end }}
+{{- end }}

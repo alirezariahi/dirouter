@@ -1,4 +1,4 @@
-import { baseEnvSchema, envKeyring, envPort } from '@dirouter/shared';
+import { baseEnvSchema, envBoolean, envKeyring, envPort } from '@dirouter/shared';
 import { z } from 'zod';
 
 import { smsConfigIssues } from './portal/sms.js';
@@ -40,6 +40,14 @@ const envObject = baseEnvSchema.extend({
    * bundled Traefik), a comma list of proxy addresses/CIDRs, or true/false.
    */
   TRUST_PROXY: z.string().optional().transform(trustProxySetting),
+  /**
+   * Serve the Swagger UI and the OpenAPI document at /api/docs. Unset (or empty) means on only
+   * when NODE_ENV is explicitly `development` or `test` (see `apiDocsEnabled` in bootstrap.ts).
+   */
+  API_DOCS_ENABLED: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    envBoolean().optional(),
+  ),
   DASHBOARD_ORIGIN: z.string().default('https://app.localhost'),
   PUBLIC_DASHBOARD_URL: z.string().default('https://app.localhost'),
   /** Gateway for testing the connection and discovering provider models (card 3.6). */

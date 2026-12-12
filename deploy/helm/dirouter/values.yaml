@@ -53,6 +53,14 @@ valkey:
   # Generated on first install and kept on upgrades when empty.
   password: ''
 
+# NetworkPolicy for the bundled PostgreSQL and Valkey: only this release's app pods may connect.
+# Needs a CNI that enforces NetworkPolicy. Has no effect on external datastores.
+networkPolicy:
+  enabled: true
+  # Extra `from` peers allowed to reach both datastores (e.g. a backup job or an exporter), in
+  # NetworkPolicy peer form: [{ podSelector: { matchLabels: { app: pg-backup } } }].
+  extraFrom: []
+
 gateway:
   replicas: 2
   resources:

@@ -33,6 +33,15 @@ and `GET /images/json` through the proxy answer `403`.
 
 The `/v1/realtime` router (card 30.5) has the longer rule, so it wins for Realtime sessions and their client-secret endpoints. Traefik passes the WebSocket upgrade through on any router; this one leaves out `compress` and `gateway-retry` because a session is a long-lived socket that must never be replayed on another replica. In dev the same router exists on the `web` entrypoint (`gateway-realtime-http`). Checked on Traefik v3.6 with `readTimeout` and `idleTimeout` lowered to 5 seconds: a session sat idle for 7 seconds and then streamed a 10-second response through both routers without being cut, so the responding timeouts do not apply to an upgraded connection.
 
+### What is never public
+
+The `api.` and `admin.` routers match `Host(...) && !PathPrefix(`/metrics`) && !PathPrefix(`/internal`)`, in `compose.yaml`, the dev override and the Helm `IngressRoute` alike, so both paths get Traefik's 404 from the internet:
+
+- `/metrics` is scraped by Prometheus on the internal network ([monitoring.md](monitoring.md)).
+- `/internal/*` is service-to-service only: control-api serves the config snapshot, the per-user MCP token vault (`POST /internal/mcp/user-token` returns decrypted OAuth tokens), request lookups and semantic-cache calls there, and the gateway its health, probe and route-simulation endpoints. They need `INTERNAL_TOKEN`, but a leaked token must not be usable from outside: the gateway calls control-api at `CONTROL_API_URL` and control-api the gateway at `GATEWAY_INTERNAL_URL`, both on the internal network.
+
+Traefik matches the decoded, cleaned path. Checked on Traefik v3.6 in front of the services' Fastify router: `/%69nternal/...`, `//internal/...`, `/./internal/...` and `/x/../internal/...` all get 404 at the edge, and the spellings that do pass Traefik (`/INTERNAL/...`, `/%2Finternal/...`) match no route in Fastify, which is case-sensitive and does not decode `%2F` into a separator. Keep both clauses in any ingress you write yourself. The Swagger UI (`/api/docs`) is off unless `API_DOCS_ENABLED` turns it on ([env-reference.md](env-reference.md)).
+
 Providers: Docker with `exposedByDefault: false` (only services with `traefik.enable=true`) on the `dirouter_edge` network, and the file provider for the `dynamic/` folder with `watch`.
 
 ## Middlewares

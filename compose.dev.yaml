@@ -144,7 +144,7 @@ services:
     command: ['pnpm', '--filter', '@dirouter/control-api', 'dev']
     labels:
       # In dev the router takes HTTPS only; a separate router handles plain HTTP.
-      traefik.http.routers.control-api-http.rule: Host(`admin.${DOMAIN:-localhost}`) && !PathPrefix(`/metrics`)
+      traefik.http.routers.control-api-http.rule: Host(`admin.${DOMAIN:-localhost}`) && !PathPrefix(`/metrics`) && !PathPrefix(`/internal`)
       traefik.http.routers.control-api-http.entrypoints: web
       traefik.http.routers.control-api-http.service: control-api
       traefik.http.routers.control-api-http.middlewares: security-headers@file,control-api-cors@file
@@ -180,7 +180,7 @@ services:
       WEB_SEARCH_TAVILY_URL: ${WEB_SEARCH_TAVILY_URL:-http://mock-provider:8090/web/tavily}
     command: ['pnpm', '--filter', '@dirouter/gateway', 'dev']
     labels:
-      traefik.http.routers.gateway-http.rule: Host(`api.${DOMAIN:-localhost}`) && !PathPrefix(`/metrics`)
+      traefik.http.routers.gateway-http.rule: Host(`api.${DOMAIN:-localhost}`) && !PathPrefix(`/metrics`) && !PathPrefix(`/internal`)
       traefik.http.routers.gateway-http.entrypoints: web
       traefik.http.routers.gateway-http.service: gateway
       traefik.http.routers.gateway-http.middlewares: security-headers@file,gateway-retry@file

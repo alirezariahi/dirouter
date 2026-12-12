@@ -41,8 +41,15 @@ in production ([deploy-ha.md](deploy-ha.md)).
   `extraEnv: { STRIPE_SECRET_KEY: { secretKeyRef: { name: billing, key: stripe } } }`.
 - **Traefik:** an IngressRoute for `api.`, `admin.`, `app.` and `portal.` hosts when the Traefik
   CRDs are installed (TLS from `ingressRoute.certResolver` or `ingressRoute.tlsSecret`). Without
-  them, expose the services with your own ingress. Every route excludes `/metrics`; keep that
-  clause in your own ingress ([monitoring.md](monitoring.md)).
+  them, expose the services with your own ingress. Every route excludes `/metrics` and
+  `/internal`; keep both clauses in your own ingress ([monitoring.md](monitoring.md),
+  [traefik.md](traefik.md#what-is-never-public)).
+- **NetworkPolicy:** with `networkPolicy.enabled` (the default) the bundled PostgreSQL accepts
+  connections only from control-api (and its migrate init container) and the worker, and the
+  bundled Valkey only from the gateway, control-api and the worker of the same release. Anything
+  else that must reach them (a backup job, an exporter) goes into `networkPolicy.extraFrom`. The
+  policies need a CNI that enforces them; external datastores are not affected, so restrict those
+  with their own firewall or policies.
 - **Security:** pods run as non-root with no capabilities, no privilege escalation and the default
   seccomp profile.
 

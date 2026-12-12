@@ -1,6 +1,6 @@
 # Management API (control-api)
 
-Base: `https://admin.<DOMAIN>/api/v1` · Swagger: `/api/docs` (JSON: `/api/docs/openapi.json`) · cards 3.3 and 3.10
+Base: `https://admin.<DOMAIN>/api/v1` · Swagger: `/api/docs` (JSON: `/api/docs/openapi.json`; served in development, and in production only with `API_DOCS_ENABLED=true`) · cards 3.3 and 3.10
 
 - **Authentication**: `Authorization: Bearer <accessToken>` from `/auth/login`; the refresh token is in a cookie ([auth.md](../control-api/auth.md)).
 - **Errors**: `application/problem+json` with a stable `code` (`not_found`, `forbidden`, `validation_failed` with `errors[]`, `conflict`, `login_locked` and …) and `requestId`.

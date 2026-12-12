@@ -22,6 +22,8 @@ const app = await createApp(
     KEY_PEPPER: 'p'.repeat(32),
     JWT_SECRET: 'j'.repeat(32),
     INTERNAL_TOKEN: 'i'.repeat(32),
+    // The document is generated whatever NODE_ENV the shell running this has.
+    API_DOCS_ENABLED: 'true',
   }),
 );
 await app.getHttpAdapter().getInstance().ready();
