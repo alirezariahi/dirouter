@@ -40,6 +40,14 @@ const envObject = baseEnvSchema.extend({
    * bundled Traefik), a comma list of proxy addresses/CIDRs, or true/false.
    */
   TRUST_PROXY: z.string().optional().transform(trustProxySetting),
+  /**
+   * Absolute lifetime of a dashboard session in days: refreshing extends the refresh token, never
+   * the session (refresh-token family) beyond this many days after its sign-in.
+   */
+  SESSION_MAX_LIFETIME_DAYS: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.coerce.number().int().min(1).max(365).default(30),
+  ),
   DASHBOARD_ORIGIN: z.string().default('https://app.localhost'),
   PUBLIC_DASHBOARD_URL: z.string().default('https://app.localhost'),
   /** Gateway for testing the connection and discovering provider models (card 3.6). */

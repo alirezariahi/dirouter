@@ -45,6 +45,10 @@ At the provider, register `<PUBLIC_DASHBOARD_URL>/login` as the redirect URI, en
 
 `PATCH /orgs/:orgId/security` with `{"passwordLoginDisabled": true}` disables password sign-in for the organization's members (login answers `sso_required`). It can only be turned on while at least one connection is enabled, so an organization cannot lock itself out. In SSO-only organizations the second factor is the identity provider's responsibility; the local mandatory-MFA policy does not apply while an enabled connection exists (see [security.md](security.md)).
 
+An SSO-only organization is reached through its identity provider alone. Every organization route (`OrgGuard`) refuses a session that was not opened by that organization's SSO with **403 `sso_required`**, whatever opened it: a password, a passkey, accepting an invitation, or a refresh of a session that began before the organization turned SSO-only. Such sessions keep working in the member's other organizations, so they are not revoked when the setting is turned on; the guard closes the SSO-only organization to them on their next request. Accepting an invitation with an existing account's password is refused with `sso_required` like a password login. Management tokens are issued inside the organization by its administrators and are not affected.
+
+**Break-glass:** an `OWNER` of the platform organization signed in with a **passkey** may still enter the platform organization when it is SSO-only, so a broken identity provider cannot lock the operator out of the installation. Register a passkey for the owner before making the platform organization SSO-only; no other role and no other sign-in method gets this exception.
+
 ## Testing locally with Keycloak
 
 `compose.sso.yaml` adds a development Keycloak with a ready-made realm:

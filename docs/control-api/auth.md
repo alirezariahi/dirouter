@@ -43,6 +43,8 @@ Each login creates a **family** (`family_id`). Each `refresh`:
 2. `UPDATE … SET used_at = now() WHERE id = ? AND used_at IS NULL`. The condition is inside the UPDATE, so of two simultaneous refreshes with one token, only one wins and the other is treated as reuse.
 3. A new token is issued in the same family.
 
+A family has an **absolute lifetime**: `SESSION_MAX_LIFETIME_DAYS` (default 30) after its first token was issued (the sign-in), refreshing is refused with 401 and the family is revoked, however often it was refreshed. Every refresh token's `expires_at` is also capped at that moment, so the sliding 30-day expiry never reaches past it.
+
 Changing the password revokes all refresh tokens of the user.
 
 Every access token carries its session (the refresh-token family) in the `sid` claim. AccessGuard

@@ -79,9 +79,11 @@ export function canManageMember(actor: MemberPower, target: MemberPower): boolea
 
 /**
  * Whether the organization's MFA policy covers this role. SSO-only organizations delegate the
- * second factor to their identity provider, so the local policy does not apply there. The exemption
- * needs an enabled SSO connection: with password login "disabled" but no usable connection left,
- * password login works again (see AuthService) and so the policy must apply again as well.
+ * second factor to their identity provider, so the local policy does not apply there: OrgGuard
+ * admits only their identity provider's sessions (and the platform owner's passkey break-glass,
+ * which is a second factor itself). The exemption needs an enabled SSO connection: with password
+ * login "disabled" but no usable connection left, password login works again (see AuthService)
+ * and so the policy must apply again as well.
  */
 export function mfaPolicyApplies(
   role: string,

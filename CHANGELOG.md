@@ -54,6 +54,15 @@ before the wizard. Prepaid keys now fail closed when Valkey cannot place a hold;
 
 ### Security fixes (review of 2026-12-12)
 
+- **SSO-only organizations:** every organization route now refuses, with 403 `sso_required`, a
+  session that the organization's own identity provider did not open (password, passkey,
+  invitation, or a refreshed session from before the switch); accepting an invitation with the
+  password of an account in an SSO-only organization is refused like a password login. Break-glass:
+  the platform organization's owner signed in with a passkey still enters the platform
+  organization. **Upgrade action:** register a passkey for that owner before making the platform
+  organization SSO-only.
+- **Session lifetime:** a dashboard session (refresh-token family) now ends
+  `SESSION_MAX_LIFETIME_DAYS` (default 30) after sign-in, however often it is refreshed.
 - **Removed members:** removing a member (`DELETE /orgs/:orgId/members/:userId`) now revokes the
   API keys and management tokens they created in that organization, in the same transaction, as
   SCIM deactivation does; SCIM deactivation now revokes management tokens too. The audit entry

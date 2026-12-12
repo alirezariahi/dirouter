@@ -11,6 +11,7 @@ import { envSchema } from '../env.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import { ValkeyService } from '../infra/valkey.service.js';
 import { REFRESH_COOKIE } from './auth.controller.js';
+import { AuthService } from './auth.service.js';
 
 const DATABASE_URL = process.env.INTEGRATION_DATABASE_URL;
 const VALKEY_URL = process.env.INTEGRATION_VALKEY_URL;
@@ -321,5 +322,235 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('setup with a setup token', () => 
     expect((await setup('x'.repeat(24))).statusCode).toBe(403);
     expect(await app.get(PrismaService).client.user.count()).toBe(0);
     expect((await setup(TOKEN)).statusCode).toBe(201);
+  });
+});
+
+describe.skipIf(!DATABASE_URL || !VALKEY_URL)('SSO-only organizations and session lifetime', () => {
+  let app: NestFastifyApplication;
+  const PW = 'a-long-enough-password';
+  const client = { ip: '10.12.0.1', userAgent: 'vitest' };
+  let platform = '';
+  let ownerId = '';
+  const http = (method: 'GET' | 'POST', url: string, token?: string, body?: unknown) =>
+    app
+      .getHttpAdapter()
+      .getInstance()
+      .inject({
+        method,
+        url: `/api/v1/${url}`,
+        remoteAddress: client.ip,
+        headers: {
+          'x-forwarded-proto': 'https',
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+        },
+        ...(body !== undefined ? { payload: body as Record<string, unknown> } : {}),
+      });
+  const refresh = (token: string) =>
+    app
+      .getHttpAdapter()
+      .getInstance()
+      .inject({
+        method: 'POST',
+        url: '/api/v1/auth/refresh',
+        remoteAddress: client.ip,
+        headers: { 'x-forwarded-proto': 'https', cookie: `${REFRESH_COOKIE}=${token}` },
+      });
+  const cookieOf = (res: { cookies: { name: string; value: string }[] }) =>
+    res.cookies.find((c) => c.name === REFRESH_COOKIE)?.value ?? '';
+  const db = () => app.get(PrismaService).client;
+  const makeSsoOnly = (organizationId: string, id: string) =>
+    db().organization.update({
+      where: { id: organizationId },
+      data: {
+        passwordLoginDisabled: true,
+        ssoConnections: {
+          create: {
+            id,
+            name: 'IdP',
+            issuer: `https://idp.${id}.example.test`,
+            clientId: 'dirouter',
+            clientSecretEnc: 'x',
+            allowedDomains: ['corp.example.test'],
+          },
+        },
+      },
+    });
+
+  beforeAll(async () => {
+    const env = envSchema.parse({
+      NODE_ENV: 'test',
+      LOG_LEVEL: 'silent',
+      DATABASE_URL,
+      VALKEY_URL,
+      MASTER_KEY: generateKey(),
+      KEY_PEPPER: 'p'.repeat(32),
+      JWT_SECRET: 'j'.repeat(32),
+      INTERNAL_TOKEN: 'i'.repeat(32),
+      SESSION_MAX_LIFETIME_DAYS: '2',
+    });
+    app = await createApp(env);
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+    await db().$executeRawUnsafe(
+      'TRUNCATE refresh_tokens, invitations, memberships, audit_logs, users, organizations CASCADE',
+    );
+    const keys = await app.get(ValkeyService).client.keys('dirouter:login:*');
+    if (keys.length > 0) await app.get(ValkeyService).client.del(...keys);
+    const setup = await http('POST', 'auth/setup', undefined, {
+      organizationName: 'Operator',
+      name: 'Owner',
+      email: 'owner@operator.example.test',
+      password: PW,
+    });
+    ownerId = setup.json<{ user: { id: string } }>().user.id;
+    platform =
+      (await http('GET', 'auth/me', setup.json<{ accessToken: string }>().accessToken)).json<{
+        organizations: { id: string }[];
+      }>().organizations[0]?.id ?? '';
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('an SSO-only organization admits only sessions its identity provider opened', async () => {
+    const passwordHash = (await db().user.findUniqueOrThrow({ where: { id: ownerId } }))
+      .passwordHash;
+    await db().organization.createMany({
+      data: [
+        { id: 'org_corp_sso', name: 'Corp', slug: 'corp-sso' },
+        { id: 'org_side', name: 'Side', slug: 'side' },
+      ],
+    });
+    await db().user.create({
+      data: {
+        id: 'usr_dana',
+        email: 'dana@corp.example.test',
+        name: 'Dana',
+        passwordHash,
+        memberships: {
+          create: [
+            { id: 'mem_dana_corp', organizationId: 'org_corp_sso', role: 'ADMIN' },
+            { id: 'mem_dana_side', organizationId: 'org_side', role: 'MEMBER' },
+          ],
+        },
+      },
+    });
+    // Signed in with the password before the organization turned SSO-only.
+    const login = await http('POST', 'auth/login', undefined, {
+      email: 'dana@corp.example.test',
+      password: PW,
+    });
+    expect(login.statusCode, login.body).toBe(200);
+    const pwd = login.json<{ accessToken: string }>().accessToken;
+    expect((await http('GET', 'orgs/org_corp_sso/projects', pwd)).statusCode).toBe(200);
+    await makeSsoOnly('org_corp_sso', 'sso_corp');
+
+    // The password session no longer opens it, not even after a refresh; other organizations stay.
+    const refused = await http('GET', 'orgs/org_corp_sso/projects', pwd);
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json()).toMatchObject({ code: 'sso_required' });
+    expect((await http('GET', 'orgs/org_side/projects', pwd)).statusCode).toBe(200);
+    const refreshed = await refresh(cookieOf(login));
+    expect(refreshed.statusCode).toBe(200);
+    const again = refreshed.json<{ accessToken: string }>().accessToken;
+    expect((await http('GET', 'orgs/org_corp_sso/projects', again)).statusCode).toBe(403);
+
+    // Neither does a passkey session, nor the password once more.
+    const auth = app.get(AuthService);
+    const passkey = (await auth.sessionFor('usr_dana', client, 'passkey')).accessToken;
+    expect((await http('GET', 'orgs/org_corp_sso/projects', passkey)).statusCode).toBe(403);
+    expect((await http('GET', 'orgs/org_side/projects', passkey)).statusCode).toBe(200);
+    const relogin = await http('POST', 'auth/login', undefined, {
+      email: 'dana@corp.example.test',
+      password: PW,
+    });
+    expect(relogin.json()).toMatchObject({ code: 'sso_required' });
+
+    // An invitation accepted with the account's password is a password sign-in too.
+    const owner = (await auth.sessionFor(ownerId, client, 'passkey')).accessToken;
+    const invite = await http('POST', `orgs/${platform}/invitations`, owner, {
+      email: 'dana@corp.example.test',
+      role: 'VIEWER',
+    });
+    expect(invite.statusCode, invite.body).toBe(201);
+    const accepted = await http('POST', 'auth/invitations/accept', undefined, {
+      token: invite.json<{ token: string }>().token,
+      password: PW,
+    });
+    expect(accepted.statusCode).toBe(401);
+    expect(accepted.json()).toMatchObject({ code: 'sso_required' });
+
+    // The organization's own identity provider does open it.
+    const sso = (
+      await auth.issueSsoSession(
+        { id: 'usr_dana', email: 'dana@corp.example.test', name: 'Dana' },
+        'org_corp_sso',
+        client,
+      )
+    ).accessToken;
+    expect((await http('GET', 'orgs/org_corp_sso/projects', sso)).statusCode).toBe(200);
+  });
+
+  it('the platform owner keeps a passkey way into an SSO-only platform organization', async () => {
+    const auth = app.get(AuthService);
+    const ownerPassword = (
+      await http('POST', 'auth/login', undefined, {
+        email: 'owner@operator.example.test',
+        password: PW,
+      })
+    ).json<{ accessToken: string }>().accessToken;
+    await db().user.create({
+      data: {
+        id: 'usr_ops_admin',
+        email: 'admin@operator.example.test',
+        name: 'Admin',
+        passwordHash: 'x',
+        memberships: { create: { id: 'mem_ops_admin', organizationId: platform, role: 'ADMIN' } },
+      },
+    });
+    await makeSsoOnly(platform, 'sso_platform');
+    expect((await http('GET', `orgs/${platform}/projects`, ownerPassword)).statusCode).toBe(403);
+    const ownerPasskey = (await auth.sessionFor(ownerId, client, 'passkey')).accessToken;
+    expect((await http('GET', `orgs/${platform}/projects`, ownerPasskey)).statusCode).toBe(200);
+    // The break-glass is the owner's alone.
+    const adminPasskey = (await auth.sessionFor('usr_ops_admin', client, 'passkey')).accessToken;
+    expect((await http('GET', `orgs/${platform}/projects`, adminPasskey)).statusCode).toBe(403);
+    await db().organization.update({
+      where: { id: platform },
+      data: { passwordLoginDisabled: false },
+    });
+  });
+
+  it('a session ends at its absolute lifetime, however often it is refreshed', async () => {
+    const login = await http('POST', 'auth/login', undefined, {
+      email: 'owner@operator.example.test',
+      password: PW,
+    });
+    expect(login.statusCode).toBe(200);
+    const familyId = (
+      await db().refreshToken.findFirstOrThrow({
+        where: { userId: ownerId },
+        orderBy: { createdAt: 'desc' },
+      })
+    ).familyId;
+    const first = await db().refreshToken.findFirstOrThrow({ where: { familyId } });
+    // SESSION_MAX_LIFETIME_DAYS=2 caps the refresh token below its usual 30 days.
+    expect(first.expiresAt.getTime() - first.createdAt.getTime()).toBeLessThanOrEqual(
+      2 * 86_400_000 + 1_000,
+    );
+    const rotated = await refresh(cookieOf(login));
+    expect(rotated.statusCode).toBe(200);
+    // The session started three days ago: refreshing no longer extends it.
+    await db().refreshToken.updateMany({
+      where: { familyId },
+      data: {
+        createdAt: new Date(Date.now() - 3 * 86_400_000),
+        expiresAt: new Date(Date.now() + 86_400_000),
+      },
+    });
+    const expired = await refresh(cookieOf(rotated));
+    expect(expired.statusCode).toBe(401);
+    expect(await db().refreshToken.count({ where: { familyId, revokedAt: null } })).toBe(0);
   });
 });
