@@ -239,8 +239,8 @@ model Invitation {
   expiresAt      DateTime  @map("expires_at") @db.Timestamptz(3)
   acceptedAt     DateTime? @map("accepted_at") @db.Timestamptz(3)
   revokedAt      DateTime? @map("revoked_at") @db.Timestamptz(3)
-  /// When the link was delivered by email to `email`; only then does accepting it prove the address
-  /// (the inviter always gets the link back too, so an undelivered invitation proves nothing).
+  /// When the link was delivered by email to `email`. The inviter then never sees the link; when it
+  /// was not delivered, the inviter gets it back to pass on. Accepting never proves the address.
   emailSentAt    DateTime? @map("email_sent_at") @db.Timestamptz(3)
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 

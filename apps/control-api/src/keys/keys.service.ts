@@ -14,6 +14,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { requireVerifiedEmail } from '../auth/acting-human.js';
 import { ENV, type Env } from '../env.js';
+import { MailService } from '../infra/mail.service.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
 import { canAny } from '../rbac/permissions.js';
@@ -113,6 +114,7 @@ export class KeysService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(ENV) private readonly env: Env,
+    @Inject(MailService) private readonly mail: MailService,
   ) {}
 
   get db() {
@@ -290,7 +292,9 @@ export class KeysService {
     this.#check(input, ctx);
     // A portal sign-up whose address is not verified yet cannot create keys (card 23.4); with a
     // management token the person who created the token is checked.
-    await requireVerifiedEmail(this.db, ctx, 'Verify your email address before creating API keys');
+    await requireVerifiedEmail(this.db, ctx, 'Verify your email address before creating API keys', {
+      canVerify: this.mail.enabled,
+    });
     await this.#project(ctx, input.projectId);
     const { key, prefix } = newApiKey();
     const id = prefixedId('key');

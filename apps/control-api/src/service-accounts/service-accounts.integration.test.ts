@@ -8,10 +8,11 @@ import { createHash } from 'node:crypto';
 
 import { generateKey, prefixedId } from '@dirouter/shared';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createApp } from '../bootstrap.js';
 import { envSchema } from '../env.js';
+import { MailService } from '../infra/mail.service.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import { ValkeyService } from '../infra/valkey.service.js';
 import { hashPassword } from '../auth/crypto.js';
@@ -348,6 +349,8 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('service accounts and management t
     const sa = await account('ADMIN', 'verified-later');
     const bot = await issue(sa.id, ['keys:write', 'keys:read']);
     await db().user.update({ where: { id: ownerUser.id }, data: { emailVerifiedAt: null } });
+    // The check applies where the server can send the verification link (SMTP configured).
+    const canMail = vi.spyOn(app.get(MailService), 'enabled', 'get').mockReturnValue(true);
     try {
       const create = await call('POST', `orgs/${org}/service-accounts`, owner, {
         name: 'sneaky',
@@ -362,7 +365,15 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('service accounts and management t
       });
       expect(key.statusCode).toBe(403);
       expect(key.json<{ code: string }>().code).toBe('email_not_verified');
+      // Without SMTP nobody could ever verify, so the check does not apply (invited members).
+      canMail.mockReturnValue(false);
+      const unmailed = await call('POST', `orgs/${org}/keys`, bot.token, {
+        name: 'no-smtp',
+        projectId: project,
+      });
+      expect(unmailed.statusCode).toBe(201);
     } finally {
+      canMail.mockRestore();
       await db().user.update({
         where: { id: ownerUser.id },
         data: { emailVerifiedAt: new Date() },

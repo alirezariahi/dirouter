@@ -25,13 +25,19 @@ export async function actingHumanId(
 
 /**
  * Refuses the action while the acting person's email address is not verified (card 23.4). Only
- * portal sign-ups and users who joined through an invitation that was not delivered by email
- * start unverified. A management token whose creator cannot be resolved is refused as well.
+ * portal sign-ups and users who joined through an invitation start unverified. A management token
+ * whose creator cannot be resolved is refused as well.
+ *
+ * `canVerify` is whether this server can send the verification link at all. Without SMTP nobody
+ * could ever prove an address (and password sign-up is off), so the check does not apply then:
+ * the only unverified accounts are invited members, whom an existing member brought in. Their
+ * address still counts as unproven everywhere else (a social sign-in cannot claim the account).
  */
 export async function requireVerifiedEmail(
   db: Db,
   ctx: Pick<OrgContext, 'userId' | 'tokenId'>,
   message: string,
+  options: { canVerify: boolean },
 ): Promise<void> {
   const humanId = await actingHumanId(db, ctx);
   const user = humanId
@@ -48,7 +54,10 @@ export async function requireVerifiedEmail(
   // accounts created with a number or with Telegram have no address to verify.
   const verified =
     user !== null &&
-    (user.emailVerifiedAt !== null || user.phoneVerifiedAt !== null || user.identities.length > 0);
+    (!options.canVerify ||
+      user.emailVerifiedAt !== null ||
+      user.phoneVerifiedAt !== null ||
+      user.identities.length > 0);
   // A session user that no longer exists is stopped by the guards; only the token path can miss.
   if (ctx.tokenId ? !verified : user && !verified)
     throw new DiRouterError('email_not_verified', { message });

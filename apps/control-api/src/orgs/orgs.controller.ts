@@ -188,8 +188,13 @@ export class OrgsController {
   @RequirePermission('invites:write')
   @ApiZodBody(InviteBody)
   @ApiZodOk(
-    Invitation.extend({ token: z.string(), url: z.string(), emailSent: z.boolean() }),
-    'The invitation link is shown only this once',
+    Invitation.extend({
+      /** Only when the invitation could not be emailed: the link for the inviter to pass on. */
+      token: z.string().optional(),
+      url: z.string().optional(),
+      emailSent: z.boolean(),
+    }),
+    'Emailed to the invitee; when it could not be, the link is returned this once instead',
   )
   invite(@Org() org: OrgContext, @Body(new ZodPipe(InviteBody)) body: z.infer<typeof InviteBody>) {
     return this.orgs.invite(org, body.email, body.role);

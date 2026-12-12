@@ -137,6 +137,50 @@ export function adminClient(token) {
   return call;
 }
 
+/** Mailpit, the dev mail server (SMTP mailpit:1025 inside Compose, HTTP API through Traefik). */
+const MAILPIT_URL = process.env.E2E_MAIL_URL ?? 'http://mail.localhost';
+
+/** The newest Mailpit message to `address` whose subject or text matches `pattern`. */
+export async function mailpitMessage(address, pattern, timeoutMs = 30_000) {
+  return waitFor(
+    `an email to ${address} matching ${String(pattern)}`,
+    async () => {
+      const { body } = await request(
+        `${MAILPIT_URL}/api/v1/search?query=${encodeURIComponent(`to:"${address}"`)}`,
+      );
+      for (const found of body.messages ?? []) {
+        const message = (await request(`${MAILPIT_URL}/api/v1/message/${found.ID}`, {}, 200)).body;
+        if (pattern.test(`${message.Subject}\n${message.Text}`)) return message;
+      }
+      return undefined;
+    },
+    timeoutMs,
+  );
+}
+
+/**
+ * Accepts an invitation as a new account. An emailed invitation reaches the invitee alone (the
+ * response has no token then), so its link is read from Mailpit. Accepting never proves the
+ * address, so the new account then opens the verification link it is emailed, as a person would
+ * before creating API keys. Returns the accept response body (session and user).
+ */
+export async function acceptInvitation(invite, { name, password }) {
+  const token =
+    invite.token ??
+    /\/invite\/([A-Za-z0-9_-]+)/.exec((await mailpitMessage(invite.email, /\/invite\//)).Text)?.[1];
+  assert.ok(token, `no invitation link for ${invite.email}`);
+  const accepted = (
+    await adminClient()('POST', 'auth/invitations/accept', { token, name, password }, 200)
+  ).body;
+  if (!invite.token) {
+    const message = await mailpitMessage(invite.email, /verify-email\?token=/);
+    const verify = /verify-email\?token=([A-Za-z0-9_-]+)/.exec(message.Text)?.[1];
+    assert.ok(verify, `no verification link for ${invite.email}`);
+    await adminClient()('POST', 'portal/verify-email', { token: verify }, 200);
+  }
+  return accepted;
+}
+
 export async function login(email, password) {
   const { body } = await adminClient()('POST', 'auth/login', { email, password });
   return body.accessToken;

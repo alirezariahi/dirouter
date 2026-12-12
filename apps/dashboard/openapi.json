@@ -1786,7 +1786,7 @@
         },
         "responses": {
           "200": {
-            "description": "The invitation link is shown only this once",
+            "description": "Emailed to the invitee; when it could not be, the link is returned this once instead",
             "content": {
               "application/json": {
                 "schema": {
@@ -1825,8 +1825,6 @@
                     "email",
                     "role",
                     "expiresAt",
-                    "token",
-                    "url",
                     "emailSent"
                   ]
                 }

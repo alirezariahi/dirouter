@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
+  acceptInvitation,
   adminClient,
   chat,
   request,
@@ -1620,14 +1621,10 @@ try {
       // A second administrator, through the normal invitation flow.
       const email = `s3-approver-${randomUUID().slice(0, 8)}@e2e.test`;
       const invite = (await org('POST', 'invitations', { email, role: 'ADMIN' }, 201)).body;
-      const session = (
-        await adminClient('')(
-          'POST',
-          'auth/invitations/accept',
-          { token: invite.token, name: 'E2E approver', password: `Pw-${randomUUID()}` },
-          null,
-        )
-      ).body;
+      const session = await acceptInvitation(invite, {
+        name: 'E2E approver',
+        password: `Pw-${randomUUID()}`,
+      });
       const approver = adminClient(session.accessToken);
       cleanups.push(() => org('DELETE', `members/${session.user.id}`, undefined, null));
       // Whatever happens below, the platform organization ends with four-eyes off.

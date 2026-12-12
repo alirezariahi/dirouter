@@ -54,6 +54,12 @@ before the wizard. Prepaid keys now fail closed when Valkey cannot place a hold;
 
 ### Security fixes (review of 2026-12-12)
 
+- **Invitations:** an emailed invitation no longer returns its `token` and `url` to the inviter;
+  only an invitation that could not be emailed does, to be passed on by hand. Accepting an
+  invitation never marks the address verified: a new account is sent the normal verification link
+  instead. Without SMTP the verification checks do not apply (nobody could verify), but the address
+  still counts as unproven. A portal sign-in through Google, GitHub or OIDC no longer takes over an
+  unverified account that shares an organization with anyone else; it is refused with 403.
 - **SSO-only organizations:** every organization route now refuses, with 403 `sso_required`, a
   session that the organization's own identity provider did not open (password, passkey,
   invitation, or a refreshed session from before the switch); accepting an invitation with the

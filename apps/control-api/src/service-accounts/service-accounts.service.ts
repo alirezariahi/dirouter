@@ -12,6 +12,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { requireVerifiedEmail } from '../auth/acting-human.js';
 import { newManagementToken } from '../auth/management-token.js';
+import { MailService } from '../infra/mail.service.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
 import {
@@ -31,7 +32,10 @@ const serviceEmail = (id: string) => `${id}@service-accounts.invalid`;
 
 @Injectable()
 export class ServiceAccountsService {
-  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
+  constructor(
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(MailService) private readonly mail: MailService,
+  ) {}
 
   get #db() {
     return this.prisma.client;
@@ -156,6 +160,7 @@ export class ServiceAccountsService {
       this.#db,
       ctx,
       'Verify your email address before creating service accounts',
+      { canVerify: this.mail.enabled },
     );
     const customRoleId = await this.#checkGrant(ctx, input.role, input.customRoleId);
     const id = prefixedId('sa');

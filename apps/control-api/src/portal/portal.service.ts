@@ -38,6 +38,11 @@ import { Inject, Injectable } from '@nestjs/common';
 
 import { recordAudit } from '../audit/record-audit.js';
 import { CaptchaService } from '../auth/captcha.js';
+import {
+  sendEmailVerification,
+  verificationTokenHash,
+  VERIFY_TTL_MS,
+} from '../auth/email-verification.js';
 import { hashPassword } from '../auth/crypto.js';
 import { AuthService, type ClientInfo, type Session } from '../auth/auth.service.js';
 import { LoginLockedError } from '../auth/login-limiter.js';
@@ -79,8 +84,7 @@ export const isPlaceholderEmail = (email: string) => email.endsWith(`.${PLACEHOL
 
 /** Sign-ups allowed per client address per hour. */
 export const SIGNUPS_PER_HOUR = 5;
-/** Lifetime of an email verification link. */
-export const VERIFY_TTL_MS = 24 * 3600 * 1000;
+export { VERIFY_TTL_MS };
 /** Verification emails a user can ask for per hour, and the pause between two of them. */
 export const VERIFY_RESENDS_PER_HOUR = 3;
 export const VERIFY_RESEND_GAP_SECONDS = 60;
@@ -398,44 +402,12 @@ export class PortalService {
     if (organizationId) await this.grantWelcome(organizationId);
   }
 
-  /**
-   * Issues a new one-time link (older unused links stop working) and emails it. Only the token's
-   * hash is stored; the token itself exists in the email alone.
-   */
-  async #sendVerification(user: { id: string; email: string; name: string }): Promise<boolean> {
-    const token = randomBytes(32).toString('base64url');
-    const now = new Date();
-    await this.db.$transaction([
-      this.db.emailVerification.updateMany({
-        where: { userId: user.id, usedAt: null, expiresAt: { gt: now } },
-        data: { expiresAt: now },
-      }),
-      this.db.emailVerification.create({
-        data: {
-          id: prefixedId('evf'),
-          userId: user.id,
-          tokenHash: sha256(token),
-          expiresAt: new Date(now.getTime() + VERIFY_TTL_MS),
-        },
-      }),
-    ]);
-    const link = `${this.env.PUBLIC_PORTAL_URL.replace(/\/+$/, '')}/verify-email?token=${token}`;
-    const sent = await this.mail.send({
-      to: user.email,
-      subject: 'Confirm your email address for DiRouter',
-      text: [
-        `Hello ${user.name},`,
-        '',
-        'Open this link to confirm your email address and activate your account:',
-        link,
-        '',
-        'The link works once and expires in 24 hours. Until then you cannot create API keys,',
-        'and the welcome credit is added once the address is confirmed.',
-        '',
-        'If you did not sign up for DiRouter, you can ignore this email.',
-      ].join('\n'),
-    });
-    return sent.ok;
+  #sendVerification(user: { id: string; email: string; name: string }): Promise<boolean> {
+    return sendEmailVerification(
+      { db: this.db, mail: this.mail, portalUrl: this.env.PUBLIC_PORTAL_URL },
+      user,
+      'signup',
+    );
   }
 
   async signup(
@@ -477,7 +449,7 @@ export class PortalService {
    */
   async verifyEmail(token: string): Promise<{ verified: true; email: string }> {
     const row = await this.db.emailVerification.findUnique({
-      where: { tokenHash: sha256(token) },
+      where: { tokenHash: verificationTokenHash(token) },
       include: { user: { select: { id: true, email: true, isActive: true, deletedAt: true } } },
     });
     const refuse = (reason: string) =>
@@ -819,6 +791,18 @@ export class PortalService {
    * the second factor, passkeys, other identities, the mobile number and the API keys they made.
    * Access tokens already issued run out by themselves within minutes.
    */
+  /** Whether the user is in an organization that has any other member (people or service accounts). */
+  async #sharesAnOrganization(userId: string): Promise<boolean> {
+    const shared = await this.db.membership.findFirst({
+      where: {
+        userId,
+        organization: { memberships: { some: { userId: { not: userId } } } },
+      },
+      select: { id: true },
+    });
+    return shared !== null;
+  }
+
   async #evictEarlierOwner(userId: string, client: ClientInfo) {
     const now = new Date();
     const unusable = await hashPassword(randomBytes(32).toString('hex'));
@@ -865,8 +849,9 @@ export class PortalService {
    * Signs in the account of a social identity, or signs it up. An identity that was used before
    * finds its account directly; otherwise a verified address finds the account with that address
    * and the identity is attached to it. Telegram has no address, so it only ever matches itself.
-   * An account found by address that never verified it changes hands (`#evictEarlierOwner`); one
-   * that did verify it keeps its password, since both ways in belong to the same person.
+   * An account found by address that never verified it changes hands (`#evictEarlierOwner`) when
+   * nobody else shares an organization with it, and is refused otherwise; one that did verify it
+   * keeps its password, since both ways in belong to the same person.
    */
   async #signInSocial(
     provider: OAuthProvider | 'telegram',
@@ -888,7 +873,17 @@ export class PortalService {
       await this.assertPortalAccount(existing, provider === 'telegram');
       // Found by its address alone, and nobody ever proved that address: whoever made the account
       // is not known to be the person the provider vouches for, and must not keep a way in.
-      if (!linked && !existing.emailVerifiedAt) await this.#evictEarlierOwner(existing.id, client);
+      if (!linked && !existing.emailVerifiedAt) {
+        // An account that shares an organization with somebody else (an invitation accepted with
+        // a link the inviter also had) is not handed over at all: the person arriving would land
+        // in a workspace its earlier owner, or whoever invited it, still controls.
+        if (await this.#sharesAnOrganization(existing.id))
+          throw new DiRouterError('forbidden', {
+            message:
+              'An account with this address was opened by someone else and never confirmed the address; sign in with its password and confirm the address first, or ask the operator',
+          });
+        await this.#evictEarlierOwner(existing.id, client);
+      }
       // The provider is the first factor; an account with a second one still has to give it.
       // Nothing is attached or issued before that, and the answer comes on a second call.
       if (await this.mfa.required(existing.id)) {

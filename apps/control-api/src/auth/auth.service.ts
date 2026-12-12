@@ -19,6 +19,7 @@ import {
   verifyPassword,
 } from './crypto.js';
 import { hashInvite, slugify } from '../common/ids.js';
+import { sendEmailVerification } from './email-verification.js';
 import { LoginLimiter, LoginLockedError } from './login-limiter.js';
 import { MfaService } from './mfa.service.js';
 import { setupToken, setupTokenMatches } from './setup-token.js';
@@ -46,6 +47,7 @@ export class AuthService {
   readonly setupToken: string | undefined;
   /** Absolute lifetime of a session (refresh-token family), whatever its refreshes. */
   readonly #sessionMaxMs: number;
+  readonly #portalUrl: string;
 
   constructor(
     @Inject(ENV) env: Env,
@@ -58,6 +60,7 @@ export class AuthService {
     this.limiter = new LoginLimiter(valkey.client);
     this.setupToken = setupToken(env);
     this.#sessionMaxMs = env.SESSION_MAX_LIFETIME_DAYS * 24 * 3600 * 1000;
+    this.#portalUrl = env.PUBLIC_PORTAL_URL;
   }
 
   async setupRequired(): Promise<boolean> {
@@ -214,8 +217,15 @@ export class AuthService {
   }
 
   /**
-   * Accepting an invitation: if a user with the same email exists, that user's password is required (an account must not be taken over via the link
-   * ); otherwise a new user is created with a name and password. The link is single-use.
+   * Accepting an invitation: if a user with the same email exists, that user's password is required
+   * (an account must not be taken over via the link); otherwise a new user is created with a name
+   * and password. The link is single-use.
+   *
+   * Accepting never proves the invitee's address: whoever holds the link may accept it, and the
+   * link can be in other hands than the invitee's (the inviter gets it whenever it was not
+   * emailed). A new account therefore starts unverified and is sent the normal verification link
+   * when the server can send email; until the address is proven, a sign-in through a social
+   * provider with that address cannot take the account over or land in its organizations.
    */
   async acceptInvitation(
     input: {
@@ -268,14 +278,6 @@ export class AuthService {
         message: 'name is required for a new account',
       });
     const passwordHash = existing ? undefined : await hashPassword(input.password);
-    // The inviter gets the link back as well, so accepting it proves the address only when it was
-    // delivered there by email. Without SMTP no address can ever be verified; then a verified
-    // inviter vouches for the invitee, as before.
-    const emailVerifiedAt = existing
-      ? undefined
-      : (await this.#invitationProvesEmail(invite))
-        ? new Date()
-        : null;
     const user = await db.$transaction(async (tx) => {
       const claimed = await tx.invitation.updateMany({
         where: { id: invite.id, acceptedAt: null, revokedAt: null },
@@ -291,7 +293,7 @@ export class AuthService {
             email: invite.email,
             name: input.name ?? '',
             passwordHash: passwordHash ?? '',
-            emailVerifiedAt: emailVerifiedAt ?? null,
+            emailVerifiedAt: null,
           },
         }));
       await tx.membership.upsert({
@@ -317,20 +319,14 @@ export class AuthService {
       });
       return u;
     });
+    // Best effort: the account works without it, and the link can be asked for again.
+    if (!existing && this.mail.enabled)
+      await sendEmailVerification(
+        { db, mail: this.mail, portalUrl: this.#portalUrl },
+        user,
+        'invitation',
+      ).catch(() => false);
     return this.#issue(user, prefixedId('fam'), client);
-  }
-
-  async #invitationProvesEmail(invite: {
-    emailSentAt: Date | null;
-    invitedById: string;
-  }): Promise<boolean> {
-    if (invite.emailSentAt) return true;
-    if (this.mail.enabled) return false;
-    const inviter = await this.prisma.client.user.findUnique({
-      where: { id: invite.invitedById },
-      select: { emailVerifiedAt: true },
-    });
-    return Boolean(inviter?.emailVerifiedAt);
   }
 
   async logout(token: string | undefined): Promise<void> {

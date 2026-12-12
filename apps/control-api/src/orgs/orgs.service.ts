@@ -302,7 +302,8 @@ export class OrgsService {
       where: { organizationId: ctx.organizationId, user: { email: normalized } },
     });
     if (already) throw new DiRouterError('conflict', { message: 'User is already a member' });
-    // The token is shown to the inviter only once; the DB stores only its hash.
+    // The DB stores only the token's hash; the token is in the email, or shown once to the inviter
+    // when the email could not be sent.
     const token = randomBytes(24).toString('base64url');
     const invitation = await this.db.$transaction(async (tx) => {
       const created = await tx.invitation.create({
@@ -323,20 +324,22 @@ export class OrgsService {
       return created;
     });
     const url = `${this.env.PUBLIC_DASHBOARD_URL.replace(/\/+$/, '')}/invite/${token}`;
+    const emailSent = await this.#sendInvite(ctx, invitation, url);
     return {
       id: invitation.id,
       email: normalized,
       role,
       expiresAt: invitation.expiresAt.toISOString(),
-      token,
-      url,
-      emailSent: await this.#sendInvite(ctx, invitation, url),
+      // The link goes to the invitee alone when it was emailed; only an undelivered invitation
+      // (no SMTP, or the server refused it) comes back for the inviter to pass on.
+      ...(emailSent ? {} : { token, url }),
+      emailSent,
     };
   }
 
   /**
    * Emails the invitation link (card 24.2). Without SMTP, or when the server refuses it, the
-   * inviter still gets the link in the response and can pass it on; that is reported as false.
+   * inviter gets the link in the response instead and can pass it on; that is reported as false.
    */
   async #sendInvite(
     ctx: OrgContext,
@@ -365,7 +368,6 @@ export class OrgsService {
       await this.#audit(this.db, ctx, 'invitation.email_failed', 'invitation', invitation.id, {
         error: sent.error,
       });
-    // Accepting a delivered invitation proves the invitee's address; an undelivered one does not.
     else
       await this.db.invitation.update({
         where: { id: invitation.id },

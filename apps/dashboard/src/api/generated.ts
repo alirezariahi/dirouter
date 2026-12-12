@@ -515,8 +515,8 @@ export type OrgsControllerInvite200 = {
   email: string;
   role: OrgsControllerInvite200Role;
   expiresAt: string;
-  token: string;
-  url: string;
+  token?: string;
+  url?: string;
   emailSent: boolean;
 };
 

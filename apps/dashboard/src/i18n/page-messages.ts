@@ -145,7 +145,9 @@ export const organizationEn = {
   role: 'Role',
   sendInvite: 'Send invitation',
   invited: 'Invitation created.',
-  inviteLinkOnce: 'Copy this invitation link now; it will not be shown again.',
+  invitationEmailed: 'Invitation emailed to {{email}}. The link was sent only to that address.',
+  inviteLinkOnce:
+    'The invitation could not be emailed. Copy this link now and pass it on; it will not be shown again.',
   copy: 'Copy',
   copied: 'Copied',
   pendingInvites: 'Pending invitations',
@@ -355,7 +357,9 @@ export const organizationFa: typeof organizationEn = {
   role: 'نقش',
   sendInvite: 'ارسال دعوت‌نامه',
   invited: 'دعوت‌نامه ساخته شد.',
-  inviteLinkOnce: 'همین حالا لینک دعوت را کپی کنید؛ دوباره نمایش داده نمی‌شود.',
+  invitationEmailed: 'دعوت‌نامه به {{email}} ایمیل شد. لینک فقط به همین نشانی فرستاده شده است.',
+  inviteLinkOnce:
+    'دعوت‌نامه ایمیل نشد. همین حالا لینک را کپی کنید و به دعوت‌شده برسانید؛ دوباره نمایش داده نمی‌شود.',
   copy: 'کپی',
   copied: 'کپی شد',
   pendingInvites: 'دعوت‌نامه‌های در انتظار',

@@ -30,6 +30,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 
 import {
+  acceptInvitation,
   adminClient,
   chat,
   createRunner,
@@ -213,14 +214,7 @@ try {
     const email = `s7-${role.toLowerCase()}-${TAG}-${String(members)}@e2e.test`;
     const password = `s7-e2e-${randomUUID()}`;
     const invite = (await org('POST', 'invitations', { email, role }, 201)).body;
-    const accepted = (
-      await adminClient()(
-        'POST',
-        'auth/invitations/accept',
-        { token: invite.token, name: `S7 ${role}`, password },
-        200,
-      )
-    ).body;
+    const accepted = await acceptInvitation(invite, { name: `S7 ${role}`, password });
     cleanups.push(() => org('DELETE', `members/${accepted.user.id}`, undefined, null));
     let first = accepted.accessToken;
     const user = sessionClient(async () => {
