@@ -13,7 +13,9 @@ helm install dirouter deploy/helm/dirouter --namespace dirouter --create-namespa
 ```
 
 For a quick evaluation, `--set postgresql.enabled=true --set valkey.enabled=true` runs
-single-instance PostgreSQL and Valkey inside the release instead. Use managed, replicated services
+single-instance PostgreSQL and Valkey inside the release instead. The bundled Valkey runs with
+`noeviction` and a memory cap (`valkey.maxmemory`, default `512mb`), so when it is full it refuses
+writes with OOM errors instead of growing until the node kills it. Use managed, replicated services
 in production ([deploy-ha.md](deploy-ha.md)).
 
 ## What the chart does

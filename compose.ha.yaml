@@ -98,6 +98,7 @@ services:
     environment:
       NODE_NAME: valkey
       VALKEY_PASSWORD: ${VALKEY_PASSWORD:?VALKEY_PASSWORD is required}
+      VALKEY_MAXMEMORY: ${VALKEY_MAXMEMORY:-512mb}
       NODE_ADDRESS: *valkey-primary-address
       SENTINELS: *valkey-sentinels
     networks:
@@ -111,6 +112,7 @@ services:
     environment:
       NODE_NAME: valkey-replica-1
       VALKEY_PASSWORD: ${VALKEY_PASSWORD:?VALKEY_PASSWORD is required}
+      VALKEY_MAXMEMORY: ${VALKEY_MAXMEMORY:-512mb}
       REDISCLI_AUTH: ${VALKEY_PASSWORD}
       NODE_ADDRESS: ${HA_IP_PREFIX:-10.89.250}.12
       INITIAL_PRIMARY: *valkey-primary-address
@@ -126,6 +128,7 @@ services:
     environment:
       NODE_NAME: valkey-replica-2
       VALKEY_PASSWORD: ${VALKEY_PASSWORD:?VALKEY_PASSWORD is required}
+      VALKEY_MAXMEMORY: ${VALKEY_MAXMEMORY:-512mb}
       REDISCLI_AUTH: ${VALKEY_PASSWORD}
       NODE_ADDRESS: ${HA_IP_PREFIX:-10.89.250}.13
       INITIAL_PRIMARY: *valkey-primary-address

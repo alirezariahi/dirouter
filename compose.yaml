@@ -89,12 +89,16 @@ services:
     image: valkey/valkey:8-alpine
     restart: unless-stopped
     # A password even on the internal network: Valkey holds conversation state, holds and queues.
+    # noeviction: queues and wallet holds must never be dropped silently. With a memory cap, a
+    # full Valkey refuses writes with OOM errors instead of growing until the host kills it.
     command:
       - valkey-server
       - --appendonly
       - 'yes'
       - --maxmemory-policy
       - noeviction
+      - --maxmemory
+      - ${VALKEY_MAXMEMORY:-512mb}
       - --requirepass
       - ${VALKEY_PASSWORD:?VALKEY_PASSWORD is required}
     environment:

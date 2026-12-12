@@ -96,7 +96,7 @@ $P exec -T valkey valkey-cli info memory         # maxmemory/noeviction and memo
 **Action**
 
 1. If the process is only stopped, run `$P up -d valkey` and then wait for reconnection. Do not delete the `valkeydata` volume and do not run `FLUSHALL`.
-2. Fix a disk error as described in [section 9](#9-disk-full). For OOM, first understand the queue/outbox growth and memory use. Do not change the `noeviction` policy to an eviction policy as a temporary workaround, because jobs/state would be deleted.
+2. Fix a disk error as described in [section 9](#9-disk-full). For OOM, first understand the queue/outbox growth and memory use. `OOM command not allowed when used memory > 'maxmemory'` in the logs means Valkey reached `VALKEY_MAXMEMORY` and is refusing writes while it stays up; once the cause is understood, raise the cap in `.env` (within the host's memory) and recreate the container with `$P up -d valkey`. Do not change the `noeviction` policy to an eviction policy as a temporary workaround, because jobs/state would be deleted.
 3. If it is fail-closed and the outage is long, reducing the service or temporarily opening the limiter is a risky config change, and it must be coordinated with the service owner. Do not change the default value without a record.
 4. Restart the worker in a controlled way only if it is still stuck after Valkey returns: `$P up -d --force-recreate --no-deps worker`, and allow 30 seconds for active jobs. Do not clean the queue/DLQ manually.
 

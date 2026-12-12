@@ -67,14 +67,21 @@ spec:
         - name: valkey
           image: {{ .Values.valkey.image }}
           ports: [{ name: valkey, containerPort: 6379 }]
+          {{- /*
+          noeviction: queues and wallet holds must never be dropped silently. With the memory cap
+          a full Valkey refuses writes with OOM errors instead of growing until the node kills it.
+          */}}
+          {{- $memory := list "--maxmemory-policy" "noeviction" "--maxmemory" (required "valkey.maxmemory is required" .Values.valkey.maxmemory) }}
           {{- if include "dirouter.valkeyFromSecret" . }}
           # A password even inside the cluster; valkey-cli (the probe) reads REDISCLI_AUTH.
-          args: [valkey-server, --requirepass, $(VALKEY_PASSWORD)]
+          args: {{ concat (list "valkey-server" "--requirepass" "$(VALKEY_PASSWORD)") $memory | toJson }}
           env:
             - name: VALKEY_PASSWORD
               valueFrom: { secretKeyRef: { name: {{ include "dirouter.secretName" . }}, key: VALKEY_PASSWORD } }
             - name: REDISCLI_AUTH
               valueFrom: { secretKeyRef: { name: {{ include "dirouter.secretName" . }}, key: VALKEY_PASSWORD } }
+          {{- else }}
+          args: {{ prepend $memory "valkey-server" | toJson }}
           {{- end }}
           readinessProbe:
             exec: { command: [valkey-cli, ping] }
