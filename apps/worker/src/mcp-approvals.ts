@@ -30,6 +30,8 @@ function rowOf(event: McpApprovalEvent, status: 'pending' | 'expired') {
     arguments: event.arguments as Prisma.InputJsonObject,
     argumentsHash: event.argumentsHash ?? null,
     argumentsTruncated: event.argumentsTruncated ?? false,
+    maskedSpans: event.maskedSpans ?? 0,
+    maskedCharacters: event.maskedCharacters ?? 0,
     policyId: event.policyId,
     policyName: event.policyName,
     endUser: event.endUser ?? null,
@@ -54,6 +56,11 @@ export function approvalNotice(event: McpApprovalEvent) {
       arguments: event.arguments,
       ...(event.argumentsTruncated
         ? { argumentsTruncated: 'some arguments are not shown here: see the inbox' }
+        : {}),
+      ...(event.maskedContent
+        ? {
+            maskedContent: `WARNING: ${String(event.maskedSpans ?? 0)} secret value(s) (${String(event.maskedCharacters ?? 0)} characters) are masked: you cannot see everything this call runs`,
+          }
         : {}),
       deadline: event.deadline,
       since: event.requestedAt,

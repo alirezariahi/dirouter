@@ -48,6 +48,9 @@ describe.skipIf(!DATABASE_URL)('MCP approval requests', () => {
     arguments: { repo: 'acme/web' },
     argumentsHash: 'a'.repeat(64),
     argumentsTruncated: true,
+    maskedContent: true,
+    maskedSpans: 1,
+    maskedCharacters: 51,
     policyId: 'mtp-1',
     policyName: 'Deletes need a human',
     channelIds: [`nch_tg_${RUN}`, `nch_wh_${RUN}`, 'nch_other_org'],
@@ -104,6 +107,8 @@ describe.skipIf(!DATABASE_URL)('MCP approval requests', () => {
       arguments: { repo: 'acme/web' },
       argumentsHash: 'a'.repeat(64),
       argumentsTruncated: true,
+      maskedSpans: 1,
+      maskedCharacters: 51,
       policyName: 'Deletes need a human',
     });
     expect(row.notifiedAt).not.toBeNull();
@@ -115,9 +120,13 @@ describe.skipIf(!DATABASE_URL)('MCP approval requests', () => {
     const telegram = sent.find((s) => s.url.includes('telegram'))?.body as { text: string };
     expect(telegram.text).toContain('Approval needed: MCP tool github__delete_repo');
     const hook = sent.find((s) => s.url.includes('hooks'))?.body as {
-      event: { details: { approvalId: string; deadline: string } };
+      event: { details: { approvalId: string; deadline: string; maskedContent?: string } };
     };
     expect(hook.event.details.approvalId).toBe(id);
+    // The approver is warned that secrets are masked in what they approve.
+    expect(hook.event.details.maskedContent).toMatch(
+      /^WARNING: 1 secret value\(s\) \(51 characters\) are masked/,
+    );
   });
 
   it('records the expiry of an unanswered request in the audit log', async () => {

@@ -167,6 +167,15 @@ export class ToolGate {
     } else if (decision?.effect === 'approval' && decision.decidedBy) {
       const shown = approvalArguments(call.args);
       const policy = decision.decidedBy;
+      // A human is never asked to approve what they cannot see: when secrets would hide most of
+      // the arguments (or a lot of them), the call is refused before anybody is asked.
+      if (shown.tooMuchMasked) {
+        meter.finish('denied');
+        return refuse(
+          fields,
+          `Tool call '${target.name}' needs an approval, but ${String(shown.masked.characters)} of its ${String(shown.characters)} argument characters look like secrets an approver cannot be shown; send the secrets another way (a credential the gateway holds) and call again`,
+        );
+      }
       const endUser = req.headers['x-dirouter-user'];
       // The client going away ends the wait: nobody is left to run the call for.
       const gone = new AbortController();
@@ -189,6 +198,14 @@ export class ToolGate {
             arguments: shown.value,
             argumentsHash: hash,
             ...(shown.truncated ? { argumentsTruncated: true } : {}),
+            // The approver is told that something is hidden, and how much.
+            ...(shown.masked.spans > 0
+              ? {
+                  maskedContent: true,
+                  maskedSpans: shown.masked.spans,
+                  maskedCharacters: shown.masked.characters,
+                }
+              : {}),
             policyId: policy.id,
             policyName: policy.name,
             channelIds: policy.approvalChannelIds ?? [],

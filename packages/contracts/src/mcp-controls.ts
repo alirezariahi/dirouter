@@ -161,6 +161,14 @@ export const McpApprovalEvent = z.object({
   argumentsHash: z.string().optional(),
   /** Some of the arguments could not be shown (see the markers in `arguments`). */
   argumentsTruncated: z.boolean().optional(),
+  /**
+   * Secret values were masked in `arguments` (`[secret masked: …]`): the approver does not see
+   * everything that runs. `maskedSpans` masked spans hide `maskedCharacters` characters. The
+   * gateway asks no approval at all when secrets would hide most of the arguments.
+   */
+  maskedContent: z.boolean().optional(),
+  maskedSpans: z.number().int().nonnegative().optional(),
+  maskedCharacters: z.number().int().nonnegative().optional(),
   policyId: z.string(),
   policyName: z.string(),
   channelIds: z.array(z.string()).default([]),

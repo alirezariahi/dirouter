@@ -26,6 +26,11 @@ interface Approval {
   apiKeyId: string;
   endUser: string | null;
   arguments: unknown;
+  argumentsTruncated?: boolean;
+  /** Secret values were masked in `arguments`: the approver does not see all that runs. */
+  maskedContent?: boolean;
+  maskedSpans?: number;
+  maskedCharacters?: number;
   policyName: string;
   requestedAt: string;
   deadline: string;
@@ -167,6 +172,27 @@ export default function McpApprovalsPage() {
                     </div>
                   ) : null}
                 </div>
+                {a.maskedContent ? (
+                  <p
+                    role="alert"
+                    data-testid="approval-masked"
+                    className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm font-medium text-danger"
+                  >
+                    {t('mcpControls.approvals.maskedWarning', {
+                      spans: a.maskedSpans ?? 0,
+                      characters: a.maskedCharacters ?? 0,
+                    })}
+                  </p>
+                ) : null}
+                {a.argumentsTruncated ? (
+                  <p
+                    role="alert"
+                    data-testid="approval-truncated"
+                    className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm font-medium text-danger"
+                  >
+                    {t('mcpControls.approvals.truncatedWarning')}
+                  </p>
+                ) : null}
                 <pre className="overflow-x-auto rounded bg-surface-2 p-2 text-xs" dir="ltr">
                   {JSON.stringify(a.arguments, null, 2)}
                 </pre>

@@ -105,6 +105,10 @@ export const mcpControlsFa = {
     key: 'کلید',
     policy: 'سیاست',
     readOnly: 'برای تأیید یا رد دسترسی mcp:write لازم است.',
+    maskedWarning:
+      'هشدار: {{spans}} مقدار محرمانه ({{characters}} نویسه) در آرگومان‌ها پوشانده شده است و همه‌ی آنچه اجرا می‌شود را نمی‌بینید. اگر انتظار رمز یا کلیدی را در این فراخوانی ندارید، آن را رد کنید.',
+    truncatedWarning:
+      'بخشی از آرگومان‌ها بیش از حد طولانی یا عمیق بود و نشان داده نمی‌شود (نشانه‌ی truncated را ببینید). فقط چیزی را تأیید کنید که کامل دیده‌اید.',
   },
 };
 
@@ -212,5 +216,9 @@ export const mcpControlsEn: Widen<typeof mcpControlsFa> = {
     key: 'Key',
     policy: 'Policy',
     readOnly: 'Approving or rejecting needs the mcp:write permission.',
+    maskedWarning:
+      'Warning: {{spans}} secret value(s) ({{characters}} characters) are masked in these arguments, so you cannot see everything this call runs. If you do not expect a password or key in this call, reject it.',
+    truncatedWarning:
+      'Some arguments were too long or too deep and are not shown (see the truncated markers). Only approve what you have seen in full.',
   },
 };
