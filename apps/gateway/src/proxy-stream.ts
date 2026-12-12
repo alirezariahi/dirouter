@@ -156,6 +156,13 @@ export class CommittedFailure extends Error {
   }
 }
 
+/** The client's connection closed while the stream was still being written. */
+class ClientGone extends Error {
+  constructor() {
+    super('client disconnected');
+  }
+}
+
 export async function pipeStream(
   api: InboundApi,
   canonical: CanonicalRequest,
@@ -211,10 +218,40 @@ export async function pipeStream(
   let heartbeat: NodeJS.Timeout | undefined;
   let lastTextIndex = 0;
 
-  const write = async (text: string) => {
-    if (text === '' || raw.destroyed) return;
-    if (!raw.write(text)) await new Promise<void>((resolve) => raw.once('drain', resolve));
+  // A destroyed socket emits 'close' but never 'drain'; once it closed nothing more is written.
+  let closed = false;
+  const onClose = () => {
+    closed = true;
   };
+  raw.once('close', onClose);
+  const gone = () => closed || raw.destroyed;
+  /**
+   * Writes to the client and, when its buffer is full, waits for it to drain. The wait also ends
+   * when the connection closes or fails, or the attempt is aborted: a client that went away never
+   * drains, and waiting for it would hold the request open for good (its concurrency slots, its
+   * wallet hold, its usage event). A client gone during the wait ends the stream as a cut.
+   */
+  const write = async (text: string) => {
+    if (text === '' || gone()) return;
+    if (raw.write(text)) return;
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        raw.off('drain', done);
+        raw.off('close', done);
+        raw.off('error', done);
+        call.signal.removeEventListener('abort', done);
+        resolve();
+      };
+      raw.once('drain', done);
+      raw.once('close', done);
+      raw.once('error', done);
+      call.signal.addEventListener('abort', done, { once: true });
+      if (gone() || call.signal.aborted) done();
+    });
+    if (gone()) throw new ClientGone();
+  };
+  /** A write whose failure changes nothing: a heartbeat, or the error event of a stream that ends. */
+  const writeQuietly = (text: string) => write(text).catch(() => undefined);
   const commit = () => {
     // Hedged requests: only one attempt may write to the client; a loser stops here, before a
     // single byte is sent, and is reported as an ordinary (uncommitted) failure.
@@ -241,7 +278,7 @@ export async function pipeStream(
       ...opts.extraHeaders?.(),
     });
     heartbeat = setInterval(() => {
-      void write(encoder instanceof AnthropicStreamEncoder ? encoder.ping() : SSE_HEARTBEAT);
+      void writeQuietly(encoder instanceof AnthropicStreamEncoder ? encoder.ping() : SSE_HEARTBEAT);
     }, opts.heartbeatMs);
     heartbeat.unref();
   };
@@ -483,9 +520,10 @@ export async function pipeStream(
       throw error;
     }
     if (state.committed) {
-      // Upstream cut after bytes were sent: standard error and end (fallback is not possible).
+      // Upstream cut (or the client gone) after bytes were sent: standard error and end, no
+      // fallback. The client may be gone, so that last write must not throw.
       const classified = classifyNetworkError(error, call.signal.reason instanceof UpstreamTimeout);
-      await write(
+      await writeQuietly(
         encoder.push({
           type: 'error',
           code: classified.class,
@@ -500,5 +538,6 @@ export async function pipeStream(
     throw error;
   } finally {
     clearInterval(heartbeat);
+    raw.off('close', onClose);
   }
 }
