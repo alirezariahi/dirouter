@@ -16,6 +16,7 @@ import {
   TokenWaitAborted,
   TokenExchangeError,
   buildServiceAccountJwt,
+  isGoogleTokenUrl,
   oauthKind,
   oauthTokenPlan,
   parseEntraCredentials,
@@ -116,6 +117,33 @@ describe('token request plans', () => {
     expect(req.url).toBe('http://mock/oauth2/token');
     const claims = decode(new URLSearchParams(req.body).get('assertion')!.split('.')[1]!);
     expect(claims.aud).toBe('http://mock/oauth2/token');
+  });
+
+  it("uses the key's own token_uri only when it is Google's token endpoint", () => {
+    const urlFor = (tokenUri: string, options: Record<string, unknown> = { project: 'demo' }) =>
+      oauthTokenPlan(
+        provider({ options }),
+        'cred-1',
+        serviceAccount({ token_uri: tokenUri }),
+      )!.build(Date.now()).url;
+    expect(urlFor('https://www.googleapis.com/oauth2/v4/token')).toBe(
+      'https://www.googleapis.com/oauth2/v4/token',
+    );
+    expect(urlFor(GOOGLE_TOKEN_URL)).toBe(GOOGLE_TOKEN_URL);
+    // Anything else in the secret is ignored: the call goes to Google.
+    for (const tokenUri of [
+      'http://169.254.169.254/computeMetadata/v1/',
+      'http://10.0.0.5:3000/internal/token',
+      'https://oauth2.googleapis.com.evil.example/token',
+      'http://oauth2.googleapis.com/token',
+    ])
+      expect(urlFor(tokenUri)).toBe(GOOGLE_TOKEN_URL);
+    // The operator's tokenUrl still wins over both.
+    expect(
+      urlFor('http://10.0.0.5/token', { project: 'demo', tokenUrl: 'http://mock/oauth2/token' }),
+    ).toBe('http://mock/oauth2/token');
+    expect(isGoogleTokenUrl(GOOGLE_TOKEN_URL)).toBe(true);
+    expect(isGoogleTokenUrl('http://10.0.0.5/token')).toBe(false);
   });
 
   it('keeps a plain access token and apiKey mode untouched', () => {

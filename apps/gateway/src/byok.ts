@@ -87,6 +87,11 @@ export function byokKeyOf(candidate: Candidate | undefined): CustomerKeyConfig |
   return candidate ? served.get(candidate.credential) : undefined;
 }
 
+/** The customer key behind a twin's credential, when the credential is one (BYOK). */
+export function byokKeyOfCredential(credential: object): CustomerKeyConfig | undefined {
+  return served.get(credential);
+}
+
 export interface ByokPlan {
   /** The route's targets with the customer's keys, in route order. */
   candidates: Candidate[];

@@ -10,16 +10,20 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { type ConfigSnapshotInput, ProviderConfig } from '@dirouter/contracts';
+import { type ConfigSnapshot, type ConfigSnapshotInput, ProviderConfig } from '@dirouter/contracts';
 import { buildServer as buildMock } from '@dirouter/mock-provider/server';
+import type { Candidate } from '@dirouter/routing';
 import { createLogger, encrypt, generateKey, hashApiKey, parseKeyring } from '@dirouter/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { oauthTokenPlan, TokenCache } from '@dirouter/providers';
+import { oauthTokenPlan, TokenCache, TokenExchangeError } from '@dirouter/providers';
 
+import { byokPlan } from './byok.js';
 import { credentialTokens, resolveCredentialKey, tokenFailure } from './credential-tokens.js';
 import { probeProvider } from './probe.js';
+import { toClientError } from './proxy-errors.js';
 import { buildGateway } from './server.js';
+import { configureUpstreamGuard } from './upstream.js';
 
 const keyring = parseKeyring(generateKey());
 const pepper = 'p'.repeat(32);
@@ -281,6 +285,114 @@ describe('shared token exchange', () => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ directives: '' }),
       });
+    }
+  });
+});
+
+describe('token calls for customer secrets', () => {
+  /** A token endpoint on 127.0.0.1 that counts its calls; `redirectTo` answers 302 instead. */
+  async function tokenServer(redirectTo?: string) {
+    const hits = { n: 0 };
+    const server = createServer((req, res) => {
+      hits.n++;
+      req.resume();
+      if (redirectTo) {
+        res.writeHead(302, { location: redirectTo });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ access_token: 'issued-token', expires_in: 3600 }));
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const addr = server.address();
+    const url = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}/token`;
+    return { hits, url, close: () => new Promise((r) => server.close(r)) };
+  }
+  const entraProvider = (tokenUrl: string) =>
+    ProviderConfig.parse({
+      ...azureProvider(),
+      options: { authMode: 'entra', tokenUrl },
+      credentials: [],
+    });
+
+  afterAll(() => {
+    configureUpstreamGuard({ enabled: false, platformOrganizationId: () => undefined });
+  });
+
+  it('never follows a redirect of the token endpoint', async () => {
+    const target = await tokenServer();
+    const redirecting = await tokenServer(target.url);
+    try {
+      const error = await resolveCredentialKey(
+        entraProvider(redirecting.url),
+        { id: 'az-redirect' },
+        entra('x'),
+        { signal: new AbortController().signal, cache: new TokenCache() },
+      ).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(TokenExchangeError);
+      expect((error as Error).message).toMatch(/returned 302/);
+      expect(redirecting.hits.n).toBe(1);
+      expect(target.hits.n).toBe(0);
+    } finally {
+      await Promise.all([target.close(), redirecting.close()]);
+    }
+  });
+
+  it("a BYOK key's token call is guarded even on the platform's own endpoint; the client sees no address", async () => {
+    const server = await tokenServer();
+    // The platform organization may reach private addresses (a self-hosted token endpoint).
+    configureUpstreamGuard({ enabled: true, platformOrganizationId: () => 'org' });
+    try {
+      const provider = entraProvider(server.url);
+      const platform = await resolveCredentialKey(provider, { id: 'az-plat' }, entra('p'), {
+        signal: new AbortController().signal,
+        cache: new TokenCache(),
+      });
+      expect(platform).toBe('issued-token');
+      expect(server.hits.n).toBe(1);
+
+      // The customer's key for that provider, without an endpoint of its own: the twin keeps the
+      // platform's provider (and its organization), but the token call is the customer's.
+      const snapshot = {
+        byok: {
+          feePercent: '5',
+          keys: [
+            {
+              id: 'cpk-cust',
+              organizationId: 'cust',
+              providerId: provider.id,
+              secret: encrypt(keyring, entra('c'), 'cpk-cust'),
+              fallback: false,
+            },
+          ],
+        },
+      } as unknown as ConfigSnapshot;
+      const target = {
+        provider,
+        model: model('azure-m', provider.id, 'gpt-4o'),
+        credential: { id: 'plat-k', name: 'k', secret: 'x', enabled: true, weight: 1, headers: {} },
+      } as unknown as Candidate;
+      const twin = byokPlan(snapshot, { organizationId: 'cust' }, [target])?.candidates[0];
+      if (!twin) throw new Error('no twin');
+      expect(twin.provider.organizationId).toBe('org');
+      const error = await resolveCredentialKey(twin.provider, twin.credential, entra('c'), {
+        signal: new AbortController().signal,
+        cache: new TokenCache(),
+      }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(TokenExchangeError);
+      expect((error as Error).message).toMatch(/not a public address/);
+      expect(server.hits.n).toBe(1);
+
+      // The details stay in the server log; the client gets a generic message.
+      const failure = tokenFailure(error);
+      expect(failure.message).toMatch(/127\.0\.0\.1/);
+      const client = toClientError(failure, 'exhausted');
+      expect(client.message).toBe('The upstream provider refused the credential');
+      expect(JSON.stringify(client.toOpenAI())).not.toMatch(/127\.0\.0\.1|token endpoint/);
+    } finally {
+      configureUpstreamGuard({ enabled: false, platformOrganizationId: () => undefined });
+      await server.close();
     }
   });
 });
