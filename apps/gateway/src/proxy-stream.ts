@@ -149,8 +149,22 @@ export function abortOnDisconnect(
   return clientGone;
 }
 
-/** A failure after the response was committed to the client: no fallback is possible. */
+/** What a stream cut after its first byte had consumed, to be billed (see CommittedFailure). */
+export interface CommittedSpend {
+  usage: CanonicalUsage;
+  /** The provider sent no usage before the cut: estimated from the request and the text streamed. */
+  usageEstimated: boolean;
+  serviceTier?: string | undefined;
+}
+
+/**
+ * A failure after the response was committed to the client: no fallback is possible. Bytes went
+ * out, so the provider generated (and bills) them: `spent` is what the stream consumed up to the
+ * cut, charged like a finished answer. Unset when a guardrail withheld the answer, which is not
+ * charged on any path.
+ */
 export class CommittedFailure extends Error {
+  spent?: CommittedSpend | undefined;
   constructor(readonly classified: ClassifiedError) {
     super(classified.message);
   }
@@ -217,6 +231,29 @@ export async function pipeStream(
   };
   let heartbeat: NodeJS.Timeout | undefined;
   let lastTextIndex = 0;
+  // Events a whole-answer guardrail is still holding (see `holdWhole` below).
+  const held: CanonicalStreamEvent[] = [];
+  /**
+   * What a stream cut after its first byte consumed: the provider's usage when it already sent
+   * it, otherwise the request's input plus the output generated so far (what the client received
+   * and what a guardrail still held), estimated with the tokenizer.
+   */
+  const spent = (): CommittedSpend => {
+    if (encoder.usage)
+      return { usage: encoder.usage, usageEstimated: false, serviceTier: decoder.serviceTier };
+    const pending = held.flatMap((ev) =>
+      ev.type === 'text_delta' || ev.type === 'reasoning_delta'
+        ? [ev.text ?? '']
+        : ev.type === 'tool_call_delta'
+          ? [ev.argumentsDelta]
+          : [],
+    );
+    return {
+      usage: estimateUsage(canonical, [...output, ...pending].join('')),
+      usageEstimated: true,
+      serviceTier: decoder.serviceTier,
+    };
+  };
 
   // A destroyed socket emits 'close' but never 'drain'; once it closed nothing more is written.
   let closed = false;
@@ -314,7 +351,6 @@ export async function pipeStream(
   // Releasing anything earlier would let text in a later block (Anthropic citations, text after a
   // tool call) reach the client without the verdict.
   const holdWhole = streamGuard.holdsWholeAnswer;
-  const held: CanonicalStreamEvent[] = [];
   let heldChars = 0;
   const emit = async (ev: CanonicalStreamEvent) => {
     if (!state.committed) commit();
@@ -517,6 +553,8 @@ export async function pipeStream(
   } catch (error) {
     if (error instanceof CommittedFailure) {
       raw.end();
+      // A guardrail block is not charged, as a withheld JSON answer is not.
+      if (error.classified.class !== 'content_filter') error.spent ??= spent();
       throw error;
     }
     if (state.committed) {
@@ -533,7 +571,9 @@ export async function pipeStream(
         }),
       );
       raw.end();
-      throw new CommittedFailure(classified);
+      const failure = new CommittedFailure(classified);
+      failure.spent = spent();
+      throw failure;
     }
     throw error;
   } finally {

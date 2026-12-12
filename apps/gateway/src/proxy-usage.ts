@@ -94,6 +94,11 @@ export function emitUsageEvent(
     usage: CanonicalUsage | undefined;
     usageEstimated: boolean;
     ok: boolean;
+    /**
+     * A failed request that is billed all the same: a stream cut after its first byte, charged
+     * for what it consumed (`usage`). Without it a failure costs nothing.
+     */
+    billed?: boolean;
     httpStatus: number;
     ttftMs: number | undefined;
     errorCode: string | undefined;
@@ -116,7 +121,9 @@ export function emitUsageEvent(
   },
 ): { costUsd: string; chargeUsd: string } {
   try {
-    // A failed upstream request consumed no tokens (or we have no record of it); cost is zero.
+    // A failed upstream request consumed no tokens (or we have no record of it); cost is zero,
+    // unless it is billed for what a cut stream consumed.
+    const billed = e.ok || e.billed === true;
     const usage: CanonicalUsage = e.usage ?? {
       inputTokens: 0,
       outputTokens: 0,
@@ -130,7 +137,7 @@ export function emitUsageEvent(
     // Cost, and the sale price the customer pays (card 19.4); an answer that carries its cost
     // (card 36.5) was priced by this same call with the same usage.
     const { costUsd, chargeUsd: charge } = billRequest(e.candidate?.model, usage, {
-      ok: e.ok,
+      ok: billed,
       cacheHit: e.cacheHit,
       serviceTier: e.serviceTier,
       priceMultiplier: e.key.priceMultiplier,
@@ -163,7 +170,7 @@ export function emitUsageEvent(
       usage,
       costUsd,
       chargeUsd: charge,
-      ...(e.byok && e.ok ? { byok: e.byok } : {}),
+      ...(e.byok && billed ? { byok: e.byok } : {}),
       usageEstimated: e.usageEstimated,
       ...(e.cacheHit ? { cacheHit: true } : {}),
       ...(e.cacheKind ? { cacheKind: e.cacheKind } : {}),

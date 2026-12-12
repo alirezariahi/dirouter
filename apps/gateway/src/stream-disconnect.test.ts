@@ -1,8 +1,10 @@
 /**
- * A streaming client that goes away after the first byte: a client that stopped reading (full
- * socket buffer) and then closes its connection does not leave the request hanging on a 'drain'
- * that never comes: the request ends, its usage event is written and the key's concurrency slot
- * is free again.
+ * A streaming client that goes away after the first byte:
+ * - a client that stopped reading (full socket buffer) and then closes its connection does not
+ *   leave the request hanging on a 'drain' that never comes: the request ends, its usage event is
+ *   written and the key's concurrency slot is free again;
+ * - the cut stream is billed for what it consumed (input plus the output streamed so far,
+ *   estimated), never at zero; a failure before the first byte stays free.
  */
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { createServer, type Server, type ServerResponse } from 'node:http';
@@ -170,7 +172,7 @@ const chat = (model: string, key: string, signal?: AbortSignal) =>
   });
 
 describe('a streaming client that stops reading and then disconnects', () => {
-  it('ends the request: its slot is released and its usage is recorded', async () => {
+  it('ends the request: its slot is released and its usage is recorded and billed', async () => {
     const body = JSON.stringify({
       model: 'firehose-m',
       stream: true,
@@ -206,6 +208,9 @@ describe('a streaming client that stops reading and then disconnects', () => {
     );
     const event = usage.find((e) => e.requestedModel === 'firehose-m');
     expect(event?.status).toBe('error');
+    expect(event?.usageEstimated).toBe(true);
+    expect(event?.usage.outputTokens).toBeGreaterThan(0);
+    expect(Number(event?.chargeUsd)).toBeGreaterThan(0);
     // The upstream call was aborted too.
     expect(await until(() => firehoseState.open === 0, 5_000)).toBe(true);
     // And the key's slot is free again.
@@ -213,4 +218,40 @@ describe('a streaming client that stops reading and then disconnects', () => {
     expect(next.status).toBe(200);
     await next.text();
   }, 30_000);
+});
+
+describe('billing of a stream cut after its first byte', () => {
+  it('a client that aborts mid-stream is charged the input and the output streamed so far', async () => {
+    const ac = new AbortController();
+    const res = await chat('slow-m', KEY, ac.signal);
+    expect(res.status).toBe(200);
+    if (!res.body) throw new Error('no body');
+    const reader = res.body.getReader();
+    let text = '';
+    // Some text reached the client before it goes away.
+    while (!/"content":"[^"]+"/.test(text)) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      text += Buffer.from(chunk.value).toString('utf8');
+    }
+    ac.abort();
+    await reader.cancel().catch(() => undefined);
+    expect(await until(() => usage.length > 0, 5_000)).toBe(true);
+    const event = usage[0];
+    expect(event?.status).toBe('error');
+    expect(event?.usageEstimated).toBe(true);
+    expect(event?.usage.inputTokens).toBeGreaterThan(0);
+    expect(event?.usage.outputTokens).toBeGreaterThan(0);
+    expect(Number(event?.costUsd)).toBeGreaterThan(0);
+    expect(Number(event?.chargeUsd)).toBeGreaterThan(0);
+  });
+
+  it('a stream that fails before its first byte is not charged', async () => {
+    const res = await chat('down-m', KEY);
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    await res.text();
+    expect(await until(() => usage.length > 0, 5_000)).toBe(true);
+    expect(usage[0]?.status).toBe('error');
+    expect(usage[0]?.chargeUsd).toBe('0.00000000');
+  });
 });
