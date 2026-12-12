@@ -85,7 +85,7 @@ export function htmlToText(html: string): { title?: string; text: string } {
   return { ...(cleanTitle ? { title: cleanTitle } : {}), text };
 }
 
-async function readBounded(
+export async function readBounded(
   body: ReadableStream<Uint8Array> | null,
   maxBytes: number,
 ): Promise<{ bytes: Buffer; truncated: boolean }> {
