@@ -52,6 +52,18 @@ before the wizard. Prepaid keys now fail closed when Valkey cannot place a hold;
 - **Dependencies:** `glob` and `minimatch` raised past their advisories; the dependency scan in CI
   now fails on High as well as Critical.
 
+### Security fixes (review of 2026-12-12)
+
+- **Removed members:** removing a member (`DELETE /orgs/:orgId/members/:userId`) now revokes the
+  API keys and management tokens they created in that organization, in the same transaction, as
+  SCIM deactivation does; SCIM deactivation now revokes management tokens too. The audit entry
+  counts both.
+- **Admin MCP `create_api_key`:** refused once the parent key's creator is no longer an active
+  member allowed to create keys. The new key keeps the parent's IP allowlist, rate limits,
+  concurrency, MCP tools and per-model limits, never expires after the parent, and spends from the
+  parent's budgets (the gateway counts it on the parent's budget counters; new column
+  `api_keys.parent_key_id`).
+
 ## 1.1.0 (2026-11-25)
 
 Sprint 4: everything v1.0.0 announced or showed in the interface but did not fully do is finished

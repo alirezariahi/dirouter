@@ -233,4 +233,111 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('admin MCP server', () => {
       .client.auditLog.findFirst({ where: { action: 'mcp_admin.key_created' } });
     expect(audit?.targetId).toBe(child.id);
   });
+
+  it('a child key keeps every limit of its parent and spends from the parent budgets', async () => {
+    const db = app.get(PrismaService).client;
+    const parentExpiry = new Date(Date.now() + 3 * 86_400_000).toISOString();
+    const parent = (
+      await inject('POST', `orgs/${org}/keys`, owner, {
+        name: 'limited parent',
+        projectId: project,
+        mcpAdmin: 'write',
+        allowedModels: ['team/fast'],
+        mcpTools: ['notes__read'],
+        ipAllowlist: ['127.0.0.0/8', '::1/128'],
+        rpm: 7,
+        tpm: 700,
+        maxConcurrency: 2,
+        expiresAt: parentExpiry,
+        budgets: [{ period: 'monthly', limitUsd: '5' }],
+        modelLimits: [
+          { model: 'team/fast', rpm: 3, budgets: [{ period: 'daily', limitUsd: '1' }] },
+        ],
+      })
+    ).json<{ id: string; key: string }>();
+    expect(parent.key).toMatch(/^dr-/);
+    const created = await mcp(parent.key, 'tools/call', {
+      name: 'create_api_key',
+      arguments: { name: 'escape attempt', expiresInDays: 90 },
+    });
+    const child = created.body.result?.structuredContent as { id: string; expiresAt: string };
+    expect(child.id).toMatch(/^key_/);
+    // Expires with the parent, not 90 days later.
+    expect(child.expiresAt).toBe(parentExpiry);
+    const row = await db.apiKey.findUniqueOrThrow({ where: { id: child.id } });
+    expect(row).toMatchObject({
+      parentKeyId: parent.id,
+      mcpAdmin: 'none',
+      allowedModels: ['team/fast'],
+      mcpTools: ['notes__read'],
+      ipAllowlist: ['127.0.0.0/8', '::1/128'],
+      rpm: 7,
+      tpm: 700,
+      maxConcurrency: 2,
+      modelLimits: [{ model: 'team/fast', rpm: 3 }],
+    });
+    // The gateway counts the child on the parent's budget counters (the same budget ids).
+    const snapshot = await app.get(SnapshotService).build();
+    const parentKey = snapshot.virtualKeys.find((k) => k.id === parent.id);
+    const childKey = snapshot.virtualKeys.find((k) => k.id === child.id);
+    const ids = (budgets: { id: string }[] | undefined) => (budgets ?? []).map((b) => b.id).sort();
+    expect(ids(parentKey?.budgets)).toHaveLength(1);
+    expect(ids(childKey?.budgets)).toEqual(ids(parentKey?.budgets));
+    expect(ids(childKey?.modelLimits?.[0]?.budgets)).toEqual(
+      ids(parentKey?.modelLimits?.[0]?.budgets),
+    );
+    expect(childKey?.modelLimits?.[0]?.budgets).toHaveLength(1);
+
+    // Rotating the parent keeps its children covered by the budgets that move to the new key.
+    const rotated = (
+      await inject('POST', `orgs/${org}/keys/${parent.id}/rotate`, owner, { graceSeconds: 0 })
+    ).json<{ id: string }>();
+    expect((await db.apiKey.findUniqueOrThrow({ where: { id: child.id } })).parentKeyId).toBe(
+      rotated.id,
+    );
+  });
+
+  it("create_api_key is refused once the key's creator may no longer create keys", async () => {
+    const db = app.get(PrismaService).client;
+    const invite = (
+      await inject('POST', `orgs/${org}/invitations`, owner, {
+        email: 'leaver@example.com',
+        role: 'ADMIN',
+      })
+    ).json<{ token: string }>();
+    const accepted = (
+      await app
+        .getHttpAdapter()
+        .getInstance()
+        .inject({
+          method: 'POST',
+          url: '/api/v1/auth/invitations/accept',
+          payload: { token: invite.token, name: 'Leaver', password: PW },
+        })
+    ).json<{ accessToken: string; user: { id: string } }>();
+    const key = (
+      await inject('POST', `orgs/${org}/keys`, accepted.accessToken, {
+        name: 'leaver agent',
+        projectId: project,
+        mcpAdmin: 'write',
+      })
+    ).json<{ key: string }>().key;
+    const create = () =>
+      mcp(key, 'tools/call', { name: 'create_api_key', arguments: { name: 'more' } });
+    expect((await create()).body.result?.structuredContent).toMatchObject({ key: /^dr-/ });
+
+    // Demoted to a role without keys:write: the key still reads, but mints nothing.
+    expect(
+      (
+        await inject('PATCH', `orgs/${org}/members/${accepted.user.id}`, owner, {
+          role: 'VIEWER',
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect((await create()).body.error?.code).toBe(-32603);
+
+    // Gone from the organization some other way than the dashboard (the key is still active).
+    await db.membership.deleteMany({ where: { userId: accepted.user.id, organizationId: org } });
+    expect((await create()).body.error?.code).toBe(-32603);
+  });
 });

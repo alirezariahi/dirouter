@@ -4,8 +4,11 @@
  *
  * Access is explicit per key (`mcpAdmin`): `none` (default) is refused, `read` gets the read tools,
  * and only `write` sees and may call `create_api_key`. A key created this way lives in the same
- * project, never carries MCP admin access itself, cannot reach models the parent key cannot, and
- * expires (at most 90 days). Only owners and admins can grant `read` or `write`.
+ * project, never carries MCP admin access itself, cannot reach models the parent key cannot, keeps
+ * the parent's IP allowlist, rate limits, MCP tools and per-model limits, spends from the parent's
+ * budgets, and expires within 90 days and never after the parent. It is made for the parent key's
+ * creator, who must still be a member allowed to create keys. Only owners and admins can grant
+ * `read` or `write`.
  */
 import { BlockList, isIP } from 'node:net';
 
@@ -14,9 +17,10 @@ import { Inject, Injectable } from '@nestjs/common';
 
 import { ENV, type Env } from '../env.js';
 import { PrismaService } from '../infra/prisma.service.js';
-import { KeysService } from '../keys/keys.service.js';
+import { KeysService, storedModelLimits } from '../keys/keys.service.js';
 import { SnapshotService } from '../snapshot/snapshot.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
+import { canAny } from '../rbac/permissions.js';
 import { StatsService } from '../stats/stats.service.js';
 import { WalletsService } from '../billing/wallets.service.js';
 
@@ -80,7 +84,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
   {
     name: 'create_api_key',
     description:
-      'Creates a new API key in the same project. It can use at most the models this key can, has no MCP admin access, and expires after expiresInDays (default 30, at most 90). The key is shown once.',
+      "Creates a new API key in the same project. It can use at most the models this key can, keeps this key's IP allowlist, rate limits and MCP tools, spends from this key's budgets, has no MCP admin access, and expires after expiresInDays (default 30, at most 90) or with this key, whichever is first. The key is shown once.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -298,12 +302,46 @@ export class AdminMcpService {
     });
   }
 
+  /**
+   * The parent key's creator is who the new key is made for, so they must still be an active
+   * member allowed to create keys: a removed or demoted person's key must not mint fresh ones.
+   */
+  async #creatorContext(key: KeyRow): Promise<OrgContext> {
+    const membership = key.createdById
+      ? await this.db.membership.findUnique({
+          where: {
+            userId_organizationId: { userId: key.createdById, organizationId: key.organizationId },
+          },
+          include: {
+            user: { select: { isActive: true, deletedAt: true } },
+            customRole: { select: { permissions: true } },
+          },
+        })
+      : null;
+    if (
+      !membership?.user.isActive ||
+      membership.user.deletedAt ||
+      !canAny(membership.role, membership.customRole?.permissions, 'keys:write')
+    )
+      throw new AdminToolError(
+        -32603,
+        "This key's owner can no longer create keys in this organization",
+      );
+    return {
+      organizationId: key.organizationId,
+      userId: membership.userId,
+      role: membership.role,
+      customPermissions: membership.customRole?.permissions ?? [],
+    };
+  }
+
   async #createKey(key: KeyRow, args: Record<string, unknown>) {
     if (!key.createdById)
       throw new AdminToolError(
         -32603,
         'This key has no owner to act for; create keys from the dashboard',
       );
+    const ctx = await this.#creatorContext(key);
     const name = typeof args.name === 'string' ? args.name.trim().slice(0, 100) : '';
     if (!name) throw new AdminToolError(-32602, 'name is required');
     const requested = Array.isArray(args.allowedModels)
@@ -314,13 +352,33 @@ export class AdminMcpService {
       throw new AdminToolError(-32602, "allowedModels must be a subset of this key's models");
     const allowedModels = requested.length > 0 ? requested : key.allowedModels;
     const days = Math.min(90, Math.max(1, Number(args.expiresInDays ?? 30) || 30));
-    const created = await this.keys.create(this.#ctx(key), {
-      name,
-      projectId: key.projectId,
-      allowedModels,
-      mcpAdmin: 'none',
-      expiresAt: new Date(Date.now() + days * 86_400_000).toISOString(),
-    });
+    // Never outlives the parent either.
+    const wanted = new Date(Date.now() + days * 86_400_000);
+    const expiresAt = key.expiresAt && key.expiresAt < wanted ? key.expiresAt : wanted;
+    // Everything else that limits the parent limits the child: where it may be used from, its
+    // rate limits, its MCP tools and its limits per model. Budgets are not copied but shared:
+    // the parent's key budgets (and its per-model budgets) cover the child on the same counters.
+    const created = await this.keys.create(
+      ctx,
+      {
+        name,
+        projectId: key.projectId,
+        allowedModels,
+        mcpAdmin: 'none',
+        mcpTools: key.mcpTools,
+        ipAllowlist: key.ipAllowlist,
+        rpm: key.rpm,
+        tpm: key.tpm,
+        inputTpm: key.inputTpm,
+        outputTpm: key.outputTpm,
+        maxConcurrency: key.maxConcurrency,
+        modelLimits: storedModelLimits(key.modelLimits).map((m) => ({ ...m, budgets: [] })),
+        tags: key.tags,
+        costCenter: key.costCenter,
+        expiresAt: expiresAt.toISOString(),
+      },
+      { parentKeyId: key.id },
+    );
     // Outside /orgs/… the automatic rebuild does not run: publish so the gateway knows the key.
     this.snapshots.schedule('mcp create_api_key');
     await this.db.auditLog.create({
@@ -331,7 +389,13 @@ export class AdminMcpService {
         action: 'mcp_admin.key_created',
         targetType: 'api_key',
         targetId: created.id,
-        diff: { viaKeyId: key.id, name, allowedModels, expiresInDays: days },
+        diff: {
+          viaKeyId: key.id,
+          name,
+          allowedModels,
+          expiresInDays: days,
+          expiresAt: expiresAt.toISOString(),
+        },
       },
     });
     return {

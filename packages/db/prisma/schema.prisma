@@ -358,6 +358,10 @@ model ApiKey {
   /// The agent profile whose one-click setup created this key (card 43.2); the profile's
   /// gateway-side options (provider context editing) apply to the key's requests.
   agentProfileId String?      @map("agent_profile_id")
+  /// The key whose holder created this one through DiRouter's MCP server (`create_api_key`, card
+  /// 20.2). The parent's key budgets also cover this key: the gateway counts both on the same
+  /// counters, so a child key never spends beyond what its parent may.
+  parentKeyId    String?      @map("parent_key_id")
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   project      Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
@@ -370,6 +374,7 @@ model ApiKey {
   @@index([projectId])
   @@index([createdById])
   @@index([agentProfileId])
+  @@index([parentKeyId])
   @@map("api_keys")
 }
 

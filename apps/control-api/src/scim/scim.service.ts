@@ -392,6 +392,11 @@ export class ScimService {
       where: { organizationId, createdById: userId, status: { not: 'REVOKED' } },
       data: { status: 'REVOKED', revokedAt: now },
     });
+    // Management tokens the person issued here stop too, as when a member is removed by hand.
+    const tokens = await tx.managementToken.updateMany({
+      where: { organizationId, createdById: userId, revokedAt: null },
+      data: { revokedAt: now },
+    });
     await tx.refreshToken.updateMany({
       where: { userId, revokedAt: null },
       data: { revokedAt: now },
@@ -401,6 +406,7 @@ export class ScimService {
     await this.#audit(tx, organizationId, null, 'scim.user_deactivated', 'user', userId, {
       scimId: scimUserId,
       revokedKeys: revoked.count,
+      revokedManagementTokens: tokens.count,
       accountDisabled: elsewhere === 0,
     });
   }

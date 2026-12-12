@@ -365,6 +365,69 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('organization RBAC over HTTP', () 
     }
   });
 
+  it('removing a member revokes the keys and management tokens they created here', async () => {
+    const db = app.get(PrismaService).client;
+    const { access } = await join(tokens.ownerA ?? '', orgA, 'leaving@example.com', 'ADMIN');
+    const userId = ids['leaving@example.com'] ?? '';
+    const project = (
+      await call('POST', `orgs/${orgA}/projects`, tokens.ownerA, { name: 'Leaving' })
+    ).json<{ id: string }>().id;
+    const key = await call('POST', `orgs/${orgA}/keys`, access, {
+      name: 'mine',
+      projectId: project,
+    });
+    expect(key.statusCode, key.body).toBe(201);
+    const keyId = key.json<{ id: string }>().id;
+    const account = await call('POST', `orgs/${orgA}/service-accounts`, access, {
+      name: 'ci',
+      role: 'MEMBER',
+    });
+    expect(account.statusCode, account.body).toBe(201);
+    const issued = await call(
+      'POST',
+      `orgs/${orgA}/service-accounts/${account.json<{ id: string }>().id}/tokens`,
+      access,
+      { name: 'deploy', scopes: ['projects:read'] },
+    );
+    expect(issued.statusCode, issued.body).toBe(201);
+    const management = issued.json<{ id: string; token: string }>();
+    expect((await call('GET', `orgs/${orgA}/projects`, management.token)).statusCode).toBe(200);
+    // A key of the same person in another organization is not this organization's to revoke.
+    const elsewhere = await db.project.create({
+      data: { id: 'prj_leaving_b', organizationId: orgB, name: 'B', slug: 'leaving-b' },
+    });
+    await db.apiKey.create({
+      data: {
+        id: 'key_leaving_b',
+        organizationId: orgB,
+        projectId: elsewhere.id,
+        name: 'b',
+        prefix: 'dr-leavingb',
+        hash: 'leaving-b-hash',
+        createdById: userId,
+      },
+    });
+
+    expect((await call('DELETE', `orgs/${orgA}/members/${userId}`, tokens.ownerA)).statusCode).toBe(
+      204,
+    );
+    expect(await db.apiKey.findUniqueOrThrow({ where: { id: keyId } })).toMatchObject({
+      status: 'REVOKED',
+      revokedAt: expect.any(Date) as Date,
+    });
+    expect(
+      (await db.managementToken.findUniqueOrThrow({ where: { id: management.id } })).revokedAt,
+    ).toBeInstanceOf(Date);
+    expect((await call('GET', `orgs/${orgA}/projects`, management.token)).statusCode).toBe(401);
+    expect((await db.apiKey.findUniqueOrThrow({ where: { id: 'key_leaving_b' } })).status).toBe(
+      'ACTIVE',
+    );
+    const audit = await db.auditLog.findFirstOrThrow({
+      where: { organizationId: orgA, action: 'member.removed', targetId: userId },
+    });
+    expect(audit.diff).toMatchObject({ revokedKeys: 1, revokedManagementTokens: 1 });
+  });
+
   it('every change is in the audit log of its own organization', async () => {
     const db = app.get(PrismaService).client;
     const actions = (await db.auditLog.findMany({ where: { organizationId: orgA } })).map(

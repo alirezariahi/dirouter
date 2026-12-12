@@ -185,6 +185,12 @@ export class OrgsService {
     return { userId, role, customRoleId: nextCustomRoleId };
   }
 
+  /**
+   * Removing a member also takes away what they can still act with in this organization: the API
+   * keys and management tokens they created here are revoked in the same transaction as the
+   * membership (as SCIM deactivation does), so a removed person keeps no working credential. Keys
+   * and tokens of the member's other organizations are untouched.
+   */
   async removeMember(ctx: OrgContext, userId: string) {
     const target = await this.#checkMemberChange(ctx, userId);
     // Their own connections to MCP servers (card 38.1) go with them; dropped first, so a failed
@@ -192,14 +198,24 @@ export class OrgsService {
     const connections = await this.mcpVault.dropMemberConnections(ctx.organizationId, userId);
     await this.db.$transaction(async (tx) => {
       await tx.membership.delete({ where: { id: target.id } });
-      await this.#audit(
-        tx,
-        ctx,
-        'member.removed',
-        'user',
-        userId,
-        connections > 0 ? { mcpConnectionsRevoked: connections } : undefined,
-      );
+      const now = new Date();
+      const keys = await tx.apiKey.updateMany({
+        where: {
+          organizationId: ctx.organizationId,
+          createdById: userId,
+          status: { not: 'REVOKED' },
+        },
+        data: { status: 'REVOKED', revokedAt: now },
+      });
+      const tokens = await tx.managementToken.updateMany({
+        where: { organizationId: ctx.organizationId, createdById: userId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      await this.#audit(tx, ctx, 'member.removed', 'user', userId, {
+        revokedKeys: keys.count,
+        revokedManagementTokens: tokens.count,
+        ...(connections > 0 ? { mcpConnectionsRevoked: connections } : {}),
+      });
     });
   }
 

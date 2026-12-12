@@ -111,7 +111,7 @@ An owner creates a SCIM token on the security page (`POST /orgs/:orgId/scim/toke
 
 - Endpoints: `Users` and `Groups` (GET with `filter=attr eq "value"`, POST, PUT, PATCH, DELETE), `ServiceProviderConfig` and `ResourceTypes`.
 - A user's role follows their groups through the organization's SSO connection group map (its default role when no group matches). OWNER is never assigned, and owners are never changed or deactivated through SCIM.
-- `active: false` or DELETE removes the membership and revokes the API keys the user created in the organization. If the account has no other organization, it is disabled and its sessions are revoked. The gateway refuses the keys after the next snapshot. `active: true` restores the membership.
+- `active: false` or DELETE removes the membership and revokes the API keys and management tokens the user created in the organization. If the account has no other organization, it is disabled and its sessions are revoked. The gateway refuses the keys after the next snapshot. `active: true` restores the membership.
 - An email that belongs to an account outside the organization is refused with 409, as with SSO.
 
 Keycloak 26 has no built-in SCIM client. Keycloak, Okta or Entra ID can provision through a SCIM extension or their SCIM app settings.
