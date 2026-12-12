@@ -20,7 +20,8 @@
  * |                 | `input_required`, its retry resumes it  | sealed to the caller and the call  |
  *
  * Every `requestState` the client sees is sealed with MASTER_KEY and bound to the key, the endpoint
- * (/mcp or one virtual server), the method and the tool/prompt/resource name, with a short expiry. The answer to a relayed request, or the
+ * (/mcp or one virtual server), the method and the tool/prompt/resource name, with a short expiry,
+ * and the gate ticket of a tool call's state is single-use across replicas (`TicketLedger`). The answer to a relayed request, or the
  * retry of a held call, may reach another replica: with Valkey the replicas relay them to the
  * replica that waits (pub/sub, one channel per replica).
  */
@@ -176,6 +177,49 @@ export interface GateTicket {
   h: string;
   /** The approval the first round got, if it needed one. */
   a?: string | undefined;
+  /** The logical call: the approval `a` was used by it, and by it alone. */
+  c?: string | undefined;
+}
+
+const TICKET_KEY = 'dirouter:mcp-ticket:';
+/** A used ticket is remembered past the life of any state that can carry it. */
+const TICKET_KEEP_MS = STATE_TTL_MS + 60_000;
+
+/**
+ * Gate tickets are single-use (card 38.3): the first retry that carries one uses it, on whichever
+ * replica it lands, and every later use of the same `requestState` is refused, so one round
+ * resumes once and the approval and limits of a call are never replayed. Used tickets are
+ * remembered in Valkey (`SET NX`), or in memory with a single replica and no Valkey.
+ */
+export class TicketLedger {
+  readonly #local = new Map<string, number>();
+
+  constructor(private readonly redis: () => Redis | undefined) {}
+
+  /**
+   * Uses ticket `id`: `ok` the first time, `used` after; `unavailable` when Valkey cannot say
+   * (the retry is refused: a ticket is never honoured twice).
+   */
+  async use(id: string): Promise<'ok' | 'used' | 'unavailable'> {
+    const redis = this.redis();
+    if (redis) {
+      try {
+        const set = await redis.set(TICKET_KEY + id, '1', 'PX', TICKET_KEEP_MS, 'NX');
+        return set === 'OK' ? 'ok' : 'used';
+      } catch {
+        return 'unavailable';
+      }
+    }
+    const now = Date.now();
+    // Kept in the order used, so with a fixed keep time the expired ones come first.
+    for (const [used, until] of this.#local) {
+      if (until > now) break;
+      this.#local.delete(used);
+    }
+    if (this.#local.has(id)) return 'used';
+    this.#local.set(id, now + TICKET_KEEP_MS);
+    return 'ok';
+  }
 }
 
 export type SealedState =
@@ -337,6 +381,7 @@ export class RelayedError extends Error {
 type Wire =
   | { t: 'answer'; id: string; keyId: string; answer: InputAnswer }
   | { t: 'resume'; x: string; keyId: string; answers: InputAnswers; reply: string; corr: string }
+  | { t: 'release'; p: string; keyId: string; reply: string; corr: string }
   | { t: 'outcome'; corr: string; outcome: WireOutcome };
 type WireOutcome =
   | { kind: 'final'; value: unknown }
@@ -356,7 +401,15 @@ export interface InputRelayOptions {
   waitMs?: number;
   /** Turns an error into a JSON-RPC code and message for another replica. */
   describe: (error: unknown) => { code: number; message: string; data?: unknown };
+  /**
+   * Gives back gate pass `p` of key `keyId` held on this replica: a later round of its call was
+   * resumed on another replica, which admitted it there (card 38.3).
+   */
+  onRelease?: ((p: string, keyId: string) => void) | undefined;
 }
+
+/** How long a replica waits for another to give back a held pass before it goes on anyway. */
+const RELEASE_WAIT_MS = 2_000;
 
 export class InputRelay {
   readonly node: string;
@@ -443,6 +496,13 @@ export class InputRelay {
       this.#replies.delete(wire.corr);
       clearTimeout(reply.timer);
       reply.resolve(fromWire(wire.outcome));
+    } else if (wire.t === 'release') {
+      this.options.onRelease?.(wire.p, wire.keyId);
+      await this.#publish(wire.reply, {
+        t: 'outcome',
+        corr: wire.corr,
+        outcome: { kind: 'final', value: null },
+      });
     } else {
       let outcome: WireOutcome;
       try {
@@ -559,6 +619,45 @@ export class InputRelay {
       );
     }
     return outcome;
+  }
+
+  /**
+   * Asks replica `node` to give back gate pass `p` of key `keyId`, and waits for it (at most
+   * RELEASE_WAIT_MS): its slots are free again before this replica admits the next round. A
+   * replica that is gone holds nothing any more.
+   */
+  async release(node: string, p: string, keyId: string): Promise<void> {
+    if (node === this.node) {
+      this.options.onRelease?.(p, keyId);
+      return;
+    }
+    if (!this.options.redis) return;
+    await this.start();
+    const corr = randomUUID();
+    const done = new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        this.#replies.delete(corr);
+        resolve();
+      }, RELEASE_WAIT_MS);
+      timer.unref();
+      this.#replies.set(corr, {
+        resolve: () => {
+          resolve();
+        },
+        reject: () => {
+          resolve();
+        },
+        timer,
+      });
+    });
+    const sent = await this.#publish(node, { t: 'release', p, keyId, reply: this.node, corr });
+    if (!sent) {
+      const reply = this.#replies.get(corr);
+      this.#replies.delete(corr);
+      if (reply) clearTimeout(reply.timer);
+      return;
+    }
+    await done;
   }
 }
 

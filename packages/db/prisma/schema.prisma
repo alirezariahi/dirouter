@@ -2372,6 +2372,9 @@ model McpToolApproval {
   argumentsHash   String?   @map("arguments_hash")
   /// Some arguments could not be shown (marked in `arguments`).
   argumentsTruncated Boolean @default(false) @map("arguments_truncated")
+  /// Secret values masked in `arguments`: how many spans, hiding how many characters (0: none).
+  maskedSpans      Int      @default(0) @map("masked_spans")
+  maskedCharacters Int      @default(0) @map("masked_characters")
   policyId        String    @map("policy_id")
   policyName      String    @map("policy_name")
   endUser         String?   @map("end_user")

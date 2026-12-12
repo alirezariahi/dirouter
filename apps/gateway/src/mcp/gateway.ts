@@ -68,6 +68,7 @@ import {
   SseClientChannel,
   type StateBinding,
   STATE_TTL_MS,
+  TicketLedger,
 } from './elicitation.js';
 import { argumentsHash, maskArguments } from './mask.js';
 import { ListCache } from './list-cache.js';
@@ -213,6 +214,8 @@ export class McpGateway {
   readonly #gate = new ToolGate(() => this.options);
   /** Gate passes of tool calls waiting for a modern client's next round (card 38.3). */
   readonly #passes = new Map<string, HeldPass>();
+  /** Gate tickets already used by a retry, on every replica (card 38.3). */
+  readonly #tickets = new TicketLedger(() => this.options.redis);
 
   readonly #origins: Set<string>;
 
@@ -228,6 +231,10 @@ export class McpGateway {
       logger: options.logger,
       redis: options.redis,
       describe: describeError,
+      // A later round went to another replica: the pass held here is given back at once.
+      onRelease: (p, keyId) => {
+        if (this.#passes.get(p)?.keyId === keyId) this.#dropPass(p);
+      },
     });
     // Subscribed up front so a retry or an answer from another replica finds this one.
     void this.#relay.start();
@@ -326,6 +333,7 @@ export class McpGateway {
       n: this.#relay.node,
       h: held.hash,
       ...(held.gated.approvalId ? { a: held.gated.approvalId } : {}),
+      c: held.pass.callId,
     };
   }
 
@@ -1166,7 +1174,9 @@ export class McpGateway {
         },
       );
       if (refused !== undefined) {
-        // A later round blocked now: the pass its first round left waiting is given back.
+        // A later round blocked now: the call ends, its ticket with it, and the pass its first
+        // round left waiting is given back.
+        if (ticket) await this.#tickets.use(ticket.p);
         const stale = ticket ? this.#takePass(ticket, key.id) : undefined;
         if (stale) {
           ({ started, gated } = stale);
@@ -1184,7 +1194,26 @@ export class McpGateway {
         ERRORS.invalidParams,
         'A retry must carry the arguments of the request that asked for input',
       );
-    const held = ticket ? this.#takePass(ticket, key.id) : undefined;
+    // A ticket resumes its call once, on whichever replica (card 38.3): a replayed requestState
+    // would otherwise run an approved call again, past the tool's limits.
+    let held: HeldPass | undefined;
+    if (ticket) {
+      const used = await this.#tickets.use(ticket.p);
+      if (used !== 'ok') {
+        // Valkey cannot say whether it was used: the call ends here, its pass given back.
+        if (used === 'unavailable') this.#takePass(ticket, key.id)?.pass.finish('denied');
+        throw new ToolError(
+          ERRORS.invalidParams,
+          used === 'used'
+            ? 'requestState was already used; send the request again without it'
+            : 'requestState could not be checked; send the request again without it',
+        );
+      }
+      held = this.#takePass(ticket, key.id);
+      // Held on another replica: given back there before this one admits the round.
+      if (!held && ticket.n !== this.#relay.node)
+        await this.#relay.release(ticket.n, ticket.p, key.id);
+    }
     if (held) ({ started, gated } = held);
     // Tool access policies (epic 38), once per logical call.
     let pass: OpenGatePass;
@@ -1198,7 +1227,7 @@ export class McpGateway {
         target: { ...target, server },
         args: runArgs,
         userId: currentCall()?.user?.id,
-        ...(ticket ? { resume: { approvalId: ticket.a } } : {}),
+        ...(ticket ? { resume: { approvalId: ticket.a, callId: ticket.c } } : {}),
       });
       Object.assign(gated, entered.fields);
       if (!entered.ok) {

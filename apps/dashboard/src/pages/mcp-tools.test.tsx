@@ -83,7 +83,7 @@ const APPROVALS = [
 
 type Call = { path: string; method: string; query: string; body?: Record<string, unknown> };
 
-function mockApi(role = 'OWNER') {
+function mockApi(role = 'OWNER', approvals: unknown[] = APPROVALS) {
   const calls: Call[] = [];
   const user = {
     id: 'usr_1',
@@ -121,7 +121,7 @@ function mockApi(role = 'OWNER') {
           totalUsd: '0.30000000',
           tools: [{ tool: 'github__create_issue', calls: 3, errors: 0, costUsd: '0.30000000' }],
         };
-      else if (path === `${base}/approvals`) response = APPROVALS;
+      else if (path === `${base}/approvals`) response = approvals;
       else if (path.endsWith('/approve'))
         response = { ...APPROVALS[0], status: 'approved', decidedAt: '2026-12-03T10:01:00.000Z' };
       return Promise.resolve(
@@ -305,6 +305,35 @@ describe('approvals inbox (card 38.5)', () => {
       });
     });
     expect(calls.find((c) => c.path.endsWith('/approvals'))?.query).toBe('?status=pending');
+  });
+
+  it('warns prominently when secrets are masked or arguments are cut', async () => {
+    mockApi('OWNER', [
+      {
+        ...APPROVALS[0],
+        arguments: { command: 'deploy [secret masked: sk_key]' },
+        argumentsTruncated: true,
+        maskedContent: true,
+        maskedSpans: 1,
+        maskedCharacters: 51,
+      },
+    ]);
+    await renderPage(<McpApprovalsPage />);
+    const row = await screen.findByTestId('approval');
+    const masked = within(row).getByTestId('approval-masked');
+    expect(masked.getAttribute('role')).toBe('alert');
+    expect(masked.textContent).toContain('1 secret value(s) (51 characters) are masked');
+    expect(within(row).getByTestId('approval-truncated').textContent).toContain(
+      'too long or too deep',
+    );
+  });
+
+  it('shows no warning when nothing is masked or cut', async () => {
+    mockApi();
+    await renderPage(<McpApprovalsPage />);
+    const row = await screen.findByTestId('approval');
+    expect(within(row).queryByTestId('approval-masked')).toBeNull();
+    expect(within(row).queryByTestId('approval-truncated')).toBeNull();
   });
 
   it('shows no decision buttons without mcp:write', async () => {
