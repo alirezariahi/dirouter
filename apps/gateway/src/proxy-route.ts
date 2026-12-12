@@ -87,7 +87,7 @@ import type { ProxyDeps } from './proxy-deps.js';
 import { sendError, toClientError } from './proxy-errors.js';
 import { encodeResponse } from './proxy-protocol.js';
 import { storeResponseState } from './proxy-session.js';
-import { CommittedFailure, type Outcome, pipeStream } from './proxy-stream.js';
+import { CommittedFailure, type CommittedSpend, type Outcome, pipeStream } from './proxy-stream.js';
 import { emitUsageEvent } from './proxy-usage.js';
 import { EXPLAIN_HEADER } from './proxy-plan.js';
 
@@ -177,6 +177,9 @@ export async function runRoute(
           ),
         }
       : {};
+
+  // What a stream cut after its first byte consumed (client gone, upstream cut): billed below.
+  let committedSpend: CommittedSpend | undefined;
 
   // One client span per upstream attempt (retry, fallback or hedge), with its own traceparent.
   const attempt = async (
@@ -450,8 +453,11 @@ export async function runRoute(
         },
       );
     } catch (error) {
-      if (error instanceof CommittedFailure)
+      if (error instanceof CommittedFailure) {
+        // Only one attempt ever commits (a hedge loser stops before its first byte).
+        if (error.spent) committedSpend = error.spent;
         return { ok: false, committed: true, error: error.classified };
+      }
       return {
         ok: false,
         error: classifyNetworkError(error, call.signal.reason instanceof UpstreamTimeout),
@@ -786,16 +792,22 @@ export async function runRoute(
   }
 
   // Usage event: we never wait for it on the response path.
+  // A stream cut after its first byte (the client went away, the upstream broke off) is billed
+  // for what it consumed, like a finished one: the provider bills the platform for it too. Its
+  // event stays an error, and the usage is marked estimated when the provider sent none.
+  const cut = !result.ok && result.reason === 'committed' ? committedSpend : undefined;
   const usage = result.ok
     ? result.value.kind === 'json'
       ? result.value.response.usage
       : result.value.result.usage
-    : undefined;
+    : cut?.usage;
   const usageEstimated = result.ok
     ? result.value.kind === 'json'
       ? result.value.usageEstimated
       : result.value.result.usageEstimated
-    : false;
+    : (cut?.usageEstimated ?? false);
+  // The candidate that consumed the tokens: the one that answered, or the one whose stream was cut.
+  const spentOn = result.ok ? result.candidate : cut ? candidate : undefined;
   const resolvedModel = candidate && config.router.index.modelsById.get(candidate.model.id);
   const resolvedProvider =
     candidate && config.router.index.providersById.get(candidate.provider.id);
@@ -811,6 +823,7 @@ export async function runRoute(
     usage,
     usageEstimated,
     ok: result.ok && !blockedByGuardrail,
+    ...(cut ? { billed: true } : {}),
     httpStatus: result.ok && !blockedByGuardrail ? 200 : reply.statusCode,
     ttftMs: result.ok && result.value.kind === 'stream' ? result.value.result.ttftMs : undefined,
     errorCode: blockedByGuardrail
@@ -831,13 +844,13 @@ export async function runRoute(
       ? result.value.kind === 'json'
         ? result.value.response.serviceTier
         : result.value.result.serviceTier
-      : undefined,
+      : cut?.serviceTier,
     hedgeAttempts: result.ok ? ((result as { hedgeAttempts?: number }).hedgeAttempts ?? 0) : 0,
-    ...(result.ok && byokFee(result.candidate) !== undefined
+    ...(spentOn && byokFee(spentOn) !== undefined
       ? {
           byok: {
-            keyId: result.candidate.credential.id,
-            feePercent: byokFee(result.candidate) ?? '0',
+            keyId: spentOn.credential.id,
+            feePercent: byokFee(spentOn) ?? '0',
           },
         }
       : {}),
@@ -848,7 +861,7 @@ export async function runRoute(
     outputTokens: usage?.outputTokens ?? 0,
     costUsd,
     chargeUsd,
-    candidate: result.ok ? result.candidate : undefined,
+    candidate: spentOn,
   };
 }
 

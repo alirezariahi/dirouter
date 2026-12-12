@@ -293,6 +293,8 @@ export async function callUpstream(
   stream: boolean,
   /** Final proxy (credential, then provider, then global); defaults to the provider's proxy. */
   proxyUrl: string | undefined = provider.proxy?.url,
+  /** `manualRedirect`: a 3xx is the answer for this call too (credential token calls). */
+  options: { manualRedirect?: boolean } = {},
 ): Promise<UpstreamCall> {
   const controller = new AbortController();
   let reason: TimeoutKind | undefined;
@@ -346,7 +348,7 @@ export async function callUpstream(
       signal: controller.signal,
       // Only the first address was checked: a redirect of a customer's endpoint is never
       // followed (an IP literal in `location` would skip the lookup guard); the 3xx is the answer.
-      ...(publicOnly ? { redirect: 'manual' as const } : {}),
+      ...(publicOnly || options.manualRedirect ? { redirect: 'manual' as const } : {}),
       dispatcher: dispatcherFor(provider, timeouts.connectMs, proxyUrl),
     });
     return {

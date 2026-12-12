@@ -18,6 +18,17 @@ import type { ProviderConfig } from '@dirouter/contracts';
 import type { UpstreamRequest } from './adapters.js';
 
 export const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+/**
+ * The only token endpoints a service-account key's own `token_uri` may name: Google's. The key is
+ * a secret someone else may supply (a customer's BYOK key), so its `token_uri` would otherwise
+ * point the gateway's token call (signed assertion included) at any address. Another endpoint (a
+ * sovereign cloud, a private endpoint, a test server) is the operator's `options.tokenUrl`.
+ */
+export const GOOGLE_TOKEN_URLS: readonly string[] = [
+  GOOGLE_TOKEN_URL,
+  'https://www.googleapis.com/oauth2/v4/token',
+];
+export const isGoogleTokenUrl = (url: string): boolean => GOOGLE_TOKEN_URLS.includes(url);
 export const GOOGLE_CLOUD_SCOPE = 'https://www.googleapis.com/auth/cloud-platform';
 export const ENTRA_AUTHORITY = 'https://login.microsoftonline.com';
 export const AZURE_COGNITIVE_SCOPE = 'https://cognitiveservices.azure.com/.default';
@@ -201,7 +212,10 @@ export function oauthTokenPlan(
       throw new TokenExchangeError(
         'vertex authMode serviceAccount needs a service account JSON key as the credential',
       );
-    const url = option(provider, 'tokenUrl') ?? key.tokenUri ?? GOOGLE_TOKEN_URL;
+    // The operator's tokenUrl wins; the key's own token_uri only when it is Google's.
+    const url =
+      option(provider, 'tokenUrl') ??
+      (key.tokenUri && isGoogleTokenUrl(key.tokenUri) ? key.tokenUri : GOOGLE_TOKEN_URL);
     const scope = option(provider, 'scope') ?? GOOGLE_CLOUD_SCOPE;
     return {
       kind,

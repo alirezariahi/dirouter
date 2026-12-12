@@ -11,10 +11,14 @@
  *   credentials, and (unless NODE_ENV is exactly development or test) https and resolving to
  *   public addresses only, so a customer cannot point the gateway at the platform's internal
  *   services. The gateway checks again when it connects (DNS rebinding).
+ * - A service-account key (JSON) may name only Google's token endpoint in its `token_uri`: the
+ *   gateway would otherwise send its token call there. The gateway ignores any other `token_uri`
+ *   as well; refusing it here tells the customer at once.
  * - The operator switches BYOK on and sets the fee (a percentage of the normal sale price) in the
  *   single row of `byok_settings`, apart from the other billing settings.
  */
 import { FeePercent } from '@dirouter/contracts';
+import { GOOGLE_TOKEN_URL, isGoogleTokenUrl } from '@dirouter/providers';
 import {
   DiRouterError,
   encrypt,
@@ -44,6 +48,12 @@ const invalid = (message: string) => new DiRouterError('validation_failed', { me
 const notFound = () => new DiRouterError('not_found', { message: 'Customer key not found' });
 const mask = (last4: string) => `••••${last4}`;
 
+/** Refuses, with 400, a secret `byokSecretProblem` objects to. */
+function assertSecret(secret: string) {
+  const problem = byokSecretProblem(secret);
+  if (problem) throw new DiRouterError('invalid_request', { message: problem });
+}
+
 /**
  * What is wrong with a customer's endpoint URL, before any DNS lookup: undefined when its form is
  * acceptable. In production only https is accepted.
@@ -61,6 +71,25 @@ export function byokBaseUrlProblem(value: string, production: boolean): string |
     return 'baseUrl must not contain a user name or password';
   if (url.hash !== '') return 'baseUrl must not contain a fragment';
   return undefined;
+}
+
+/**
+ * What is wrong with a customer's secret, before it is stored: undefined when it is acceptable. A
+ * JSON key (a Google service account) may name only Google's token endpoint in `token_uri`.
+ */
+export function byokSecretProblem(secret: string): string | undefined {
+  const trimmed = secret.trim();
+  if (!trimmed.startsWith('{')) return undefined;
+  let json: unknown;
+  try {
+    json = JSON.parse(trimmed);
+  } catch {
+    return undefined;
+  }
+  if (typeof json !== 'object' || json === null || !('token_uri' in json)) return undefined;
+  const tokenUri = (json as { token_uri?: unknown }).token_uri;
+  if (typeof tokenUri === 'string' && isGoogleTokenUrl(tokenUri)) return undefined;
+  return `token_uri must be Google's token endpoint (${GOOGLE_TOKEN_URL})`;
 }
 
 export interface CustomerKeyInput {
@@ -214,6 +243,7 @@ export class ByokService {
       throw invalid('The platform organization uses provider credentials, not customer keys');
     const provider = (await this.#offeredProviders()).find((p) => p.id === input.providerId);
     if (!provider) throw invalid('providerId is not a provider this platform offers');
+    assertSecret(input.secret);
     await this.#assertBaseUrl(input.baseUrl);
     const id = prefixedId('cpk');
     try {
@@ -249,6 +279,7 @@ export class ByokService {
 
   async update(ctx: OrgContext, id: string, input: Partial<Omit<CustomerKeyInput, 'providerId'>>) {
     await this.#load(ctx, id);
+    if (input.secret !== undefined) assertSecret(input.secret);
     if (input.baseUrl !== undefined) await this.#assertBaseUrl(input.baseUrl);
     // The secret itself never reaches the audit log.
     const { secret, ...changed } = input;

@@ -12,7 +12,7 @@ import { createApp } from '../bootstrap.js';
 import { ENV, type Env, envSchema } from '../env.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import { SnapshotService } from '../snapshot/snapshot.service.js';
-import { byokBaseUrlProblem } from './byok.service.js';
+import { byokBaseUrlProblem, byokSecretProblem } from './byok.service.js';
 
 const DATABASE_URL = process.env.INTEGRATION_DATABASE_URL;
 const VALKEY_URL = process.env.INTEGRATION_VALKEY_URL;
@@ -30,6 +30,29 @@ describe('BYOK endpoint URL form', () => {
     expect(byokBaseUrlProblem('https://user:pw@example.com/v1', true)).toMatch(/user name/);
     expect(byokBaseUrlProblem('https://example.com/v1#x', true)).toMatch(/fragment/);
     expect(byokBaseUrlProblem('not a url', true)).toMatch(/valid URL/);
+  });
+});
+
+describe('BYOK secret form', () => {
+  const account = (extra: Record<string, unknown>) =>
+    JSON.stringify({ type: 'service_account', client_email: 'a@b', private_key: 'k', ...extra });
+  it("accepts a service-account key only when its token_uri is Google's token endpoint", () => {
+    expect(byokSecretProblem('sk-plain-key-1234')).toBeUndefined();
+    expect(byokSecretProblem('{not json')).toBeUndefined();
+    expect(byokSecretProblem(account({}))).toBeUndefined();
+    expect(
+      byokSecretProblem(account({ token_uri: 'https://oauth2.googleapis.com/token' })),
+    ).toBeUndefined();
+    expect(
+      byokSecretProblem(account({ token_uri: 'https://www.googleapis.com/oauth2/v4/token' })),
+    ).toBeUndefined();
+    for (const tokenUri of [
+      'http://169.254.169.254/computeMetadata/v1/',
+      'http://control-api:3000/internal/token',
+      'https://oauth2.googleapis.com.evil.example/token',
+      42,
+    ])
+      expect(byokSecretProblem(account({ token_uri: tokenUri }))).toMatch(/token_uri/);
   });
 });
 
@@ -230,6 +253,17 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('customer BYOK over HTTP', () => {
     expect(
       (await admin('POST', 'byok/keys', { providerId, secret: 'sk-operator-key-0000' })).statusCode,
     ).toBe(422);
+    // A service-account key that names another token endpoint than Google's, new or rotated.
+    const foreign = JSON.stringify({
+      type: 'service_account',
+      client_email: 'svc@demo.iam.gserviceaccount.com',
+      private_key: 'not-checked-here',
+      token_uri: 'http://169.254.169.254/computeMetadata/v1/token',
+    });
+    const created = await as(B, 'POST', 'byok/keys', { providerId, secret: foreign });
+    expect(created.statusCode).toBe(400);
+    expect(created.json<{ detail: string }>().detail).toMatch(/token_uri/);
+    expect((await as(A, 'PATCH', `byok/keys/${keyId}`, { secret: foreign })).statusCode).toBe(400);
     expect(await db().customerProviderKey.count()).toBe(1);
   });
 

@@ -20,6 +20,7 @@ import type { Candidate } from '@dirouter/routing';
 import { DiRouterError, ValidationError } from '@dirouter/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
+import { downloadImageBase64 } from './image-download.js';
 import { capable, type MeteredResult, runMetered } from './metered.js';
 import type { ProxyDeps } from './proxy-deps.js';
 
@@ -55,12 +56,6 @@ function sendOk<T>(reply: FastifyReply, result: Extract<MeteredResult<T>, { ok: 
 const invalid = (path: string, message: string) => new ValidationError([{ path, message }]);
 
 // ───────────── Images ─────────────
-
-async function toBase64(url: string): Promise<string> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
-  if (!res.ok) throw new Error(`image download failed (${String(res.status)})`);
-  return Buffer.from(await res.arrayBuffer()).toString('base64');
-}
 
 export async function handleImages(
   req: FastifyRequest,
@@ -141,19 +136,29 @@ async function sendImages(
   responseFormat: 'url' | 'b64_json' | undefined,
 ): Promise<void> {
   sendOk(reply, result);
-  // Give the client the form it asked for: providers that only return URLs are downloaded, and
-  // base64-only results become data URLs.
+  // Give the client the form it asked for: providers that only return URLs are downloaded (under
+  // the SSRF guard, see image-download.ts), and base64-only results become data URLs.
   const data = await Promise.all(
     result.value.images.map(async (image) => {
       const revised = image.revisedPrompt ? { revised_prompt: image.revisedPrompt } : {};
       if (responseFormat === 'b64_json' || (responseFormat === undefined && image.b64Json))
-        return { b64_json: image.b64Json ?? (await toBase64(image.url ?? '')), ...revised };
+        return {
+          b64_json: image.b64Json ?? (await downloadImageBase64(image.url ?? '')),
+          ...revised,
+        };
       return { url: image.url ?? `data:image/png;base64,${image.b64Json ?? ''}`, ...revised };
     }),
   ).catch((error: unknown) => error as Error);
   if (data instanceof Error) {
+    // The reason (an address, a status) stays in the server log.
+    reply.log.warn(
+      { err: data.message, provider: result.candidate.provider.slug },
+      'image download failed',
+    );
     sendError(reply, {
-      error: new DiRouterError('upstream_error', { message: data.message }),
+      error: new DiRouterError('upstream_error', {
+        message: "The provider's image could not be downloaded",
+      }),
     });
     return;
   }

@@ -149,10 +149,31 @@ export function abortOnDisconnect(
   return clientGone;
 }
 
-/** A failure after the response was committed to the client: no fallback is possible. */
+/** What a stream cut after its first byte had consumed, to be billed (see CommittedFailure). */
+export interface CommittedSpend {
+  usage: CanonicalUsage;
+  /** The provider sent no usage before the cut: estimated from the request and the text streamed. */
+  usageEstimated: boolean;
+  serviceTier?: string | undefined;
+}
+
+/**
+ * A failure after the response was committed to the client: no fallback is possible. Bytes went
+ * out, so the provider generated (and bills) them: `spent` is what the stream consumed up to the
+ * cut, charged like a finished answer. Unset when a guardrail withheld the answer, which is not
+ * charged on any path.
+ */
 export class CommittedFailure extends Error {
+  spent?: CommittedSpend | undefined;
   constructor(readonly classified: ClassifiedError) {
     super(classified.message);
+  }
+}
+
+/** The client's connection closed while the stream was still being written. */
+class ClientGone extends Error {
+  constructor() {
+    super('client disconnected');
   }
 }
 
@@ -210,11 +231,64 @@ export async function pipeStream(
   };
   let heartbeat: NodeJS.Timeout | undefined;
   let lastTextIndex = 0;
-
-  const write = async (text: string) => {
-    if (text === '' || raw.destroyed) return;
-    if (!raw.write(text)) await new Promise<void>((resolve) => raw.once('drain', resolve));
+  // Events a whole-answer guardrail is still holding (see `holdWhole` below).
+  const held: CanonicalStreamEvent[] = [];
+  /**
+   * What a stream cut after its first byte consumed: the provider's usage when it already sent
+   * it, otherwise the request's input plus the output generated so far (what the client received
+   * and what a guardrail still held), estimated with the tokenizer.
+   */
+  const spent = (): CommittedSpend => {
+    if (encoder.usage)
+      return { usage: encoder.usage, usageEstimated: false, serviceTier: decoder.serviceTier };
+    const pending = held.flatMap((ev) =>
+      ev.type === 'text_delta' || ev.type === 'reasoning_delta'
+        ? [ev.text ?? '']
+        : ev.type === 'tool_call_delta'
+          ? [ev.argumentsDelta]
+          : [],
+    );
+    return {
+      usage: estimateUsage(canonical, [...output, ...pending].join('')),
+      usageEstimated: true,
+      serviceTier: decoder.serviceTier,
+    };
   };
+
+  // A destroyed socket emits 'close' but never 'drain'; once it closed nothing more is written.
+  let closed = false;
+  const onClose = () => {
+    closed = true;
+  };
+  raw.once('close', onClose);
+  const gone = () => closed || raw.destroyed;
+  /**
+   * Writes to the client and, when its buffer is full, waits for it to drain. The wait also ends
+   * when the connection closes or fails, or the attempt is aborted: a client that went away never
+   * drains, and waiting for it would hold the request open for good (its concurrency slots, its
+   * wallet hold, its usage event). A client gone during the wait ends the stream as a cut.
+   */
+  const write = async (text: string) => {
+    if (text === '' || gone()) return;
+    if (raw.write(text)) return;
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        raw.off('drain', done);
+        raw.off('close', done);
+        raw.off('error', done);
+        call.signal.removeEventListener('abort', done);
+        resolve();
+      };
+      raw.once('drain', done);
+      raw.once('close', done);
+      raw.once('error', done);
+      call.signal.addEventListener('abort', done, { once: true });
+      if (gone() || call.signal.aborted) done();
+    });
+    if (gone()) throw new ClientGone();
+  };
+  /** A write whose failure changes nothing: a heartbeat, or the error event of a stream that ends. */
+  const writeQuietly = (text: string) => write(text).catch(() => undefined);
   const commit = () => {
     // Hedged requests: only one attempt may write to the client; a loser stops here, before a
     // single byte is sent, and is reported as an ordinary (uncommitted) failure.
@@ -241,7 +315,7 @@ export async function pipeStream(
       ...opts.extraHeaders?.(),
     });
     heartbeat = setInterval(() => {
-      void write(encoder instanceof AnthropicStreamEncoder ? encoder.ping() : SSE_HEARTBEAT);
+      void writeQuietly(encoder instanceof AnthropicStreamEncoder ? encoder.ping() : SSE_HEARTBEAT);
     }, opts.heartbeatMs);
     heartbeat.unref();
   };
@@ -277,7 +351,6 @@ export async function pipeStream(
   // Releasing anything earlier would let text in a later block (Anthropic citations, text after a
   // tool call) reach the client without the verdict.
   const holdWhole = streamGuard.holdsWholeAnswer;
-  const held: CanonicalStreamEvent[] = [];
   let heldChars = 0;
   const emit = async (ev: CanonicalStreamEvent) => {
     if (!state.committed) commit();
@@ -480,12 +553,15 @@ export async function pipeStream(
   } catch (error) {
     if (error instanceof CommittedFailure) {
       raw.end();
+      // A guardrail block is not charged, as a withheld JSON answer is not.
+      if (error.classified.class !== 'content_filter') error.spent ??= spent();
       throw error;
     }
     if (state.committed) {
-      // Upstream cut after bytes were sent: standard error and end (fallback is not possible).
+      // Upstream cut (or the client gone) after bytes were sent: standard error and end, no
+      // fallback. The client may be gone, so that last write must not throw.
       const classified = classifyNetworkError(error, call.signal.reason instanceof UpstreamTimeout);
-      await write(
+      await writeQuietly(
         encoder.push({
           type: 'error',
           code: classified.class,
@@ -495,10 +571,13 @@ export async function pipeStream(
         }),
       );
       raw.end();
-      throw new CommittedFailure(classified);
+      const failure = new CommittedFailure(classified);
+      failure.spent = spent();
+      throw failure;
     }
     throw error;
   } finally {
     clearInterval(heartbeat);
+    raw.off('close', onClose);
   }
 }

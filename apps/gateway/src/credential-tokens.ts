@@ -26,6 +26,7 @@ import {
   parseTokenResponse,
 } from '@dirouter/providers';
 
+import { byokKeyOfCredential } from './byok.js';
 import { callUpstream, readErrorBody } from './upstream.js';
 
 /** Process-wide cache shared by chat, embeddings, media, moderation and connection tests. */
@@ -47,18 +48,28 @@ export async function resolveCredentialKey(
   const plan = oauthTokenPlan(provider, credential.id, secret);
   if (!plan) return secret;
   const cache = options.cache ?? credentialTokens;
+  // A customer's own secret (BYOK, card 35.8) is exchanged as the customer's call: under the SSRF
+  // guard (public addresses only) even when the twin reaches the platform's own endpoint.
+  const customer = byokKeyOfCredential(credential);
+  const caller =
+    customer && customer.organizationId !== provider.organizationId
+      ? { ...provider, organizationId: customer.organizationId }
+      : provider;
   return cache.get(
     plan.cacheKey,
     async () => {
       const started = Date.now();
-      // Never a caller's signal: TOKEN_TIMEOUTS bound the shared exchange.
+      // Never a caller's signal: TOKEN_TIMEOUTS bound the shared exchange. A token call never
+      // follows a redirect: it carries a client secret or a signed assertion, and only the
+      // address it names was checked.
       const call = await callUpstream(
-        provider,
+        caller,
         plan.build(started),
         TOKEN_TIMEOUTS,
         new AbortController().signal,
         false,
         options.proxyUrl,
+        { manualRedirect: true },
       ).catch((error: unknown) => {
         throw new TokenExchangeError(
           `token endpoint unreachable: ${error instanceof Error ? error.message : String(error)}`,
