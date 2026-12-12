@@ -16,6 +16,7 @@ import { authenticate, extractApiKey } from '../auth.js';
 import type { LoadedConfig } from '../config-store.js';
 import { resolveCredentialKey } from '../credential-tokens.js';
 import type { ProxyDeps } from '../proxy-deps.js';
+import { clientSafeDetail } from '../proxy-errors.js';
 import { callUpstream, mergeTimeouts } from '../upstream.js';
 import type { BlobStorage } from './blobs.js';
 import type { JobStore } from './store.js';
@@ -150,20 +151,7 @@ export async function sendUpstream(
   }
 }
 
-/** Longest provider message excerpt a client is shown. */
-const MAX_UPSTREAM_DETAIL = 200;
-/**
- * Key-shaped tokens and account ids a provider may echo in an error (`Incorrect API key provided:
- * sk-abc***xyz`, `organization org-...`): never shown to the client.
- */
-const SECRET_LIKE =
-  /\b(?:sk|rk|pk|org|proj|acct|sess)[-_][\w*.-]{4,}|[\w-]*\*{3,}[\w-]*|\b[A-Za-z0-9_-]{32,}\b/gi;
-
-/** A provider's error text as a client may see it: no key-shaped tokens or ids, one short line. */
-export function clientSafeDetail(message: string): string {
-  const clean = message.replace(SECRET_LIKE, '[redacted]').replace(/\s+/g, ' ').trim();
-  return clean.length > MAX_UPSTREAM_DETAIL ? `${clean.slice(0, MAX_UPSTREAM_DETAIL)}…` : clean;
-}
+export { clientSafeDetail };
 
 /**
  * Upstream failure as a client error. The provider's message is read by its adapter's classifier,
