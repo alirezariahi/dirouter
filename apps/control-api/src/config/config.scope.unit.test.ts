@@ -88,13 +88,72 @@ describe('orgView', () => {
     expect(orgView(image(), 'org_c').providers).toEqual([]);
     expect(orgView(null, 'org_a').models).toEqual([]);
   });
+
+  it('shows the instance-wide gateway settings only when asked to (the operator)', () => {
+    expect(orgView(image(), 'org_a')).not.toHaveProperty('settings');
+    expect(orgView(image(), 'org_a', { settings: true }).settings).toEqual({ failMode: 'open' });
+  });
+
+  it('narrows every other per-organization list and hides their encrypted values', () => {
+    const full = {
+      ...image(),
+      platformOrganizationId: 'org_p',
+      mcpServers: [
+        { id: 'mcp_a', organizationId: 'org_a', url: 'https://a.example/mcp', headers: 'v1.HA' },
+        { id: 'mcp_b', organizationId: 'org_b', url: 'https://b.example/mcp', oauth: 'v1.OB' },
+      ],
+      routingRules: [
+        { id: 'rr_a', organizationId: 'org_a' },
+        { id: 'rr_b', organizationId: 'org_b' },
+      ],
+      bodyCapture: [{ organizationId: 'org_b', level: 'full' }],
+      byok: {
+        feePercent: '5',
+        keys: [
+          { id: 'ck_a', organizationId: 'org_a', providerId: 'prv_p', secret: 'v1.KA' },
+          { id: 'ck_b', organizationId: 'org_b', providerId: 'prv_p', secret: 'v1.KB' },
+        ],
+      },
+      mcpControls: {
+        virtualServers: [{ id: 'vs_b', organizationId: 'org_b' }],
+        policies: [{ id: 'pol_a', organizationId: 'org_a' }],
+      },
+    };
+    const view = orgView(full, 'org_a');
+    const text = JSON.stringify(view);
+    expect(text).not.toContain('org_b');
+    expect(text).not.toMatch(/v1\.[A-Z]/);
+    expect(view.mcpServers).toEqual([
+      {
+        id: 'mcp_a',
+        organizationId: 'org_a',
+        url: 'https://a.example/mcp',
+        headers: SECRET_PLACEHOLDER,
+      },
+    ]);
+    expect(view.routingRules).toEqual([{ id: 'rr_a', organizationId: 'org_a' }]);
+    expect(view.bodyCapture).toEqual([]);
+    expect(view.byok).toEqual({
+      feePercent: '5',
+      keys: [
+        { id: 'ck_a', organizationId: 'org_a', providerId: 'prv_p', secret: SECRET_PLACEHOLDER },
+      ],
+    });
+    expect(view.mcpControls).toEqual({
+      virtualServers: [],
+      policies: [{ id: 'pol_a', organizationId: 'org_a' }],
+    });
+    expect(view.platformOrganizationId).toBe('org_p');
+  });
 });
 
 describe('prepareImport', () => {
   it('accepts its own export and restores the stored secrets by id', () => {
     const result = prepareImport(orgView(image(), 'org_a'), image(), 'org_a', owned);
     expect(result.problems).toEqual([]);
-    expect(result.slice).toEqual(sliceForOrg(image(), 'org_a'));
+    // The export carries no settings: an import of it leaves them as they are.
+    const { settings: _settings, ...slice } = sliceForOrg(image(), 'org_a');
+    expect(result.slice).toEqual(slice);
   });
 
   it('rejects entities of another organization', () => {

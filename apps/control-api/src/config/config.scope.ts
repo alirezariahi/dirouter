@@ -5,7 +5,9 @@
  * guarded per organization. The rule enforced here:
  *
  * - Reads (version, diff, export) only ever see the caller organization's slice, and never a
- *   credential ciphertext or a virtual-key hash: both are replaced by `SECRET_PLACEHOLDER`.
+ *   credential ciphertext, a virtual-key hash or another encrypted value: they are replaced by
+ *   `SECRET_PLACEHOLDER`. The instance-wide gateway settings are only in the platform
+ *   organization's view.
  * - Writes (import, rollback) only replace the caller organization's slice; every other
  *   organization's entities are carried over untouched from the currently published image.
  * - An imported document cannot introduce secret material: credentials and virtual keys must
@@ -43,26 +45,78 @@ function credentialsOf(provider: Json): Json[] {
   return Array.isArray(provider.credentials) ? provider.credentials.filter(isRecord) : [];
 }
 
-/** The caller organization's part of a snapshot, secrets included (internal use only). */
+/** Whether `value` is a list whose entries carry an `organizationId` (a per-organization list). */
+function isOrgList(value: unknown): value is unknown[] {
+  return Array.isArray(value) && value.some((item) => isRecord(item) && 'organizationId' in item);
+}
+
+/** Only the organization's entries; a list without owners is left as it is. */
+function ownEntries(value: unknown, organizationId: string): unknown {
+  return isOrgList(value)
+    ? value.filter((item) => isRecord(item) && item.organizationId === organizationId)
+    : value;
+}
+
+/**
+ * The caller organization's part of a snapshot, secrets included (internal use only).
+ *
+ * Besides the importable arrays (`ORG_ARRAYS`), every other per-organization list of the image is
+ * narrowed to the organization too: MCP servers, body capture levels (card 24.1), routing rules,
+ * traffic splits, shadow and auto routing policies, routing policies, and the lists inside `byok`
+ * and `mcpControls`. They change only through their own APIs and a merge always keeps the
+ * published ones (see `mergeOrgSlice`), so here they are only read, and another organization's
+ * entries (URLs, encrypted headers, customer keys) must not be.
+ */
 export function sliceForOrg(snapshot: unknown, organizationId: string): Json {
   const source = isRecord(snapshot) ? snapshot : {};
   // The checksum covers the whole image, so it would be wrong for a slice.
   const { checksum: _checksum, ...rest } = source;
-  const out: Json = { ...rest };
+  const out: Json = {};
+  for (const [key, value] of Object.entries(rest))
+    out[key] =
+      isRecord(value) && key !== 'settings'
+        ? // `byok` and `mcpControls`: objects whose lists are per organization.
+          Object.fromEntries(
+            Object.entries(value).map(([inner, list]) => [inner, ownEntries(list, organizationId)]),
+          )
+        : ownEntries(value, organizationId);
   for (const key of ORG_ARRAYS)
     out[key] = items(source, key).filter((item) => item.organizationId === organizationId);
-  // Body capture levels (card 24.1) are read-only here: they change only through their own API,
-  // and a merge always keeps the published ones.
-  if ('bodyCapture' in source)
-    out.bodyCapture = items(source, 'bodyCapture').filter(
-      (item) => item.organizationId === organizationId,
-    );
   return out;
 }
 
-/** What a reader may see: the organization slice with ciphertexts and key hashes replaced. */
-export function orgView(snapshot: unknown, organizationId: string): Json {
+export interface OrgViewOptions {
+  /**
+   * Whether the instance-wide gateway `settings` are part of the view. They hold the operator's
+   * outbound proxy (whose URL may carry credentials), tracing endpoints and prices, so only the
+   * platform organization sees them; every other organization's view leaves them out.
+   */
+  settings?: boolean;
+}
+
+/**
+ * What a reader may see: the organization slice with ciphertexts and key hashes replaced, and
+ * without the gateway settings unless `options.settings` asks for them.
+ */
+export function orgView(
+  snapshot: unknown,
+  organizationId: string,
+  options: OrgViewOptions = {},
+): Json {
   const slice = sliceForOrg(snapshot, organizationId);
+  if (options.settings !== true) delete slice.settings;
+  // Encrypted MCP headers and OAuth credentials (cards 20.1 and 28.1), customers' own keys (35.8).
+  if (Array.isArray(slice.mcpServers))
+    slice.mcpServers = slice.mcpServers.filter(isRecord).map((server) => ({
+      ...server,
+      ...(server.headers !== undefined ? { headers: SECRET_PLACEHOLDER } : {}),
+      ...(server.oauth !== undefined ? { oauth: SECRET_PLACEHOLDER } : {}),
+    }));
+  if (isRecord(slice.byok) && Array.isArray(slice.byok.keys))
+    slice.byok = {
+      ...slice.byok,
+      keys: slice.byok.keys.filter(isRecord).map((key) => ({ ...key, secret: SECRET_PLACEHOLDER })),
+    };
   slice.providers = (slice.providers as Json[]).map((provider) => ({
     ...provider,
     credentials: credentialsOf(provider).map((credential) => ({

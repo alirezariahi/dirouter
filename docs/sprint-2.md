@@ -24,7 +24,7 @@
 
 ## Turning features on
 
-Most runtime features are controlled by one JSON document, the gateway settings, edited on the **Settings and versions** page or with `PUT /orgs/:orgId/config/settings`. It is validated as a whole, stored in `gateway_settings`, and published to every gateway replica as a new config version.
+Most runtime features are controlled by one JSON document, the gateway settings, edited on the **Settings and versions** page or with `PUT /orgs/:orgId/config/settings` by an owner of the operator's (platform) organization. It is validated as a whole, stored in `gateway_settings`, and published to every gateway replica as a new config version.
 
 ```json
 {
@@ -122,6 +122,6 @@ State on 2026-11-20 (sprint 2 working tree, single Docker host: macOS Docker Des
 - SSO identities are matched by verified e-mail within the connection's organization; they are not yet bound to `(connection, sub)`.
 - SSO connections can only be managed by an organization owner.
 - The semantic cache needs a PostgreSQL image with pgvector (`POSTGRES_IMAGE`, `deploy/docker/postgres.Dockerfile`) and `SEMANTIC_CACHE_EMBEDDING_URL`.
-- `GET config/versions` lists instance-wide version metadata.
+- `GET config/versions` lists instance-wide version metadata (version numbers and times); outside the platform organization a reason is shown only for the versions that organization published itself.
 
 Before a release, run `./scripts/verify/run.sh` (install, generate, typecheck, lint, unit, compose, migrate, integration, e2e) and then `CHAOS=1 ./scripts/verify/run.sh`, and add the chaos and HA drill results to their pages.
