@@ -183,8 +183,10 @@ describe.skipIf(!VALKEY_URL)('weekly and yearly budgets reset on a fake clock', 
     organizationId: 'org',
   });
 
+  // The counters expire at the end of their period on Valkey's real clock, so the fake clocks
+  // below sit in the future: a period already over in real time would leave no counter to read.
   it('a weekly budget is exhausted until Monday 00:00 UTC and starts from zero then', async () => {
-    let now = new Date('2026-11-29T23:59:00.000Z'); // a Sunday
+    let now = new Date('2099-11-29T23:59:00.000Z'); // a Sunday
     const guard = new BudgetGuard({ redis, logger, failMode: () => 'open', clock: () => now });
     const b = [scoped({ id: `wk-${randomUUID()}`, limitUsd: '1' })];
     expect(await guard.check(b)).toEqual({ ok: true });
@@ -197,32 +199,32 @@ describe.skipIf(!VALKEY_URL)('weekly and yearly budgets reset on a fake clock', 
       period: 'weekly',
       kind: 'usd',
       limit: '1',
-      resetAt: new Date('2026-11-30T00:00:00.000Z'),
+      resetAt: new Date('2099-11-30T00:00:00.000Z'),
     });
-    now = new Date('2026-11-30T00:00:01.000Z');
+    now = new Date('2099-11-30T00:00:01.000Z');
     expect(await guard.check(b)).toEqual({ ok: true });
     // The same week from its Monday to its Sunday shares one counter.
     await recorded(guard, () => {
       guard.record(b, '1', 10);
     });
-    now = new Date('2026-12-06T23:59:59.000Z');
+    now = new Date('2099-12-06T23:59:59.000Z');
     expect(await guard.check(b)).toMatchObject({ ok: false, period: 'weekly' });
   });
 
   it('a yearly budget runs to 1 January UTC', async () => {
-    let now = new Date('2026-03-01T00:00:00.000Z');
+    let now = new Date('2099-03-01T00:00:00.000Z');
     const guard = new BudgetGuard({ redis, logger, failMode: () => 'open', clock: () => now });
     const b = [scoped({ id: `yr-${randomUUID()}`, period: 'yearly', limitTokens: 100 })];
     await recorded(guard, () => {
       guard.record(b, '0', 100);
     });
-    now = new Date('2026-12-31T23:59:59.000Z');
+    now = new Date('2099-12-31T23:59:59.000Z');
     expect(await guard.check(b)).toMatchObject({
       ok: false,
       kind: 'tokens',
-      resetAt: new Date('2027-01-01T00:00:00.000Z'),
+      resetAt: new Date('2100-01-01T00:00:00.000Z'),
     });
-    now = new Date('2027-01-01T00:00:00.000Z');
+    now = new Date('2100-01-01T00:00:00.000Z');
     expect(await guard.check(b)).toEqual({ ok: true });
   });
 });
