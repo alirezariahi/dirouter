@@ -597,7 +597,12 @@ export class SnapshotService implements OnModuleInit, OnModuleDestroy {
             ? { contextOverflow: overflowOf.get(k.organizationId) }
             : {}),
           ...rateLimit(k),
-          budgets: budgetsFor('API_KEY', k.id),
+          // A key created through the MCP server (card 20.2) also carries its parent's key
+          // budgets: the same budget ids, so both keys spend from the parent's counters.
+          budgets: [
+            ...budgetsFor('API_KEY', k.id),
+            ...(k.parentKeyId ? budgetsFor('API_KEY', k.parentKeyId) : []),
+          ],
           // Tags and cost center of every request of the key (card 33.4).
           ...(k.tags.length > 0 ? { tags: k.tags } : {}),
           ...(k.costCenter ? { costCenter: k.costCenter } : {}),
@@ -607,7 +612,12 @@ export class SnapshotService implements OnModuleInit, OnModuleDestroy {
                 modelLimits: storedModelLimits(k.modelLimits).map((m) => ({
                   model: m.model,
                   ...rateLimit(m),
-                  budgets: budgetsFor('API_KEY_MODEL', keyModelScopeId(k.id, m.model)),
+                  budgets: [
+                    ...budgetsFor('API_KEY_MODEL', keyModelScopeId(k.id, m.model)),
+                    ...(k.parentKeyId
+                      ? budgetsFor('API_KEY_MODEL', keyModelScopeId(k.parentKeyId, m.model))
+                      : []),
+                  ],
                 })),
               }
             : {}),

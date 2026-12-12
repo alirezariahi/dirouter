@@ -11,11 +11,12 @@ import { encrypt, generateKey } from '@dirouter/shared';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import Fastify from 'fastify';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { generateTotpSecret, totpCode } from '../auth/totp.js';
 import { createApp } from '../bootstrap.js';
 import { ENV, type Env, envSchema } from '../env.js';
+import { MailService } from '../infra/mail.service.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import { decodeBody, type SmtpSink, startSmtpSink } from '../infra/smtp-sink.testing.js';
 import { ValkeyService } from '../infra/valkey.service.js';
@@ -799,6 +800,45 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)(
           where: { action: 'portal.unverified_account_claimed', targetId: squatter.user.id },
         }),
       ).toBe(1);
+    });
+
+    it('an invited account nobody verified is never handed to whoever proves its address', async () => {
+      // A workspace owner invites the victim's address; the email does not go out, so the owner
+      // gets the link and accepts it with a password of their own.
+      const owner = await emailUser('inviter@example.com', '10.36.8.5');
+      const workspace =
+        (await inject('GET', 'auth/me', { token: owner.accessToken })).json<{
+          organizations: { id: string }[];
+        }>().organizations[0]?.id ?? '';
+      const send = vi
+        .spyOn(app.get(MailService), 'send')
+        .mockResolvedValueOnce({ ok: false, error: 'refused' });
+      const invite = await inject('POST', `orgs/${workspace}/invitations`, {
+        token: owner.accessToken,
+        body: { email: 'invited-victim@example.com', role: 'OWNER' },
+      });
+      send.mockRestore();
+      expect(invite.statusCode, invite.body).toBe(201);
+      const accepted = await inject('POST', 'auth/invitations/accept', {
+        body: { token: invite.json<{ token: string }>().token, name: 'Victim', password: PW },
+      });
+      expect(accepted.statusCode, accepted.body).toBe(200);
+      const planted = accepted.json<SessionBody>().user.id;
+      expect((await db().user.findUniqueOrThrow({ where: { id: planted } })).emailVerifiedAt).toBe(
+        null,
+      );
+
+      // The victim arrives with Google: the account is not theirs to take, and they do not land
+      // in the inviter's workspace.
+      const { res } = await googleSignIn(
+        { sub: 'g-invited', email: 'invited-victim@example.com', email_verified: true },
+        '10.36.8.6',
+      );
+      expect(res.statusCode, res.body).toBe(403);
+      expect(await db().userIdentity.count({ where: { userId: planted } })).toBe(0);
+      expect(
+        await db().refreshToken.count({ where: { userId: planted, revokedAt: null } }),
+      ).toBeGreaterThan(0);
     });
 
     it('an account that verified its address keeps its password when Google is attached', async () => {

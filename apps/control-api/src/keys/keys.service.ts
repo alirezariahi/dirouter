@@ -14,6 +14,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { type AuditClient, recordAudit } from '../audit/record-audit.js';
 import { requireVerifiedEmail } from '../auth/acting-human.js';
 import { ENV, type Env } from '../env.js';
+import { MailService } from '../infra/mail.service.js';
 import { PrismaService } from '../infra/prisma.service.js';
 import type { OrgContext } from '../rbac/org.guard.js';
 import { canAny } from '../rbac/permissions.js';
@@ -113,6 +114,7 @@ export class KeysService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(ENV) private readonly env: Env,
+    @Inject(MailService) private readonly mail: MailService,
   ) {}
 
   get db() {
@@ -282,11 +284,17 @@ export class KeysService {
     if (!p) throw new DiRouterError('not_found', { message: 'Project not found' });
   }
 
-  async create(ctx: OrgContext, input: KeyInput) {
+  /**
+   * `parentKeyId` is set only by DiRouter's MCP server (card 20.2) for a key created with another
+   * key; the parent's key budgets then cover the new key too (see the snapshot).
+   */
+  async create(ctx: OrgContext, input: KeyInput, options: { parentKeyId?: string } = {}) {
     this.#check(input, ctx);
     // A portal sign-up whose address is not verified yet cannot create keys (card 23.4); with a
     // management token the person who created the token is checked.
-    await requireVerifiedEmail(this.db, ctx, 'Verify your email address before creating API keys');
+    await requireVerifiedEmail(this.db, ctx, 'Verify your email address before creating API keys', {
+      canVerify: this.mail.enabled,
+    });
     await this.#project(ctx, input.projectId);
     const { key, prefix } = newApiKey();
     const id = prefixedId('key');
@@ -314,6 +322,7 @@ export class KeysService {
           costCenter: input.costCenter ?? null,
           expiresAt: input.expiresAt ? new Date(input.expiresAt) : null,
           createdById: ctx.userId,
+          parentKeyId: options.parentKeyId ?? null,
         },
       });
       await this.#replaceBudgets(tx, ctx, id, input.budgets ?? []);
@@ -416,8 +425,12 @@ export class KeysService {
           costCenter: old.costCenter,
           expiresAt: old.expiresAt,
           createdById: ctx.userId,
+          parentKeyId: old.parentKeyId,
         },
       });
+      // Keys created with the old key through the MCP server stay covered by its budgets, which
+      // move to the new key below.
+      await tx.apiKey.updateMany({ where: { parentKeyId: id }, data: { parentKeyId: nextId } });
       // The key's model limits and their budgets move to the new key (card 33.3).
       await this.#replaceModelLimits(
         tx,

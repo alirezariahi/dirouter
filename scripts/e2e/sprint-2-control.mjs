@@ -8,6 +8,8 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
+import { acceptInvitation } from './harness.mjs';
+
 const exec = promisify(execFile);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const compose = ['compose', '-f', 'compose.yaml', '-f', 'compose.dev.yaml'];
@@ -62,15 +64,7 @@ export default async function controlScenarios(scenario, t) {
     const email = `s2-${role.toLowerCase()}-${randomUUID().slice(0, 8)}@e2e.test`;
     const password = `Pw-${randomUUID()}`;
     const invite = (await org('POST', 'invitations', { email, role }, 201)).body;
-    const session = (
-      await api(
-        'POST',
-        'auth/invitations/accept',
-        { token: invite.token, name: `E2E ${role}`, password },
-        null,
-        '',
-      )
-    ).body;
+    const session = await acceptInvitation(invite, { name: `E2E ${role}`, password });
     assert.ok(session.accessToken, JSON.stringify(session));
     cleanups.push(() => org('DELETE', `members/${session.user.id}`, undefined, null));
     return { email, password, id: session.user.id, token: session.accessToken };

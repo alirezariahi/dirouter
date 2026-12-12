@@ -92,6 +92,7 @@ export class OrgGuard implements CanActivate {
         organization: {
           select: {
             deletedAt: true,
+            isPlatform: true,
             mfaRequiredRoles: true,
             passwordLoginDisabled: true,
             ssoConnections: { where: { enabled: true }, select: { id: true }, take: 1 },
@@ -101,6 +102,23 @@ export class OrgGuard implements CanActivate {
       },
     });
     if (!membership || membership.organization.deletedAt) throw new DiRouterError('not_found');
+    const organization = membership.organization;
+    // SSO-only organizations (card 14.2) are reached through their identity provider alone, so a
+    // session opened any other way (password, passkey, an invitation) does not open them, however
+    // it was obtained or refreshed. The one exception is the break-glass: an owner of the platform
+    // organization signed in with a passkey, so a broken identity provider cannot lock the
+    // operator out of their own installation. Management tokens are issued inside the
+    // organization by its administrators and are not sessions.
+    if (
+      !token &&
+      ssoOnly(organization) &&
+      req.user.amr !== 'sso' &&
+      !platformBreakGlass(organization, membership.role, req.user.amr)
+    )
+      throw new DiRouterError('sso_required', {
+        status: 403,
+        message: 'This organization requires single sign-on; sign in through its identity provider',
+      });
     const permission = this.reflector.get<Permission | undefined>(
       PERMISSION_KEY,
       context.getHandler(),
@@ -119,7 +137,6 @@ export class OrgGuard implements CanActivate {
     // The user can still sign in and reach /auth/mfa and /auth/webauthn (not organization routes)
     // to enroll, so nobody is locked out by the policy itself. A registered passkey only counts for
     // sessions that were opened with it; password sessions need TOTP, which login enforces.
-    const organization = membership.organization;
     if (
       !token &&
       mfaPolicyApplies(membership.role, {
@@ -140,6 +157,23 @@ export class OrgGuard implements CanActivate {
     };
     return true;
   }
+}
+
+/** Password login disabled and a usable connection: only the identity provider lets members in. */
+export function ssoOnly(organization: {
+  passwordLoginDisabled: boolean;
+  ssoConnections: readonly unknown[];
+}): boolean {
+  return organization.passwordLoginDisabled && organization.ssoConnections.length > 0;
+}
+
+/** The platform organization's owner, signed in with a passkey, may enter it without SSO. */
+export function platformBreakGlass(
+  organization: { isPlatform: boolean },
+  role: Role,
+  amr: AccessClaims['amr'],
+): boolean {
+  return organization.isPlatform && role === 'OWNER' && amr === 'passkey';
 }
 
 export const Org = createParamDecorator((_data: unknown, context: ExecutionContext) => {

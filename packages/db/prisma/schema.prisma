@@ -67,6 +67,7 @@ model Organization {
   usageLedger  UsageLedger[]
   auditLogs    AuditLog[]
   ssoConnections SsoConnection[]
+  ssoDomains     SsoDomain[]
   customRoles  CustomRole[]
   guardrails   GuardrailPolicy[]
   /// Stricter settings of platform baseline guardrails for this organization (card 39.4).
@@ -239,8 +240,8 @@ model Invitation {
   expiresAt      DateTime  @map("expires_at") @db.Timestamptz(3)
   acceptedAt     DateTime? @map("accepted_at") @db.Timestamptz(3)
   revokedAt      DateTime? @map("revoked_at") @db.Timestamptz(3)
-  /// When the link was delivered by email to `email`; only then does accepting it prove the address
-  /// (the inviter always gets the link back too, so an undelivered invitation proves nothing).
+  /// When the link was delivered by email to `email`. The inviter then never sees the link; when it
+  /// was not delivered, the inviter gets it back to pass on. Accepting never proves the address.
   emailSentAt    DateTime? @map("email_sent_at") @db.Timestamptz(3)
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
@@ -358,6 +359,10 @@ model ApiKey {
   /// The agent profile whose one-click setup created this key (card 43.2); the profile's
   /// gateway-side options (provider context editing) apply to the key's requests.
   agentProfileId String?      @map("agent_profile_id")
+  /// The key whose holder created this one through DiRouter's MCP server (`create_api_key`, card
+  /// 20.2). The parent's key budgets also cover this key: the gateway counts both on the same
+  /// counters, so a child key never spends beyond what its parent may.
+  parentKeyId    String?      @map("parent_key_id")
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   project      Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
@@ -370,6 +375,7 @@ model ApiKey {
   @@index([projectId])
   @@index([createdById])
   @@index([agentProfileId])
+  @@index([parentKeyId])
   @@map("api_keys")
 }
 
@@ -1015,6 +1021,31 @@ model SsoConnection {
 
   @@index([organizationId])
   @@map("sso_connections")
+}
+
+/// An email domain the organization's SSO connections serve, and the proof that the organization
+/// controls it: a DNS TXT record `_dirouter-challenge.<domain>` with the value
+/// `dirouter-domain-verification=<token>`. Only a verified domain finds a connection on the login
+/// page and lets its identity provider sign people in (and provision them just in time); an
+/// unverified one is kept but inert. A domain can be verified by one organization only (partial
+/// unique index `sso_domains_verified_domain_key` on `domain` where `verified_at` is set).
+model SsoDomain {
+  id             String    @id
+  organizationId String    @map("organization_id")
+  /// Lower-case domain, as in `sso_connections.allowed_domains`.
+  domain         String
+  /// Random per organization and domain; the TXT record must carry it.
+  token          String
+  verifiedAt     DateTime? @map("verified_at") @db.Timestamptz(3)
+  lastCheckedAt  DateTime? @map("last_checked_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, domain])
+  @@index([domain])
+  @@map("sso_domains")
 }
 
 enum ChangeRequestStatus {

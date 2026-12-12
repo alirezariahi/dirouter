@@ -14,6 +14,7 @@ import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 import {
+  acceptInvitation,
   adminClient,
   chat,
   createRunner,
@@ -2183,15 +2184,7 @@ try {
       const email = `s4-sessions-${randomUUID().slice(0, 8)}@e2e.test`;
       const password = `Pw-${randomUUID()}`;
       const invite = (await org('POST', 'invitations', { email, role: 'VIEWER' }, 201)).body;
-      const member = (
-        await api(
-          'POST',
-          'auth/invitations/accept',
-          { token: invite.token, name: 'E2E sessions', password },
-          200,
-          '',
-        )
-      ).body;
+      const member = await acceptInvitation(invite, { name: 'E2E sessions', password });
       cleanups.push(() => org('DELETE', `members/${member.user.id}`, undefined, null));
       const memberLaptop = await signIn(
         email,

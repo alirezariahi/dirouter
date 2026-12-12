@@ -52,6 +52,41 @@ before the wizard. Prepaid keys now fail closed when Valkey cannot place a hold;
 - **Dependencies:** `glob` and `minimatch` raised past their advisories; the dependency scan in CI
   now fails on High as well as Critical.
 
+### Security fixes (review of 2026-12-12)
+
+- **SSO domains need DNS proof:** a domain in an SSO connection now counts only after its
+  organization publishes `_dirouter-challenge.<domain>` TXT `dirouter-domain-verification=<token>`
+  and verifies it (`GET /orgs/:orgId/sso/domains`, `POST …/sso/domains/:domain/verify`, and the
+  Security page). Login lookup and sign-in, including just-in-time provisioning, use verified
+  domains only, and a domain can be verified by one organization only. **Upgrade action:** the
+  migration keeps every listed domain but marks it unverified, except the platform organization's
+  (treated as verified so the operator keeps their sign-in); owners of other organizations must
+  publish the TXT record and verify before their SSO works again ([docs/sso.md](docs/sso.md)).
+- **Invitations:** an emailed invitation no longer returns its `token` and `url` to the inviter;
+  only an invitation that could not be emailed does, to be passed on by hand. Accepting an
+  invitation never marks the address verified: a new account is sent the normal verification link
+  instead. Without SMTP the verification checks do not apply (nobody could verify), but the address
+  still counts as unproven. A portal sign-in through Google, GitHub or OIDC no longer takes over an
+  unverified account that shares an organization with anyone else; it is refused with 403.
+- **SSO-only organizations:** every organization route now refuses, with 403 `sso_required`, a
+  session that the organization's own identity provider did not open (password, passkey,
+  invitation, or a refreshed session from before the switch); accepting an invitation with the
+  password of an account in an SSO-only organization is refused like a password login. Break-glass:
+  the platform organization's owner signed in with a passkey still enters the platform
+  organization. **Upgrade action:** register a passkey for that owner before making the platform
+  organization SSO-only.
+- **Session lifetime:** a dashboard session (refresh-token family) now ends
+  `SESSION_MAX_LIFETIME_DAYS` (default 30) after sign-in, however often it is refreshed.
+- **Removed members:** removing a member (`DELETE /orgs/:orgId/members/:userId`) now revokes the
+  API keys and management tokens they created in that organization, in the same transaction, as
+  SCIM deactivation does; SCIM deactivation now revokes management tokens too. The audit entry
+  counts both.
+- **Admin MCP `create_api_key`:** refused once the parent key's creator is no longer an active
+  member allowed to create keys. The new key keeps the parent's IP allowlist, rate limits,
+  concurrency, MCP tools and per-model limits, never expires after the parent, and spends from the
+  parent's budgets (the gateway counts it on the parent's budget counters; new column
+  `api_keys.parent_key_id`).
+
 ## 1.1.0 (2026-11-25)
 
 Sprint 4: everything v1.0.0 announced or showed in the interface but did not fully do is finished

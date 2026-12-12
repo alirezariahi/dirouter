@@ -185,6 +185,12 @@ export class OrgsService {
     return { userId, role, customRoleId: nextCustomRoleId };
   }
 
+  /**
+   * Removing a member also takes away what they can still act with in this organization: the API
+   * keys and management tokens they created here are revoked in the same transaction as the
+   * membership (as SCIM deactivation does), so a removed person keeps no working credential. Keys
+   * and tokens of the member's other organizations are untouched.
+   */
   async removeMember(ctx: OrgContext, userId: string) {
     const target = await this.#checkMemberChange(ctx, userId);
     // Their own connections to MCP servers (card 38.1) go with them; dropped first, so a failed
@@ -192,14 +198,24 @@ export class OrgsService {
     const connections = await this.mcpVault.dropMemberConnections(ctx.organizationId, userId);
     await this.db.$transaction(async (tx) => {
       await tx.membership.delete({ where: { id: target.id } });
-      await this.#audit(
-        tx,
-        ctx,
-        'member.removed',
-        'user',
-        userId,
-        connections > 0 ? { mcpConnectionsRevoked: connections } : undefined,
-      );
+      const now = new Date();
+      const keys = await tx.apiKey.updateMany({
+        where: {
+          organizationId: ctx.organizationId,
+          createdById: userId,
+          status: { not: 'REVOKED' },
+        },
+        data: { status: 'REVOKED', revokedAt: now },
+      });
+      const tokens = await tx.managementToken.updateMany({
+        where: { organizationId: ctx.organizationId, createdById: userId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      await this.#audit(tx, ctx, 'member.removed', 'user', userId, {
+        revokedKeys: keys.count,
+        revokedManagementTokens: tokens.count,
+        ...(connections > 0 ? { mcpConnectionsRevoked: connections } : {}),
+      });
     });
   }
 
@@ -286,7 +302,8 @@ export class OrgsService {
       where: { organizationId: ctx.organizationId, user: { email: normalized } },
     });
     if (already) throw new DiRouterError('conflict', { message: 'User is already a member' });
-    // The token is shown to the inviter only once; the DB stores only its hash.
+    // The DB stores only the token's hash; the token is in the email, or shown once to the inviter
+    // when the email could not be sent.
     const token = randomBytes(24).toString('base64url');
     const invitation = await this.db.$transaction(async (tx) => {
       const created = await tx.invitation.create({
@@ -307,20 +324,22 @@ export class OrgsService {
       return created;
     });
     const url = `${this.env.PUBLIC_DASHBOARD_URL.replace(/\/+$/, '')}/invite/${token}`;
+    const emailSent = await this.#sendInvite(ctx, invitation, url);
     return {
       id: invitation.id,
       email: normalized,
       role,
       expiresAt: invitation.expiresAt.toISOString(),
-      token,
-      url,
-      emailSent: await this.#sendInvite(ctx, invitation, url),
+      // The link goes to the invitee alone when it was emailed; only an undelivered invitation
+      // (no SMTP, or the server refused it) comes back for the inviter to pass on.
+      ...(emailSent ? {} : { token, url }),
+      emailSent,
     };
   }
 
   /**
    * Emails the invitation link (card 24.2). Without SMTP, or when the server refuses it, the
-   * inviter still gets the link in the response and can pass it on; that is reported as false.
+   * inviter gets the link in the response instead and can pass it on; that is reported as false.
    */
   async #sendInvite(
     ctx: OrgContext,
@@ -349,7 +368,6 @@ export class OrgsService {
       await this.#audit(this.db, ctx, 'invitation.email_failed', 'invitation', invitation.id, {
         error: sent.error,
       });
-    // Accepting a delivered invitation proves the invitee's address; an undelivered one does not.
     else
       await this.db.invitation.update({
         where: { id: invitation.id },

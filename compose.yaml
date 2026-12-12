@@ -145,6 +145,8 @@ services:
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:?INTERNAL_TOKEN is required}
       # First-owner setup token (docs/deploy-production.md); derived from INTERNAL_TOKEN when empty.
       SETUP_TOKEN: ${SETUP_TOKEN:-}
+      # Absolute lifetime of a dashboard sign-in, however often it is refreshed.
+      SESSION_MAX_LIFETIME_DAYS: ${SESSION_MAX_LIFETIME_DAYS:-30}
       DASHBOARD_ORIGIN: ${DASHBOARD_ORIGIN:-https://app.${DOMAIN:-localhost}}
       PUBLIC_DASHBOARD_URL: ${DASHBOARD_ORIGIN:-https://app.${DOMAIN:-localhost}}
       GATEWAY_INTERNAL_URL: http://gateway:8080

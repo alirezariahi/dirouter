@@ -119,6 +119,33 @@ describe('organization management (card 7.9)', () => {
     vi.restoreAllMocks();
   });
 
+  it('an emailed invitation shows no link, only where it was sent', async () => {
+    mockApi('OWNER', (path, init) =>
+      path.endsWith('/invitations') && init.method === 'POST'
+        ? {
+            status: 201,
+            body: {
+              id: 'inv_3',
+              email: 'mailed@example.com',
+              role: 'MEMBER',
+              expiresAt: '2026-11-15',
+              emailSent: true,
+            },
+          }
+        : undefined,
+    );
+    await renderPage(<OrganizationPage />);
+    expect(await screen.findByTestId('member-usr_2')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Email'), {
+      target: { value: 'mailed@example.com' },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Send invitation' }));
+    });
+    expect(await screen.findByText(/Invitation emailed to mailed@example.com/)).toBeTruthy();
+    expect(screen.queryByTestId('invitation-url')).toBeNull();
+  });
+
   it('invites a member, changes a role, and removes with confirmation', async () => {
     const calls = mockApi('OWNER', (path, init) =>
       path.endsWith('/invitations') && init.method === 'POST'

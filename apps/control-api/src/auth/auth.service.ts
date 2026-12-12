@@ -19,6 +19,7 @@ import {
   verifyPassword,
 } from './crypto.js';
 import { hashInvite, slugify } from '../common/ids.js';
+import { sendEmailVerification } from './email-verification.js';
 import { LoginLimiter, LoginLockedError } from './login-limiter.js';
 import { MfaService } from './mfa.service.js';
 import { setupToken, setupTokenMatches } from './setup-token.js';
@@ -44,6 +45,9 @@ export class AuthService {
   readonly limiter: LoginLimiter;
   /** The token the first-owner setup must carry; `undefined` when setup needs none. */
   readonly setupToken: string | undefined;
+  /** Absolute lifetime of a session (refresh-token family), whatever its refreshes. */
+  readonly #sessionMaxMs: number;
+  readonly #portalUrl: string;
 
   constructor(
     @Inject(ENV) env: Env,
@@ -55,6 +59,8 @@ export class AuthService {
     this.tokens = new TokenService(env.JWT_SECRET);
     this.limiter = new LoginLimiter(valkey.client);
     this.setupToken = setupToken(env);
+    this.#sessionMaxMs = env.SESSION_MAX_LIFETIME_DAYS * 24 * 3600 * 1000;
+    this.#portalUrl = env.PUBLIC_PORTAL_URL;
   }
 
   async setupRequired(): Promise<boolean> {
@@ -134,11 +140,7 @@ export class AuthService {
       if (now !== undefined) throw lockedError(now);
       throw new AuthenticationError('invalid_credentials');
     }
-    if (await this.#passwordLoginDisabled(user.id)) {
-      throw new DiRouterError('sso_required', {
-        message: 'Password login is disabled for this organization; use single sign-on',
-      });
-    }
+    if (await this.#passwordLoginDisabled(user.id)) throw ssoRequired();
     if (await this.mfa.required(user.id)) {
       if (!mfaCode)
         throw new DiRouterError('mfa_required', {
@@ -166,7 +168,8 @@ export class AuthService {
   /**
    * Rotation: the current token is marked "used" and a new token is issued in the same family.
    * Presenting an already-used token means it was stolen: the whole family (all devices of that
-   * session) is revoked and both sides must sign in again.
+   * session) is revoked and both sides must sign in again. A family never outlives
+   * `SESSION_MAX_LIFETIME_DAYS` after its sign-in, however often it is refreshed.
    */
   async refresh(token: string | undefined, client: ClientInfo): Promise<Session> {
     if (!token) throw new AuthenticationError('unauthenticated');
@@ -180,6 +183,13 @@ export class AuthService {
       throw new AuthenticationError('refresh_token_reused');
     }
     if (row.expiresAt.getTime() <= Date.now()) throw new AuthenticationError('unauthenticated');
+    const started = await this.#familyStart(row.familyId);
+    if (started.getTime() + this.#sessionMaxMs <= Date.now()) {
+      await this.#revokeFamily(row.familyId);
+      throw new AuthenticationError('unauthenticated', {
+        message: 'The session reached its maximum lifetime; sign in again',
+      });
+    }
     // The usedAt=null condition in the UPDATE itself: of two concurrent refreshes with one token, only one wins.
     const claimed = await db.refreshToken.updateMany({
       where: { id: row.id, usedAt: null, revokedAt: null },
@@ -194,12 +204,28 @@ export class AuthService {
       await this.#revokeFamily(row.familyId);
       throw new AuthenticationError('unauthenticated');
     }
-    return this.#issue(user, row.familyId, client);
+    return this.#issue(user, row.familyId, client, started);
+  }
+
+  /** When the session began: the creation of the first refresh token of its family. */
+  async #familyStart(familyId: string): Promise<Date> {
+    const first = await this.prisma.client.refreshToken.aggregate({
+      where: { familyId },
+      _min: { createdAt: true },
+    });
+    return first._min.createdAt ?? new Date();
   }
 
   /**
-   * Accepting an invitation: if a user with the same email exists, that user's password is required (an account must not be taken over via the link
-   * ); otherwise a new user is created with a name and password. The link is single-use.
+   * Accepting an invitation: if a user with the same email exists, that user's password is required
+   * (an account must not be taken over via the link); otherwise a new user is created with a name
+   * and password. The link is single-use.
+   *
+   * Accepting never proves the invitee's address: whoever holds the link may accept it, and the
+   * link can be in other hands than the invitee's (the inviter gets it whenever it was not
+   * emailed). A new account therefore starts unverified and is sent the normal verification link
+   * when the server can send email; until the address is proven, a sign-in through a social
+   * provider with that address cannot take the account over or land in its organizations.
    */
   async acceptInvitation(
     input: {
@@ -237,6 +263,9 @@ export class AuthService {
         !(await verifyPassword(existing.passwordHash, input.password))
       )
         throw await fail();
+      // The password is the credential here, so an account that may not sign in with it (a
+      // member of an SSO-only organization) may not use it to open a session this way either.
+      if (await this.#passwordLoginDisabled(existing.id)) throw ssoRequired();
       if (await this.mfa.required(existing.id)) {
         if (!input.mfaCode)
           throw new DiRouterError('mfa_required', { message: 'A second factor is required' });
@@ -249,14 +278,6 @@ export class AuthService {
         message: 'name is required for a new account',
       });
     const passwordHash = existing ? undefined : await hashPassword(input.password);
-    // The inviter gets the link back as well, so accepting it proves the address only when it was
-    // delivered there by email. Without SMTP no address can ever be verified; then a verified
-    // inviter vouches for the invitee, as before.
-    const emailVerifiedAt = existing
-      ? undefined
-      : (await this.#invitationProvesEmail(invite))
-        ? new Date()
-        : null;
     const user = await db.$transaction(async (tx) => {
       const claimed = await tx.invitation.updateMany({
         where: { id: invite.id, acceptedAt: null, revokedAt: null },
@@ -272,7 +293,7 @@ export class AuthService {
             email: invite.email,
             name: input.name ?? '',
             passwordHash: passwordHash ?? '',
-            emailVerifiedAt: emailVerifiedAt ?? null,
+            emailVerifiedAt: null,
           },
         }));
       await tx.membership.upsert({
@@ -298,20 +319,14 @@ export class AuthService {
       });
       return u;
     });
+    // Best effort: the account works without it, and the link can be asked for again.
+    if (!existing && this.mail.enabled)
+      await sendEmailVerification(
+        { db, mail: this.mail, portalUrl: this.#portalUrl },
+        user,
+        'invitation',
+      ).catch(() => false);
     return this.#issue(user, prefixedId('fam'), client);
-  }
-
-  async #invitationProvesEmail(invite: {
-    emailSentAt: Date | null;
-    invitedById: string;
-  }): Promise<boolean> {
-    if (invite.emailSentAt) return true;
-    if (this.mail.enabled) return false;
-    const inviter = await this.prisma.client.user.findUnique({
-      where: { id: invite.invitedById },
-      select: { emailVerifiedAt: true },
-    });
-    return Boolean(inviter?.emailVerifiedAt);
   }
 
   async logout(token: string | undefined): Promise<void> {
@@ -432,16 +447,20 @@ export class AuthService {
     user: { id: string; email: string; name: string },
     familyId: string,
     client: ClientInfo,
+    /** Start of the session; a new family starts now. */
+    started: Date = new Date(),
   ): Promise<Session> {
     const origin = familyOrigin(familyId);
     const refresh = this.tokens.newRefreshToken();
+    const sliding = Date.now() + REFRESH_TTL_SECONDS * 1000;
+    const absolute = started.getTime() + this.#sessionMaxMs;
     await this.prisma.client.refreshToken.create({
       data: {
         id: prefixedId('rt'),
         userId: user.id,
         familyId,
         tokenHash: refresh.hash,
-        expiresAt: new Date(Date.now() + REFRESH_TTL_SECONDS * 1000),
+        expiresAt: new Date(Math.min(sliding, absolute)),
         ip: client.ip,
         userAgent: client.userAgent?.slice(0, 512) ?? null,
       },
@@ -465,4 +484,10 @@ export { LoginLockedError };
 
 function lockedError(ms: number): LoginLockedError {
   return new LoginLockedError(ms);
+}
+
+function ssoRequired(): DiRouterError {
+  return new DiRouterError('sso_required', {
+    message: 'Password login is disabled for this organization; use single sign-on',
+  });
 }

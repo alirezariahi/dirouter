@@ -44,9 +44,11 @@ interface Team {
 interface Project extends Team {
   teamId: string | null;
 }
+/** The link comes back only when the invitation could not be emailed to the invitee. */
 interface CreatedInvitation extends Invitation {
-  token: string;
-  url: string;
+  token?: string;
+  url?: string;
+  emailSent: boolean;
 }
 
 const ROLES: Role[] = ['OWNER', 'ADMIN', 'MEMBER', 'VIEWER'];
@@ -117,7 +119,10 @@ export default function OrganizationPage() {
   }
 
   const submit =
-    (action: (form: FormData, element: HTMLFormElement) => Promise<unknown>, message?: string) =>
+    (
+      action: (form: FormData, element: HTMLFormElement) => Promise<unknown>,
+      message?: string | (() => string),
+    ) =>
     async (event: SubmitEvent) => {
       event.preventDefault();
       const element = event.currentTarget;
@@ -327,17 +332,27 @@ export default function OrganizationPage() {
         <Card>
           <h2 className="mb-3 font-semibold">{t('organization.invite')}</h2>
           <form
-            onSubmit={(event) =>
-              void submit(async (form, element) => {
-                const created = await api<CreatedInvitation>(`${base}/invitations`, {
-                  method: 'POST',
-                  body: { email: text(form, 'email'), role: text(form, 'role') },
-                });
-                setInvitationUrl(created.url);
-                setCopied(false);
-                element.reset();
-              }, t('organization.invited'))(event)
-            }
+            onSubmit={(event) => {
+              let emailedTo: string | undefined;
+              void submit(
+                async (form, element) => {
+                  const created = await api<CreatedInvitation>(`${base}/invitations`, {
+                    method: 'POST',
+                    body: { email: text(form, 'email'), role: text(form, 'role') },
+                  });
+                  // An emailed link goes to the invitee alone; the server returns it only when
+                  // the email could not be sent, for the inviter to pass on.
+                  emailedTo = created.url ? undefined : created.email;
+                  setInvitationUrl(created.url);
+                  setCopied(false);
+                  element.reset();
+                },
+                () =>
+                  emailedTo
+                    ? t('organization.invitationEmailed', { email: emailedTo })
+                    : t('organization.invited'),
+              )(event);
+            }}
             className="flex flex-wrap items-end gap-3"
           >
             <Field

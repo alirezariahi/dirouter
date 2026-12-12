@@ -43,6 +43,8 @@ Each login creates a **family** (`family_id`). Each `refresh`:
 2. `UPDATE … SET used_at = now() WHERE id = ? AND used_at IS NULL`. The condition is inside the UPDATE, so of two simultaneous refreshes with one token, only one wins and the other is treated as reuse.
 3. A new token is issued in the same family.
 
+A family has an **absolute lifetime**: `SESSION_MAX_LIFETIME_DAYS` (default 30) after its first token was issued (the sign-in), refreshing is refused with 401 and the family is revoked, however often it was refreshed. Every refresh token's `expires_at` is also capped at that moment, so the sliding 30-day expiry never reaches past it.
+
 Changing the password revokes all refresh tokens of the user.
 
 Every access token carries its session (the refresh-token family) in the `sid` claim. AccessGuard
@@ -234,7 +236,9 @@ An unknown, used or expired link is refused with **400 `verification_link_invali
 
 **OIDC**: the portal's OIDC sign-in only accepts an ID token with `email_verified: true`, so an account it creates is verified at once (credit and keys immediately, no email). If a password sign-up that never opened its link later signs in through OIDC with the same verified address, the account becomes verified then.
 
-**Invitations**: the inviter always gets the invitation link back (`url` and `token` in the response), so accepting it proves the invitee's address only when the link was also delivered to that address by email (`emailSent: true`, recorded as `invitations.email_sent_at`). A new account created from an invitation that was not delivered starts unverified, like a portal sign-up, and verifies with `POST /portal/verify-email/resend`. Without `SMTP_URL` no address can be verified at all; then an invitation from a verified inviter still gives a verified account, as before. Accepting with an existing account does not change its verification.
+**Invitations**: when the invitation is emailed (`emailSent: true`, recorded as `invitations.email_sent_at`), the response carries no `token` or `url`: the link exists in the invitee's mailbox alone. Only when it could not be emailed (no `SMTP_URL`, or the mail server refused it) does the inviter get `url` and `token` back, once, to pass on. Accepting an invitation **never** proves the address, whichever way the link travelled: a new account always starts unverified, and when the server can send email it is sent the normal verification link right away (`POST /portal/verify-email/resend` sends another). Accepting with an existing account does not change its verification.
+
+Without `SMTP_URL` no address can be verified at all. The checks below then do not apply (password sign-up is off, so the only unverified accounts are invited members), but the address still counts as unproven: a portal sign-in through Google, GitHub or OIDC with that address cannot take the account over (see [portal-signin.md](portal-signin.md)).
 
 Besides API keys, an unverified person cannot create service accounts (**403 `email_not_verified`**; a service account's user counts as verified, so it would otherwise get around the check) or send a test notification to an email alert channel.
 

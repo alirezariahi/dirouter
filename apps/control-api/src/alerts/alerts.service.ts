@@ -353,6 +353,7 @@ export class AlertsService {
         this.db.client,
         org,
         'Verify your email address before sending test emails',
+        { canVerify: this.mail.enabled },
       );
     await this.#limitTest(org, channel.id);
     return sendChannel(channel, { title: TEST_ALERT_TITLE }, fetch, {}, this.mail.mailer);

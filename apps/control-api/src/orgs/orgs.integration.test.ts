@@ -42,11 +42,22 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('organization RBAC over HTTP', () 
         ...(body !== undefined ? { payload: body as Record<string, unknown> } : {}),
       });
 
-  /** Invitation with a role and its acceptance by a new user; returns the user's access token. */
+  /** The token of the newest link of a kind that was emailed to an address. */
+  const mailedToken = (email: string, pattern: RegExp) =>
+    pattern.exec(decodeBody(smtp.to(email).at(-1)?.raw ?? ''))?.[1] ?? '';
+  const INVITE_LINK = /\/invite\/([A-Za-z0-9_-]+)/;
+  const VERIFY_LINK = /verify-email\?token=([A-Za-z0-9_-]+)/;
+
+  /**
+   * Invitation with a role and its acceptance by a new user, who then opens the verification link
+   * the server emails them (accepting an invitation never proves the address); returns the user's
+   * access token. The invitation link itself only arrives by email.
+   */
   async function join(by: string, org: string, email: string, role: string) {
     const inv = await call('POST', `orgs/${org}/invitations`, by, { email, role });
     expect(inv.statusCode).toBe(201);
-    const { token } = inv.json<{ token: string }>();
+    expect(inv.json<{ token?: string }>().token).toBeUndefined();
+    const token = mailedToken(email, INVITE_LINK);
     const acc = await call('POST', 'auth/invitations/accept', undefined, {
       token,
       name: email,
@@ -55,6 +66,10 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('organization RBAC over HTTP', () 
     expect(acc.statusCode).toBe(200);
     const body = acc.json<{ accessToken: string; user: { id: string } }>();
     ids[email] = body.user.id;
+    const verified = await call('POST', 'portal/verify-email', undefined, {
+      token: mailedToken(email, VERIFY_LINK),
+    });
+    expect(verified.statusCode, verified.body).toBe(200);
     return { access: body.accessToken, inviteToken: token };
   }
 
@@ -251,17 +266,15 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('organization RBAC over HTTP', () 
       email: 'new@example.com',
       role: 'VIEWER',
     });
-    const { token, url, emailSent } = inv.json<{
-      token: string;
-      url: string;
-      emailSent: boolean;
-    }>();
-    expect(url).toContain(`/invite/${token}`);
-    // The invitee gets the link by email over SMTP (card 24.2).
-    expect(emailSent).toBe(true);
+    // The invitee gets the link by email over SMTP (card 24.2), and only the invitee: the
+    // inviter is not shown it.
+    expect(inv.json()).toMatchObject({ emailSent: true });
+    expect(inv.json<{ token?: string; url?: string }>()).not.toHaveProperty('token');
+    expect(inv.json<{ token?: string; url?: string }>()).not.toHaveProperty('url');
     const mail = smtp.to('new@example.com').at(-1);
     expect(mail?.raw).toContain('From: DiRouter <noreply@dirouter.test>');
-    expect(decodeBody(mail?.raw ?? '')).toContain(url);
+    const token = mailedToken('new@example.com', INVITE_LINK);
+    expect(token).not.toBe('');
     expect(
       (
         await call('POST', 'auth/invitations/accept', undefined, {
@@ -293,7 +306,7 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('organization RBAC over HTTP', () 
     expect(
       (
         await call('POST', 'auth/invitations/accept', undefined, {
-          token: old.json<{ token: string }>().token,
+          token: mailedToken('late@example.com', INVITE_LINK),
           name: 'L',
           password: PW,
         })
@@ -301,11 +314,15 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('organization RBAC over HTTP', () 
     ).toBe(404);
 
     // owner-b has an account; an invitation to organization A is not accepted without its own password.
-    const forB = await call('POST', `orgs/${orgA}/invitations`, tokens.ownerA, {
-      email: 'owner-b@example.com',
-      role: 'VIEWER',
-    });
-    const tB = forB.json<{ token: string }>().token;
+    expect(
+      (
+        await call('POST', `orgs/${orgA}/invitations`, tokens.ownerA, {
+          email: 'owner-b@example.com',
+          role: 'VIEWER',
+        })
+      ).statusCode,
+    ).toBe(201);
+    const tB = mailedToken('owner-b@example.com', INVITE_LINK);
     expect(
       (
         await call('POST', 'auth/invitations/accept', undefined, {
@@ -320,7 +337,7 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('organization RBAC over HTTP', () 
     ).toBe(200);
   });
 
-  it('accepting an invitation proves the address only when the link was emailed to it', async () => {
+  it('accepting an invitation never proves the address; the verification link does', async () => {
     const project = (
       await call('POST', `orgs/${orgA}/projects`, tokens.ownerA, { name: 'Inv' })
     ).json<{ id: string }>().id;
@@ -329,40 +346,122 @@ describe.skipIf(!DATABASE_URL || !VALKEY_URL)('organization RBAC over HTTP', () 
         email,
         role: 'MEMBER',
       });
-      const { token, emailSent } = inv.json<{ token: string; emailSent: boolean }>();
+      const { token, emailSent } = inv.json<{ token?: string; emailSent: boolean }>();
       const acc = await call('POST', 'auth/invitations/accept', undefined, {
-        token,
+        token: token ?? mailedToken(email, INVITE_LINK),
         name: email,
         password: PW,
       });
       expect(acc.statusCode).toBe(200);
       const access = acc.json<{ accessToken: string }>().accessToken;
-      const me = (await call('GET', 'auth/me', access)).json<{ emailVerified: boolean }>();
-      const key = await call('POST', `orgs/${orgA}/keys`, access, {
-        name: 'k',
-        projectId: project,
+      const state = async () => ({
+        emailSent,
+        linkReturned: token !== undefined,
+        verified: (await call('GET', 'auth/me', access)).json<{ emailVerified: boolean }>()
+          .emailVerified,
+        keyStatus: (
+          await call('POST', `orgs/${orgA}/keys`, access, { name: 'k', projectId: project })
+        ).statusCode,
       });
-      return { emailSent, verified: me.emailVerified, keyStatus: key.statusCode };
+      return { access, state };
     };
 
-    expect(await accept('delivered@example.com')).toEqual({
+    // Delivered: the inviter never saw the link, and still the account starts unverified; the
+    // verification link that comes next is what proves the address.
+    const delivered = await accept('delivered@example.com');
+    expect(await delivered.state()).toEqual({
       emailSent: true,
-      verified: true,
-      keyStatus: 201,
+      linkReturned: false,
+      verified: false,
+      keyStatus: 403,
     });
+    expect(
+      (
+        await call('POST', 'portal/verify-email', undefined, {
+          token: mailedToken('delivered@example.com', VERIFY_LINK),
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect(await delivered.state()).toMatchObject({ verified: true, keyStatus: 201 });
 
-    // The SMTP server refuses the message: the inviter still has the link, which proves nothing.
+    // The SMTP server refuses the invitation: the inviter gets the link to pass on, which proves
+    // nothing either.
     const mail = app.get(MailService);
-    const send = vi.spyOn(mail, 'send').mockResolvedValue({ ok: false, error: 'refused' });
+    const send = vi.spyOn(mail, 'send').mockResolvedValueOnce({ ok: false, error: 'refused' });
     try {
-      expect(await accept('undelivered@example.com')).toEqual({
+      const undelivered = await accept('undelivered@example.com');
+      expect(await undelivered.state()).toEqual({
         emailSent: false,
+        linkReturned: true,
         verified: false,
         keyStatus: 403,
       });
     } finally {
       send.mockRestore();
     }
+  });
+
+  it('removing a member revokes the keys and management tokens they created here', async () => {
+    const db = app.get(PrismaService).client;
+    const { access } = await join(tokens.ownerA ?? '', orgA, 'leaving@example.com', 'ADMIN');
+    const userId = ids['leaving@example.com'] ?? '';
+    const project = (
+      await call('POST', `orgs/${orgA}/projects`, tokens.ownerA, { name: 'Leaving' })
+    ).json<{ id: string }>().id;
+    const key = await call('POST', `orgs/${orgA}/keys`, access, {
+      name: 'mine',
+      projectId: project,
+    });
+    expect(key.statusCode, key.body).toBe(201);
+    const keyId = key.json<{ id: string }>().id;
+    const account = await call('POST', `orgs/${orgA}/service-accounts`, access, {
+      name: 'ci',
+      role: 'MEMBER',
+    });
+    expect(account.statusCode, account.body).toBe(201);
+    const issued = await call(
+      'POST',
+      `orgs/${orgA}/service-accounts/${account.json<{ id: string }>().id}/tokens`,
+      access,
+      { name: 'deploy', scopes: ['projects:read'] },
+    );
+    expect(issued.statusCode, issued.body).toBe(201);
+    const management = issued.json<{ id: string; token: string }>();
+    expect((await call('GET', `orgs/${orgA}/projects`, management.token)).statusCode).toBe(200);
+    // A key of the same person in another organization is not this organization's to revoke.
+    const elsewhere = await db.project.create({
+      data: { id: 'prj_leaving_b', organizationId: orgB, name: 'B', slug: 'leaving-b' },
+    });
+    await db.apiKey.create({
+      data: {
+        id: 'key_leaving_b',
+        organizationId: orgB,
+        projectId: elsewhere.id,
+        name: 'b',
+        prefix: 'dr-leavingb',
+        hash: 'leaving-b-hash',
+        createdById: userId,
+      },
+    });
+
+    expect((await call('DELETE', `orgs/${orgA}/members/${userId}`, tokens.ownerA)).statusCode).toBe(
+      204,
+    );
+    expect(await db.apiKey.findUniqueOrThrow({ where: { id: keyId } })).toMatchObject({
+      status: 'REVOKED',
+      revokedAt: expect.any(Date) as Date,
+    });
+    expect(
+      (await db.managementToken.findUniqueOrThrow({ where: { id: management.id } })).revokedAt,
+    ).toBeInstanceOf(Date);
+    expect((await call('GET', `orgs/${orgA}/projects`, management.token)).statusCode).toBe(401);
+    expect((await db.apiKey.findUniqueOrThrow({ where: { id: 'key_leaving_b' } })).status).toBe(
+      'ACTIVE',
+    );
+    const audit = await db.auditLog.findFirstOrThrow({
+      where: { organizationId: orgA, action: 'member.removed', targetId: userId },
+    });
+    expect(audit.diff).toMatchObject({ revokedKeys: 1, revokedManagementTokens: 1 });
   });
 
   it('every change is in the audit log of its own organization', async () => {
