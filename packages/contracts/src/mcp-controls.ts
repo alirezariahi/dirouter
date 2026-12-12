@@ -186,7 +186,8 @@ export type McpApprovalEvent = z.infer<typeof McpApprovalEvent>;
 /**
  * Valkey hash of one waiting call: `status` (pending, approved, rejected, expired), `deadline`
  * (epoch ms), `argumentsHash` (what the approval binds), `request` (the McpApprovalEvent JSON)
- * and, once decided, `decidedBy`, `decidedAt` and `comment`. The gateway polls it; control-api decides through MCP_APPROVAL_DECIDE_LUA.
+ * and, once decided, `decidedBy`, `decidedAt` and `comment`; once an approved call runs, `usedBy`
+ * (the logical call that used it: no other call may). The gateway polls it; control-api decides through MCP_APPROVAL_DECIDE_LUA.
  */
 export const mcpApprovalKey = (id: string) => `dirouter:mcp-approval:${id}`;
 

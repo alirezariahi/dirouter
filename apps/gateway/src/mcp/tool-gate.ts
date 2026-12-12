@@ -5,6 +5,8 @@
  * approval (card 38.5). The MCP gateway asks `enter` once per call and reports the end of the call
  * to the pass it got back.
  */
+import { randomUUID } from 'node:crypto';
+
 import {
   MCP_APPROVAL_DEFAULT_TIMEOUT_SECONDS,
   type McpApprovalEvent,
@@ -68,6 +70,11 @@ export type GatePass =
        * exactly these arguments.
        */
       approvedHash?: string | undefined;
+      /**
+       * The logical call this pass admits (card 38.3): the same over all its rounds, and the one
+       * call its approval, if it needed one, was used by.
+       */
+      callId: string;
     }
   | { ok: false; fields: GateFields; error: ToolGateError };
 
@@ -81,10 +88,12 @@ export interface ToolCall {
   /** The member the call is made for: the key's user, or the one X-DiRouter-User-Token named. */
   userId?: string | undefined;
   /**
-   * A later round of a call whose pass was held on another replica (card 38.3): its approval is
-   * not asked again and the tool's rate limits do not count it again.
+   * A later round of a call whose pass is not held here (card 38.3), resumed with a sealed ticket
+   * that was used just now for the first and only time. The approval its first round got is not
+   * asked again: it was used by that logical call (`callId`) and is valid for it alone. The
+   * tool's limits count the round like any call, since no held pass was taken over.
    */
-  resume?: { approvalId?: string | undefined } | undefined;
+  resume?: { approvalId?: string | undefined; callId?: string | undefined } | undefined;
 }
 
 /** A pass the gate let through. */
@@ -144,23 +153,24 @@ export class ToolGate {
     if (decision?.effect === 'deny') return refuse(fields, deniedMessage(decision, target.name));
 
     // Rate limits, budgets and price of the tool (card 38.6), before anybody is asked to approve.
-    const metered = await this.#meter.enter(call.config, key, req, target.qualified, {
-      resumed: call.resume !== undefined,
-    });
+    // A resumed round counts too: it took over no held pass, so nothing of it was counted here.
+    const metered = await this.#meter.enter(call.config, key, req, target.qualified);
     if (!metered.ok) {
       httpAnswers.set(req, { status: metered.status, headers: metered.headers });
       return { ok: false, fields, error: new ToolGateError(TOOL_LIMITED, metered.message) };
     }
     const meter: MeterPass = metered;
 
-    // What an approval binds: the hash of the full arguments.
+    // What an approval binds: the hash of the full arguments, and the one logical call using it.
     const hash = argumentsHash(call.args);
+    const callId = call.resume?.callId ?? randomUUID();
     let approvedHash: string | undefined;
     const approvedBefore = call.resume?.approvalId;
     if (
       decision?.effect === 'approval' &&
       approvedBefore &&
-      (await this.approvals.isApproved(approvedBefore, key.organizationId, hash))
+      call.resume?.callId &&
+      (await this.approvals.use(approvedBefore, key.organizationId, hash, callId))
     ) {
       fields.approvalId = approvedBefore;
       approvedHash = hash;
@@ -229,11 +239,20 @@ export class ToolGate {
           fields,
           `Tool call '${target.name}' was rejected by an approver${outcome.comment ? `: ${outcome.comment}` : ''}`,
         );
+      // The approval is used by this call, atomically and once: no other call can run with it.
+      if (!(await this.approvals.use(outcome.id, key.organizationId, hash, callId))) {
+        meter.finish('denied');
+        return refuse(
+          fields,
+          `Tool call '${target.name}' was approved, but the approval could not be used; send the request again`,
+        );
+      }
       approvedHash = hash;
     }
     return {
       ok: true,
       fields,
+      callId,
       ...(approvedHash ? { approvedHash } : {}),
       finish: (outcome) => {
         const costUsd = meter.finish(outcome);

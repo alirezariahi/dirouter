@@ -7,7 +7,9 @@
  * the call, polling the approval, until an approver decides in control-api or the deadline passes.
  * Approved: the call runs. Rejected, or the deadline passed: the call is refused and never reaches
  * the upstream server. The expiry is atomic against a decision (both are Lua scripts on the same
- * hash), so a late approval cannot run a call the client was already told was refused.
+ * hash), so a late approval cannot run a call the client was already told was refused. An approval
+ * runs one logical call: the call that got it marks it used (`use`), and only that call's later
+ * rounds may run with it again.
  *
  * Without Valkey there is nobody to ask: a sensitive call is refused.
  */
@@ -21,6 +23,22 @@ import type { Redis } from 'ioredis';
 
 /** How long a decided or expired approval stays readable in Valkey after its deadline. */
 const KEEP_MS = 24 * 3_600_000;
+
+/**
+ * Uses an approval for one logical call. KEYS[1] = the hash; ARGV = organization, arguments hash,
+ * call id. 1 when it is approved for these and unused (now used by the call) or already used by
+ * this very call (a later round), else 0.
+ */
+const USE_APPROVAL_LUA = `
+local v = redis.call('HMGET', KEYS[1], 'status', 'organizationId', 'argumentsHash', 'usedBy')
+if v[1] ~= 'approved' or v[2] ~= ARGV[1] or v[3] ~= ARGV[2] then return 0 end
+if not v[4] then
+  redis.call('HSET', KEYS[1], 'usedBy', ARGV[3])
+  return 1
+end
+if v[4] == ARGV[3] then return 1 end
+return 0
+`;
 
 export type ApprovalOutcome =
   | { status: 'approved'; id: string; decidedBy: string }
@@ -60,21 +78,30 @@ export class ApprovalBroker {
   constructor(private readonly options: ApprovalBrokerOptions) {}
 
   /**
-   * Whether approval `id` of the organization was given for arguments of hash `argumentsHash` (a
-   * later round of the same call).
+   * Uses approval `id` for logical call `callId`: true when it was given in the organization for
+   * arguments of hash `argumentsHash` and no other call has used it. The first use marks it used
+   * by `callId`, atomically, so an approval runs one call (over all its rounds) and never two.
    */
-  async isApproved(id: string, organizationId: string, argumentsHash: string): Promise<boolean> {
+  async use(
+    id: string,
+    organizationId: string,
+    argumentsHash: string,
+    callId: string,
+  ): Promise<boolean> {
     const redis = this.options.redis;
     if (!redis) return false;
     try {
-      const [status, organization, hash] = await redis.hmget(
+      const used = await redis.eval(
+        USE_APPROVAL_LUA,
+        1,
         mcpApprovalKey(id),
-        'status',
-        'organizationId',
-        'argumentsHash',
+        organizationId,
+        argumentsHash,
+        callId,
       );
-      return status === 'approved' && organization === organizationId && hash === argumentsHash;
-    } catch {
+      return used === 1;
+    } catch (error) {
+      this.options.logger.warn({ err: error, approval: id }, 'MCP approval could not be used');
       return false;
     }
   }
